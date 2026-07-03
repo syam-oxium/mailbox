@@ -1,0 +1,35 @@
+# syntax=docker/dockerfile:1.7
+# Multi-stage build for a Next.js app in the pnpm monorepo. Parameterized by APP (webmail|admin-console).
+# Build from the repo root:  docker build -f deploy/docker/Dockerfile.next --build-arg APP=webmail .
+ARG NODE_VERSION=20-alpine
+
+FROM node:${NODE_VERSION} AS base
+RUN apk add --no-cache libc6-compat
+RUN corepack enable
+WORKDIR /repo
+
+FROM base AS build
+ARG APP
+# Context is the repo root; .dockerignore keeps node_modules/.next/.git out.
+COPY . .
+RUN pnpm install --frozen-lockfile
+RUN pnpm --filter ./apps/${APP} build
+
+FROM node:${NODE_VERSION} AS runtime
+ARG APP
+ENV APP=${APP}
+ENV NODE_ENV=production
+ENV PORT=3000
+ENV HOSTNAME=0.0.0.0
+WORKDIR /app
+RUN addgroup -S nodejs && adduser -S nextjs -G nodejs
+
+# Next standalone output preserves the monorepo layout under .next/standalone/.
+COPY --from=build --chown=nextjs:nodejs /repo/apps/${APP}/.next/standalone ./
+COPY --from=build --chown=nextjs:nodejs /repo/apps/${APP}/.next/static ./apps/${APP}/.next/static
+COPY --from=build --chown=nextjs:nodejs /repo/apps/${APP}/public ./apps/${APP}/public
+
+USER nextjs
+EXPOSE 3000
+# server.js lives at apps/<APP>/server.js inside the standalone bundle.
+CMD ["sh", "-c", "node apps/${APP}/server.js"]

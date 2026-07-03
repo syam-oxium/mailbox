@@ -1,0 +1,54 @@
+{
+  "name": "email-platform",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone Workspace-class email platform (modular monorepo). See docs/srs.",
+  "packageManager": "pnpm@10.11.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  },
+  "scripts": {
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "depcruise": "depcruise --config .dependency-cruiser.cjs packages services",
+    "test:unit": "turbo run test:unit",
+    "test:integration": "turbo run test:integration",
+    "build": "turbo run build",
+    "test:e2e": "turbo run test:e2e",
+    "a11y": "turbo run a11y",
+    "traceability:check": "node tools/scripts/traceability-check.ts",
+    "traceability:generate": "node tools/scripts/generate-matrix.ts",
+    "verify": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run depcruise && pnpm run test:unit && pnpm run test:integration && pnpm run build && pnpm run traceability:check",
+    "verify:full": "pnpm run verify && pnpm run test:e2e && pnpm run a11y"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^16.3.2",
+    "@testing-library/user-event": "^14.6.1",
+    "@types/node": "^22.10.2",
+    "@vitejs/plugin-react": "^4.7.0",
+    "axe-core": "^4.12.1",
+    "dependency-cruiser": "^16.8.0",
+    "eslint": "^9.17.0",
+    "eslint-config-prettier": "^9.1.0",
+    "globals": "^15.14.0",
+    "jsdom": "^29.1.1",
+    "prettier": "^3.4.2",
+    "tsx": "^4.22.4",
+    "turbo": "^2.3.3",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.18.1",
+    "vite-tsconfig-paths": "^5.1.4",
+    "vitest": "^2.1.8",
+    "yaml": "^2.6.1"
+  }
+}

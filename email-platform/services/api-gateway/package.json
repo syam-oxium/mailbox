@@ -1,0 +1,23 @@
+{
+  "name": "@email-platform/api-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "lint": "eslint src",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:unit": "vitest run",
+    "test:integration": "vitest run -c ../../vitest.integration.ts",
+    "build": "node -e \"\""
+  },
+  "dependencies": {
+    "@email-platform/authn": "workspace:*",
+    "@email-platform/contracts": "workspace:*",
+    "@email-platform/observability": "workspace:*",
+    "fastify": "^5.2.0"
+  }
+}

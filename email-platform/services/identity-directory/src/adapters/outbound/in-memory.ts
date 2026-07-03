@@ -1,0 +1,104 @@
+import type { OrgUnitId, UserId } from '@email-platform/domain-core';
+import { isSuperAdmin, type User } from '../../domain/user';
+import type { OrgUnit } from '../../domain/org-unit';
+import type { DomainRegistration } from '../../domain/domain-registration';
+import type {
+  Clock,
+  DkimKeyGeneratorPort,
+  DkimKeyPair,
+  DnsVerifierPort,
+  DomainRepository,
+  OrgUnitRepository,
+  UserRepository,
+} from '../../ports/outbound/repositories';
+
+export class InMemoryUserRepository implements UserRepository {
+  private readonly byId = new Map<UserId, User>();
+
+  async save(user: User): Promise<void> {
+    this.byId.set(user.id, user);
+  }
+  async findById(id: UserId): Promise<User | null> {
+    return this.byId.get(id) ?? null;
+  }
+  async findByEmail(email: string): Promise<User | null> {
+    const lower = email.toLowerCase();
+    for (const u of this.byId.values()) if (u.email.toLowerCase() === lower) return u;
+    return null;
+  }
+  async list(): Promise<User[]> {
+    return [...this.byId.values()];
+  }
+  async countSuperAdmins(): Promise<number> {
+    let n = 0;
+    for (const u of this.byId.values()) if (isSuperAdmin(u)) n++;
+    return n;
+  }
+}
+
+export class InMemoryOrgUnitRepository implements OrgUnitRepository {
+  private readonly byId = new Map<OrgUnitId, OrgUnit>();
+  async save(unit: OrgUnit): Promise<void> {
+    this.byId.set(unit.id, unit);
+  }
+  async get(id: OrgUnitId): Promise<OrgUnit | null> {
+    return this.byId.get(id) ?? null;
+  }
+  async all(): Promise<OrgUnit[]> {
+    return [...this.byId.values()];
+  }
+}
+
+export class InMemoryDomainRepository implements DomainRepository {
+  private readonly byDomain = new Map<string, DomainRegistration>();
+  async save(reg: DomainRegistration): Promise<void> {
+    this.byDomain.set(reg.domain, reg);
+  }
+  async get(domain: string): Promise<DomainRegistration | null> {
+    return this.byDomain.get(domain.toLowerCase()) ?? null;
+  }
+  async all(): Promise<DomainRegistration[]> {
+    return [...this.byDomain.values()];
+  }
+}
+
+/** A controllable fake DNS zone so domain verification is testable without real DNS. */
+export class StubDnsVerifier implements DnsVerifierPort {
+  private readonly txt = new Map<string, string[]>();
+  private readonly mx = new Map<string, Array<{ exchange: string; priority: number }>>();
+
+  publishTxt(name: string, value: string): void {
+    const key = name.toLowerCase();
+    this.txt.set(key, [...(this.txt.get(key) ?? []), value]);
+  }
+  publishMx(name: string, exchange: string, priority: number): void {
+    const key = name.toLowerCase();
+    this.mx.set(key, [...(this.mx.get(key) ?? []), { exchange, priority }]);
+  }
+  async hasTxtRecord(name: string, value: string): Promise<boolean> {
+    return (this.txt.get(name.toLowerCase()) ?? []).includes(value);
+  }
+  async txtRecords(name: string): Promise<string[]> {
+    return [...(this.txt.get(name.toLowerCase()) ?? [])];
+  }
+  async mxRecords(name: string): Promise<Array<{ exchange: string; priority: number }>> {
+    return [...(this.mx.get(name.toLowerCase()) ?? [])];
+  }
+}
+
+/** Deterministic DKIM keys for tests — never used in production. */
+export class StubDkimKeyGenerator implements DkimKeyGeneratorPort {
+  async generate(selector: string): Promise<DkimKeyPair> {
+    return {
+      selector,
+      publicKey: 'STUBPUBLICKEYBASE64',
+      privateKey: '-----BEGIN PRIVATE KEY-----\nSTUB\n-----END PRIVATE KEY-----',
+    };
+  }
+}
+
+export class SystemClock implements Clock {
+  now(): Date {
+    return new Date();
+  }
+}

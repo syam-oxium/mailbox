@@ -1,0 +1,218 @@
+/**
+ * SYS-FND-001 — Deliverability DNS record set.
+ *
+ * For a domain the customer delegates to this platform we issue the full record set that makes mail
+ * authenticated and deliverable — the same shape a provider like Zoho publishes:
+ *   • verification TXT  — proves ownership
+ *   • MX                — routes inbound mail to our ingest servers
+ *   • SPF  TXT          — authorizes our sending infrastructure
+ *   • DKIM TXT          — publishes our per-domain public key so signatures validate
+ *   • DMARC TXT         — sets the alignment/reporting policy
+ *
+ * This module is PURE: it builds the expected records and grades observed DNS against them. All DNS
+ * I/O lives behind the DnsVerifierPort; all key material lives behind the DkimKeyGeneratorPort.
+ */
+
+export type DnsRecordKind = 'verification' | 'mx' | 'spf' | 'dkim' | 'dmarc';
+export type DnsRecordType = 'TXT' | 'MX';
+
+/** verified = published & matches; not_propagated = nothing found yet; mismatch = found but wrong. */
+export type DnsRecordStatus = 'verified' | 'not_propagated' | 'mismatch';
+
+export interface RequiredDnsRecord {
+  kind: DnsRecordKind;
+  type: DnsRecordType;
+  /** Host label relative to the domain, in provider convention ('@', '_dmarc', '<sel>._domainkey'). */
+  host: string;
+  /** Fully-qualified name to actually query in DNS. */
+  fqdn: string;
+  /** The exact value the owner must publish. */
+  value: string;
+  /** MX preference (undefined for TXT). */
+  priority?: number;
+  /** Human-facing explanation of why this record is needed. */
+  purpose: string;
+}
+
+export interface CheckedDnsRecord extends RequiredDnsRecord {
+  status: DnsRecordStatus;
+}
+
+/** Platform mail infrastructure the customer's records point at (deployment config). */
+export interface MailDnsConfig {
+  /** Inbound MX hosts (our ingest servers), in preference order. */
+  mx: ReadonlyArray<{ host: string; priority: number }>;
+  /** SPF mechanism authorizing our senders, e.g. 'include:_spf.groviamail.com'. */
+  spfMechanism: string;
+  /** DKIM selector label, e.g. 'grovia' (published at '<selector>._domainkey'). */
+  dkimSelector: string;
+  /** DMARC policy + aggregate-report mailbox. */
+  dmarc: { policy: 'none' | 'quarantine' | 'reject'; rua: string };
+}
+
+const APEX = '@';
+
+function fqdn(host: string, domain: string): string {
+  return host === APEX ? domain : `${host}.${domain}`;
+}
+
+/** Normalize a DNS name for comparison: lower-case, strip a single trailing dot. */
+export function normalizeName(name: string): string {
+  return name.trim().toLowerCase().replace(/\.$/, '');
+}
+
+/** Collapse all whitespace (DNS TXT chunking / manual line breaks) so values compare byte-for-byte. */
+function stripWhitespace(value: string): string {
+  return value.replace(/\s+/g, '');
+}
+
+export interface DnsRecordInputs {
+  domain: string;
+  verificationToken: string;
+  dkimSelector: string;
+  /** Base64 SPKI public key (the DKIM `p=` value). */
+  dkimPublicKey: string;
+}
+
+export function verificationValue(token: string): string {
+  return `email-platform-site-verification=${token}`;
+}
+
+export function spfValue(mechanism: string): string {
+  return `v=spf1 ${mechanism} ~all`;
+}
+
+export function dkimValue(publicKey: string): string {
+  return `v=DKIM1; k=rsa; p=${publicKey}`;
+}
+
+export function dmarcValue(policy: string, rua: string): string {
+  return `v=DMARC1; p=${policy}; rua=mailto:${rua}; fo=1`;
+}
+
+/** Build the complete required record set for a domain. */
+export function requiredDnsRecords(
+  inputs: DnsRecordInputs,
+  config: MailDnsConfig,
+): RequiredDnsRecord[] {
+  const { domain } = inputs;
+  const records: RequiredDnsRecord[] = [
+    {
+      kind: 'verification',
+      type: 'TXT',
+      host: APEX,
+      fqdn: fqdn(APEX, domain),
+      value: verificationValue(inputs.verificationToken),
+      purpose: 'Proves you own this domain before we route its mail.',
+    },
+  ];
+
+  for (const mx of config.mx) {
+    records.push({
+      kind: 'mx',
+      type: 'MX',
+      host: APEX,
+      fqdn: fqdn(APEX, domain),
+      value: mx.host,
+      priority: mx.priority,
+      purpose: 'Routes inbound mail for this domain to our servers.',
+    });
+  }
+
+  records.push({
+    kind: 'spf',
+    type: 'TXT',
+    host: APEX,
+    fqdn: fqdn(APEX, domain),
+    value: spfValue(config.spfMechanism),
+    purpose: 'Authorizes our infrastructure to send on behalf of this domain (SPF).',
+  });
+
+  const dkimHost = `${inputs.dkimSelector}._domainkey`;
+  records.push({
+    kind: 'dkim',
+    type: 'TXT',
+    host: dkimHost,
+    fqdn: fqdn(dkimHost, domain),
+    value: dkimValue(inputs.dkimPublicKey),
+    purpose: 'Publishes the public key that validates our DKIM signatures.',
+  });
+
+  records.push({
+    kind: 'dmarc',
+    type: 'TXT',
+    host: '_dmarc',
+    fqdn: fqdn('_dmarc', domain),
+    value: dmarcValue(config.dmarc.policy, config.dmarc.rua),
+    purpose: 'Sets the DMARC alignment policy and reporting address.',
+  });
+
+  return records;
+}
+
+// ---- Grading (pure): compare a required record against what DNS actually returned ----
+
+function gradeVerification(expected: string, txts: string[]): DnsRecordStatus {
+  if (txts.length === 0) return 'not_propagated';
+  const token = expected.slice(expected.indexOf('=') + 1).trim();
+  const hit = txts.some((t) => t.trim() === expected || t.trim() === token);
+  return hit ? 'verified' : 'mismatch';
+}
+
+function gradeSpf(expected: string, txts: string[]): DnsRecordStatus {
+  const spf = txts.filter((t) => t.trim().toLowerCase().startsWith('v=spf1'));
+  if (spf.length === 0) return 'not_propagated';
+  // Extract the mechanism (e.g. 'include:_spf.groviamail.com') from the expected value.
+  const mechanism = expected
+    .replace(/^v=spf1\s+/i, '')
+    .replace(/\s+~all$/i, '')
+    .trim()
+    .toLowerCase();
+  const hit = spf.some((t) => t.toLowerCase().includes(mechanism));
+  return hit ? 'verified' : 'mismatch';
+}
+
+function gradeDkim(expected: string, txts: string[]): DnsRecordStatus {
+  const dkim = txts.filter((t) => t.toLowerCase().includes('v=dkim1'));
+  if (dkim.length === 0) return 'not_propagated';
+  const expectedKey = stripWhitespace(expected.slice(expected.indexOf('p=') + 2));
+  const hit = dkim.some((t) => {
+    const idx = t.indexOf('p=');
+    if (idx === -1) return false;
+    return stripWhitespace(t.slice(idx + 2)) === expectedKey;
+  });
+  return hit ? 'verified' : 'mismatch';
+}
+
+function gradeDmarc(txts: string[]): DnsRecordStatus {
+  const dmarc = txts.filter((t) => t.trim().toLowerCase().startsWith('v=dmarc1'));
+  if (dmarc.length === 0) {
+    return txts.length === 0 ? 'not_propagated' : 'mismatch';
+  }
+  return 'verified';
+}
+
+export function gradeMx(
+  expectedHost: string,
+  observed: ReadonlyArray<{ exchange: string; priority: number }>,
+): DnsRecordStatus {
+  if (observed.length === 0) return 'not_propagated';
+  const target = normalizeName(expectedHost);
+  return observed.some((m) => normalizeName(m.exchange) === target) ? 'verified' : 'mismatch';
+}
+
+/** Grade a TXT-family record against the observed TXT strings at its name. */
+export function gradeTxt(record: RequiredDnsRecord, txts: string[]): DnsRecordStatus {
+  switch (record.kind) {
+    case 'verification':
+      return gradeVerification(record.value, txts);
+    case 'spf':
+      return gradeSpf(record.value, txts);
+    case 'dkim':
+      return gradeDkim(record.value, txts);
+    case 'dmarc':
+      return gradeDmarc(txts);
+    default:
+      return 'not_propagated';
+  }
+}

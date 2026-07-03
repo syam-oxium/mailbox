@@ -1,0 +1,155 @@
+# Single-server, self-hosted install. `docker compose up -d` on a fresh box (with open port 25 + a
+# domain pointing at it) brings up the whole mail product: Caddy (TLS) + webmail + admin + the inbound
+# SMTP daemon (:25) + an outbound Postfix MTA. Durable state lives on the `appdata` volume.
+#
+# The heavy infra (postgres/redis/nats/minio/opensearch) is under the `infra` profile for future
+# AI/search/scale — the default `up` stays lean:  docker compose --profile infra up -d
+name: email-platform
+
+x-app-env: &app-env
+  NODE_ENV: production
+  SESSION_COOKIE_SECURE: 'true'
+  SEED_DEMO_DATA: 'false'
+  IDENTITY_STORE_DIR: /data
+  DOMAIN_STORE_PATH: /data/domains.json
+  MAILBOX_STORE_DIR: /data/mailboxes
+  INBOUND_SECRET: ${INBOUND_SECRET:?set INBOUND_SECRET in .env}
+  # Outbound goes to the local Postfix container; per-domain DKIM is signed in-app from the store.
+  SMTP_HOST: postfix
+  SMTP_PORT: '587'
+  # DNS-record issuance (what the admin console tells the customer to publish).
+  MAIL_PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-}
+  MAIL_MX: ${MAIL_MX:-}
+  MAIL_SPF_MECHANISM: ${MAIL_SPF_MECHANISM:-}
+  MAIL_DKIM_SELECTOR: grovia
+  MAIL_DMARC_POLICY: quarantine
+  MAIL_DMARC_RUA: ${MAIL_DMARC_RUA:-}
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      WEBMAIL_DOMAIN: ${WEBMAIL_DOMAIN:?set WEBMAIL_DOMAIN in .env}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN:?set ADMIN_DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+    volumes:
+      - ../docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - webmail
+      - admin
+
+  webmail:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.next
+      args:
+        APP: webmail
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      PORT: '3000'
+      WEBMAIL_INBOUND_URL: http://webmail:3000/api/inbound
+    volumes:
+      - appdata:/data
+    expose:
+      - '3000'
+
+  admin:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.next
+      args:
+        APP: admin-console
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      PORT: '3000'
+    volumes:
+      - appdata:/data
+    expose:
+      - '3000'
+
+  inbound:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.daemon
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      INBOUND_PORT: '25'
+      INBOUND_SECRET: ${INBOUND_SECRET:?set INBOUND_SECRET in .env}
+      WEBMAIL_INBOUND_URL: http://webmail:3000/api/inbound
+    ports:
+      - '25:25'
+    depends_on:
+      - webmail
+
+  postfix:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.postfix
+    restart: unless-stopped
+    environment:
+      MAIL_HOSTNAME: ${MAIL_HOSTNAME:-mail.${PLATFORM_DOMAIN:-localhost}}
+    expose:
+      - '587'
+
+  # ---------- optional infra (future AI / search / scale) — `--profile infra` ----------
+  postgres:
+    profiles: ['infra']
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: platform
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-platform}
+      POSTGRES_DB: platform
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U platform']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    profiles: ['infra']
+    image: redis:7-alpine
+    command: ['redis-server', '--save', '', '--appendonly', 'no']
+
+  nats:
+    profiles: ['infra']
+    image: nats:2-alpine
+    command: ['-js']
+
+  minio:
+    profiles: ['infra']
+    image: minio/minio:latest
+    command: ['server', '/data', '--console-address', ':9001']
+    environment:
+      MINIO_ROOT_USER: platform
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-platform-secret}
+    volumes:
+      - miniodata:/data
+
+  opensearch:
+    profiles: ['infra']
+    image: opensearchproject/opensearch:2.18.0
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: 'true'
+      OPENSEARCH_JAVA_OPTS: '-Xms512m -Xmx512m'
+    volumes:
+      - osdata:/usr/share/opensearch/data
+
+volumes:
+  appdata:
+  caddy_data:
+  caddy_config:
+  pgdata:
+  miniodata:
+  osdata:

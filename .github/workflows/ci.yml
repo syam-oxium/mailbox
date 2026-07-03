@@ -1,0 +1,83 @@
+name: ci
+
+# Security-by-design CI gates (Doc-1 SYS-ENG-004, SYS-ENG-007): the verify gate plus SAST,
+# dependency, and secret scanning must pass before merge.
+#
+# The product lives in the email-platform/ subdirectory, so pnpm jobs run there via
+# `defaults.run.working-directory`. Repo-wide scanners (gitleaks, CodeQL) scan the whole tree.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  security-events: write
+
+defaults:
+  run:
+    working-directory: email-platform
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: email-platform/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Verify (format, lint, typecheck, depcruise, tests, build, traceability)
+        run: pnpm verify
+
+  dependency-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: email-platform/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Audit dependencies (fail on high/critical)
+        run: pnpm audit --audit-level=high
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan for committed secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITLEAKS_CONFIG: email-platform/.gitleaks.toml
+
+  sast:
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v3

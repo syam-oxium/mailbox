@@ -1,0 +1,31 @@
+{
+  "name": "@email-platform/acceptance",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "eslint src",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:unit": "vitest run --passWithNoTests",
+    "test:integration": "vitest run",
+    "build": "node -e \"\""
+  },
+  "dependencies": {
+    "@email-platform/domain-core": "workspace:*",
+    "@email-platform/testkit": "workspace:*",
+    "@email-platform/mailbox": "workspace:*",
+    "@email-platform/transport-routing": "workspace:*",
+    "@email-platform/deliverability": "workspace:*",
+    "@email-platform/reputation": "workspace:*",
+    "@email-platform/calendar": "workspace:*",
+    "@email-platform/contacts": "workspace:*",
+    "@email-platform/security-access": "workspace:*",
+    "@email-platform/compliance-archival": "workspace:*",
+    "@email-platform/inbound-security": "workspace:*",
+    "@email-platform/migration": "workspace:*",
+    "@email-platform/identity-directory": "workspace:*"
+  },
+  "devDependencies": {
+    "yaml": "^2.6.1"
+  }
+}

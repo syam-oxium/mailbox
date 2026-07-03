@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "description": "Non-functional requirement budgets / SLOs (Doc-1 SYS-NFR-*). Machine-readable so CI and dashboards can assert them.",
+  "availability": {
+    "SYS-NFR-001": { "slo": "99.9%", "monthlyErrorBudgetMinutes": 43.2 }
+  },
+  "latency": {
+    "SYS-NFR-002": { "apiP95Ms": 300, "apiP99Ms": 800 },
+    "SYS-NFR-003": { "webmailInteractiveP95Ms": 2000 }
+  },
+  "throughput": {
+    "SYS-NFR-004": { "inboundMsgsPerSec": 200, "outboundMsgsPerSec": 200 }
+  },
+  "durability": {
+    "SYS-NFR-006": { "objectDurability": "99.999999999%" }
+  },
+  "recovery": {
+    "SYS-NFR-007": { "rpoMinutes": 15, "rtoMinutes": 60 }
+  },
+  "capacity": {
+    "SYS-NFR-010": { "mailboxesSupported": 100000, "perMailboxQuotaGb": 50 },
+    "SYS-NFR-011": { "maxMessageSizeMb": 50 }
+  },
+  "scalability": {
+    "SYS-NFR-012": { "horizontalScaling": true, "statelessServices": true }
+  },
+  "observability": {
+    "SYS-NFR-014": { "metrics": true, "tracing": true, "structuredLogs": true },
+    "SYS-NFR-015": { "alertingConfigured": true }
+  },
+  "backup": {
+    "SYS-NFR-017": {
+      "backupFrequencyHours": 24,
+      "retentionDays": 35,
+      "restoreTestedQuarterly": true
+    }
+  }
+}

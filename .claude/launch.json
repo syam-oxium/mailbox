@@ -1,0 +1,49 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "webmail",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--dir", "email-platform/apps/webmail", "dev"],
+      "port": 3000
+    },
+    {
+      "name": "admin",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--dir", "email-platform/apps/admin-console", "dev"],
+      "port": 3001
+    },
+    {
+      "name": "mobile-web",
+      "runtimeExecutable": "/bin/sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/syamraju/Downloads/Projects/Mailbox/email-platform/apps/mobile && exec /Users/syamraju/development/flutter/bin/flutter run -d web-server --web-port 8095 --web-hostname 127.0.0.1"
+      ],
+      "port": 8095
+    },
+    {
+      "name": "mobile-web-demo",
+      "runtimeExecutable": "/bin/sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/syamraju/Downloads/Projects/Mailbox/email-platform/apps/mobile && exec /Users/syamraju/development/flutter/bin/flutter run -d web-server --web-port 8096 --web-hostname 127.0.0.1 --dart-define=DEMO_AUTOLOGIN=true"
+      ],
+      "port": 8096
+    },
+    {
+      "name": "mobile-web-static",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8097",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "/Users/syamraju/Downloads/Projects/Mailbox/email-platform/apps/mobile/build/web"
+      ],
+      "port": 8097
+    }
+  ]
+}

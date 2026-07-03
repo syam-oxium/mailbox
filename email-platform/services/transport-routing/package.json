@@ -1,0 +1,21 @@
+{
+  "name": "@email-platform/transport-routing",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "lint": "eslint src",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:unit": "vitest run",
+    "test:integration": "vitest run -c ../../vitest.integration.ts",
+    "build": "node -e \"\""
+  },
+  "dependencies": {
+    "@email-platform/contracts": "workspace:*",
+    "@email-platform/domain-core": "workspace:*"
+  }
+}

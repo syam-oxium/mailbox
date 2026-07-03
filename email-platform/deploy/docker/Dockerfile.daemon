@@ -1,0 +1,17 @@
+# syntax=docker/dockerfile:1.7
+# Inbound SMTP ingest daemon (services/inbound-security/src/daemon.ts). Runs the MX-facing listener,
+# then POSTs deliverable mail to the webmail /api/inbound endpoint. Binds :25 as root inside the
+# container (no host setcap needed).
+ARG NODE_VERSION=20-alpine
+
+FROM node:${NODE_VERSION} AS base
+RUN apk add --no-cache libc6-compat
+RUN corepack enable
+WORKDIR /repo
+COPY . .
+RUN pnpm install --frozen-lockfile
+
+ENV NODE_ENV=production
+ENV INBOUND_PORT=25
+EXPOSE 25
+CMD ["pnpm", "exec", "tsx", "services/inbound-security/src/daemon.ts"]

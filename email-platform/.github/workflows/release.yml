@@ -1,0 +1,51 @@
+name: release
+
+# Versioned, signed, reproducible release artifacts (Doc-1 SYS-ARCH-006).
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+  id-token: write # keyless cosign signing via OIDC
+  packages: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Reproducible build
+        env:
+          SOURCE_DATE_EPOCH: '0'
+        run: pnpm -r build
+      - name: Generate SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          format: spdx-json
+          output-file: sbom.spdx.json
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+      - name: Sign artifacts (keyless)
+        run: |
+          tar -czf release-${{ github.ref_name }}.tar.gz services packages apps
+          cosign sign-blob --yes release-${{ github.ref_name }}.tar.gz \
+            --output-signature release-${{ github.ref_name }}.tar.gz.sig \
+            --output-certificate release-${{ github.ref_name }}.tar.gz.pem
+      - name: Publish release with provenance
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-${{ github.ref_name }}.tar.gz
+            release-${{ github.ref_name }}.tar.gz.sig
+            release-${{ github.ref_name }}.tar.gz.pem
+            sbom.spdx.json

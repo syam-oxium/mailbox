@@ -1,0 +1,28 @@
+{
+  "name": "@email-platform/inbound-security",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "lint": "eslint src",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:unit": "vitest run",
+    "test:integration": "vitest run -c ../../vitest.integration.ts",
+    "build": "node -e \"\""
+  },
+  "dependencies": {
+    "@email-platform/contracts": "workspace:*",
+    "@email-platform/domain-core": "workspace:*",
+    "@email-platform/testkit": "workspace:*",
+    "mailparser": "^3.9.12",
+    "smtp-server": "^3.19.1"
+  },
+  "devDependencies": {
+    "@types/mailparser": "^3.4.6",
+    "@types/smtp-server": "^3.5.13"
+  }
+}

@@ -1,0 +1,44 @@
+# ── Dependencies ──
+node_modules/
+.pnpm-store/
+
+# ── Build output / caches ──
+dist/
+build/
+out/
+.next/
+.turbo/
+.cache/
+coverage/
+*.tsbuildinfo
+
+# ── Flutter / Dart (apps/mobile) ──
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+**/ios/Flutter/Flutter.framework
+**/ios/Flutter/Flutter.podspec
+**/ios/Pods/
+**/android/.gradle/
+**/android/local.properties
+
+# ── Test artifacts ──
+playwright-report/
+test-results/
+
+# ── Secrets / env (keep *.example) ──
+.env
+.env.*
+!.env.example
+!.env.prod.example
+
+# ── OS / editor cruft ──
+.DS_Store
+*.log
+*.pem
+*.key
+
+# ── Large reference material (design screenshots — not source; use Git LFS if you must version) ──
+Notion Mail web Mar 2026/
+grovia-ui.zip

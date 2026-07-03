@@ -1,0 +1,13 @@
+node_modules
+dist
+.next
+.turbo
+coverage
+pnpm-lock.yaml
+*.md
+docs/srs
+docs/traceability/matrix.yaml
+packages/ui/src/components
+packages/ui/src/hooks
+packages/ui/src/styles
+apps/mobile

@@ -1,0 +1,15 @@
+# Keep the Docker build context small + reproducible (host artifacts are rebuilt inside the image).
+**/node_modules
+**/.next
+**/.turbo
+**/dist
+**/coverage
+**/.git
+**/.DS_Store
+**/*.log
+**/.env
+**/.env.*
+apps/mobile
+deploy/compose/data
+**/.vercel
+**/.claude

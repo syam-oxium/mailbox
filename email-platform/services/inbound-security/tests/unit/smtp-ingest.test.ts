@@ -1,0 +1,96 @@
+import { describe, it, expect } from 'vitest';
+import { simpleParser } from 'mailparser';
+import {
+  ingestRaw,
+  toInboundMessage,
+  type Deliver,
+  type DeliverableMessage,
+  type IngestDeps,
+} from '../../src/index';
+import type { AuthResults } from '../../src/domain/pipeline';
+import type { Disposition } from '../../src/domain/disposition';
+
+const PASS: AuthResults = { spf: 'pass', dkim: 'pass', dmarc: 'pass', arc: 'pass' };
+
+const RAW = [
+  'From: Ada <ada@partner.com>',
+  'To: me@acme.com, ops@acme.com',
+  'Subject: Report',
+  'Message-ID: <m1@partner.com>',
+  'MIME-Version: 1.0',
+  'Content-Type: multipart/mixed; boundary="B"',
+  '',
+  '--B',
+  'Content-Type: text/plain',
+  '',
+  'Body text',
+  '--B',
+  'Content-Type: application/octet-stream',
+  'Content-Disposition: attachment; filename="a.txt"',
+  'Content-Transfer-Encoding: base64',
+  '',
+  'aGVsbG8=', // "hello"
+  '--B--',
+  '',
+].join('\r\n');
+
+function fakeDeps(disposition: Disposition, quarantineId?: string) {
+  const delivered: DeliverableMessage[] = [];
+  const deliver: Deliver = async (m) => {
+    delivered.push(m);
+  };
+  const deps: IngestDeps = {
+    inbound: {
+      async process() {
+        return {
+          disposition,
+          pipeline: { disposition, spamScore: 0, stages: [] },
+          ...(quarantineId ? { quarantineId } : {}),
+        };
+      },
+    },
+    deliver,
+    ids: { next: () => 'inb-1' },
+    authenticate: async () => PASS,
+  };
+  return { deps, delivered };
+}
+
+describe('toInboundMessage (MIME → pipeline message)', () => {
+  it('maps from/to/subject/body and hashes attachments with sha256', async () => {
+    const parsed = await simpleParser(Buffer.from(RAW));
+    const msg = toInboundMessage('inb-1', parsed, PASS);
+    expect(msg.from).toBe('ada@partner.com');
+    expect(msg.to).toEqual(['me@acme.com', 'ops@acme.com']);
+    expect(msg.subject).toBe('Report');
+    expect(msg.body).toContain('Body text');
+    expect(msg.attachments).toHaveLength(1);
+    expect(msg.attachments[0]).toMatchObject({ filename: 'a.txt', sizeBytes: 5 });
+    // sha256("hello")
+    expect(msg.attachments[0]?.sha256).toBe(
+      '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824',
+    );
+  });
+});
+
+describe('ingestRaw (parse → pipeline → conditional delivery)', () => {
+  it('delivers a message the pipeline accepts', async () => {
+    const { deps, delivered } = fakeDeps('deliver');
+    const result = await ingestRaw(deps, Buffer.from(RAW), {});
+    expect(result).toMatchObject({ disposition: 'deliver', delivered: true });
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]).toMatchObject({ from: 'ada@partner.com', subject: 'Report' });
+    expect(delivered[0]?.messageIdHeader).toBe('<m1@partner.com>');
+  });
+
+  it('withholds a quarantined message from the inbox', async () => {
+    const { deps, delivered } = fakeDeps('quarantine', 'q-9');
+    const result = await ingestRaw(deps, Buffer.from(RAW), {});
+    expect(result).toMatchObject({
+      disposition: 'quarantine',
+      delivered: false,
+      quarantineId: 'q-9',
+    });
+    expect(delivered).toHaveLength(0);
+  });
+});

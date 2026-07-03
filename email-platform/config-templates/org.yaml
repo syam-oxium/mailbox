@@ -1,0 +1,25 @@
+# Organization identity and directory seed (SYS-FND-001/003).
+organization:
+  name: Acme, Inc.
+  primary_domain: acme.example
+  locale: en-US
+  timezone: America/Los_Angeles
+
+# OU tree + configuration-group strategy documented before user creation (SYS-FND-003).
+org_units:
+  - path: /
+    name: Acme
+    children:
+      - path: /engineering
+        name: Engineering
+      - path: /support
+        name: Support
+      - path: /executives
+        name: Executives
+
+# Super-admin break-glass account (SYS-FND-004) — excluded from automated deprovisioning,
+# secured with a phishing-resistant factor. Created during genesis bootstrap.
+break_glass:
+  email: breakglass@acme.example
+  require_phishing_resistant_2sv: true
+  exclude_from_auto_deprovision: true

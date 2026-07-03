@@ -1,0 +1,28 @@
+# Security & access posture defaults (SYS-SEC-001…007).
+two_step:
+  required_for_all: true
+  admins_require_phishing_resistant: true # security key / passkey only (SYS-SEC-001)
+
+access_governance:
+  legacy_password_protocols_disabled: true # OAuth-only (SYS-SEC-003)
+  context_aware:
+    enabled: true # posture-based access (SYS-SEC-005)
+    require_managed_device_for_admin: true
+
+dlp:
+  enabled: true # SYS-SEC-004
+  rules:
+    - name: credit-card
+      detector: luhn
+      action: block
+    - name: national-id
+      detector: regex
+      action: warn
+
+client_side_encryption:
+  enabled: false # SYS-SEC-006 (enable when a KMS/HSM is provisioned)
+
+transport_security:
+  tls_min_version: '1.2' # SYS-SEC-007
+  mta_sts_mode: testing # testing -> enforce after >=2 weeks (SYS-AUTH-005)
+  tls_rpt_enabled: true

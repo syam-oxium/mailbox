@@ -1,0 +1,18 @@
+# Retention, journaling and legal-hold defaults (SYS-CMP-002/003/004).
+retention:
+  default_days: 730 # longest-applicable-rule-wins (SYS-CMP-002)
+  rules:
+    - name: finance
+      match: { ou: /finance }
+      days: 2555 # 7 years
+    - name: ephemeral
+      match: { label: chat }
+      days: 90
+
+journaling:
+  enabled: true # complete-capture journaling (SYS-CMP-003)
+  capture: [inbound, outbound, internal]
+
+legal_hold:
+  # Holds override retention purges regardless of duration (SYS-CMP-004).
+  enabled: true

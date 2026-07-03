@@ -1,0 +1,16 @@
+# gitleaks configuration (Doc-1 SYS-ENG-004 secret scanning).
+title = "email-platform secret scan"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Test fixtures and example values are not real secrets."
+paths = [
+  '''.*\.test\.ts$''',
+  '''.*/fixtures/.*''',
+]
+regexes = [
+  '''me@acme\.com''',
+  '''support@acme\.com''',
+]

@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: email-platform
+resources:
+  - namespace.yaml
+  - infra.yaml
+  - webmail.yaml
+  - admin-console.yaml
+  - ingress.yaml
+  - ha.yaml
+  - backup.yaml
+  - observability.yaml

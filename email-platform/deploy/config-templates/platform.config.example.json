@@ -1,0 +1,25 @@
+{
+  "org": {
+    "name": "Acme Corporation",
+    "primaryDomain": "acme.test"
+  },
+  "sending": {
+    "mode": "relay",
+    "relayHost": "smtp-relay.example.net",
+    "perMailboxDailyCap": 2000,
+    "recipientsPerMessageCap": 500
+  },
+  "retention": {
+    "defaultDays": 3650,
+    "quarantineDays": 30
+  },
+  "quotas": {
+    "perMailboxBytes": 34359738368
+  },
+  "features": {
+    "calendar": true,
+    "contacts": true,
+    "sharedMailbox": true,
+    "clientSideEncryption": false
+  }
+}

@@ -1,0 +1,179 @@
+import { createHash } from 'node:crypto';
+import { SMTPServer } from 'smtp-server';
+import { simpleParser, type ParsedMail, type AddressObject } from 'mailparser';
+import type { InboundSecurityService } from '../../application/inbound-service';
+import type { AuthResults, InboundMessage } from '../../domain/pipeline';
+import type { Disposition } from '../../domain/disposition';
+import type { IdGenerator } from '../../ports/outbound/ports';
+
+/**
+ * Real inbound SMTP ingest (Doc-1 SYS-INB-001..007). A public MX-facing SMTP daemon that accepts a
+ * message over the wire, parses the MIME, runs it through the inbound-security pipeline (spam,
+ * malware sandbox, spoof/auth, content compliance), and — only for deliverable dispositions — hands
+ * it to a `deliver` callback (the caller wires that to a mailbox). Quarantined / rejected mail is
+ * retained by the pipeline (journal + quarantine store) and never reaches the inbox.
+ *
+ * This adapter deliberately does NOT import the mailbox package (cross-service imports are forbidden
+ * by SYS-ARCH-002); composition happens in the app/deployment entrypoint via `deliver`.
+ */
+
+export interface DeliverableMessage {
+  from: string;
+  to: string[];
+  subject: string;
+  /** HTML body when present, else the plain-text body. */
+  body: string;
+  messageIdHeader: string;
+}
+
+export type Deliver = (msg: DeliverableMessage) => Promise<void>;
+
+export interface AuthContext {
+  remoteAddress?: string;
+  mailFrom?: string;
+}
+
+/**
+ * Resolves SPF/DKIM/DMARC/ARC for a received message. The default is conservative — every result is
+ * `none` (i.e. unauthenticated) so the pipeline treats unauthenticated senders as suspicious. A
+ * production deployment injects a real resolver (e.g. `mailauth`) that validates the raw message.
+ */
+export type Authenticate = (raw: Buffer, ctx: AuthContext) => Promise<AuthResults>;
+
+const UNAUTHENTICATED: AuthResults = { spf: 'none', dkim: 'none', dmarc: 'none', arc: 'none' };
+
+/** Dispositions that should land in a mailbox. Spam/quarantine/reject are withheld from the inbox. */
+const DELIVERABLE: ReadonlySet<Disposition> = new Set<Disposition>(['deliver', 'banner']);
+
+export interface IngestDeps {
+  inbound: Pick<InboundSecurityService, 'process'>;
+  deliver: Deliver;
+  ids: IdGenerator;
+  authenticate?: Authenticate;
+}
+
+export interface IngestResult {
+  disposition: Disposition;
+  delivered: boolean;
+  quarantineId?: string;
+}
+
+function addresses(field: AddressObject | AddressObject[] | undefined): string[] {
+  if (!field) return [];
+  const list = Array.isArray(field) ? field : [field];
+  return list.flatMap((obj) =>
+    obj.value.map((v) => v.address).filter((a): a is string => Boolean(a)),
+  );
+}
+
+function bodyOf(parsed: ParsedMail): string {
+  return typeof parsed.html === 'string' ? parsed.html : (parsed.text ?? '');
+}
+
+/** Pure mapping from a parsed MIME message to the pipeline's InboundMessage (unit-testable). */
+export function toInboundMessage(
+  id: string,
+  parsed: ParsedMail,
+  auth: AuthResults,
+): InboundMessage {
+  return {
+    id,
+    from: parsed.from?.value[0]?.address ?? '',
+    to: addresses(parsed.to),
+    subject: parsed.subject ?? '',
+    body: bodyOf(parsed),
+    auth,
+    attachments: (parsed.attachments ?? []).map((att) => ({
+      filename: att.filename?.trim() || 'attachment',
+      sha256: createHash('sha256').update(att.content).digest('hex'),
+      sizeBytes: att.size ?? att.content.length,
+    })),
+  };
+}
+
+/**
+ * Ingest one raw RFC822 message: parse → authenticate → run the security pipeline → deliver when the
+ * disposition permits. Exposed separately from the SMTP server so it can be exercised without a
+ * socket.
+ */
+export async function ingestRaw(
+  deps: IngestDeps,
+  raw: Buffer,
+  ctx: AuthContext,
+): Promise<IngestResult> {
+  const parsed = await simpleParser(raw);
+  const auth = deps.authenticate ? await deps.authenticate(raw, ctx) : UNAUTHENTICATED;
+  const id = deps.ids.next('inb');
+  const msg = toInboundMessage(id, parsed, auth);
+  const result = await deps.inbound.process(msg);
+  const delivered = DELIVERABLE.has(result.disposition);
+  if (delivered) {
+    await deps.deliver({
+      from: msg.from,
+      to: msg.to,
+      subject: msg.subject,
+      body: msg.body,
+      messageIdHeader: parsed.messageId ?? `${id}@ingest`,
+    });
+  }
+  return {
+    disposition: result.disposition,
+    delivered,
+    ...(result.quarantineId ? { quarantineId: result.quarantineId } : {}),
+  };
+}
+
+export interface SmtpIngestServer {
+  listen(port: number, host?: string): Promise<void>;
+  close(): Promise<void>;
+  readonly server: SMTPServer;
+}
+
+/**
+ * Create (but do not start) the SMTP ingest daemon. Bind it with `listen(25)` behind a public MX.
+ * `onError` receives per-message ingest failures so the caller can log/alert; the SMTP session is
+ * still failed with a 451 so the sending MTA retries.
+ */
+export function createSmtpIngestServer(
+  deps: IngestDeps,
+  opts: { banner?: string; onError?: (err: unknown) => void } = {},
+): SmtpIngestServer {
+  const server = new SMTPServer({
+    authOptional: true,
+    banner: opts.banner ?? 'email-platform inbound',
+    onData(stream, session, callback) {
+      const chunks: Buffer[] = [];
+      stream.on('data', (chunk: Buffer) => chunks.push(chunk));
+      stream.on('end', () => {
+        const raw = Buffer.concat(chunks);
+        const mailFrom = session.envelope.mailFrom ? session.envelope.mailFrom.address : undefined;
+        ingestRaw(deps, raw, {
+          remoteAddress: session.remoteAddress,
+          ...(mailFrom ? { mailFrom } : {}),
+        })
+          .then(() => callback())
+          .catch((err) => {
+            opts.onError?.(err);
+            callback(new Error('451 temporary failure, please retry'));
+          });
+      });
+      stream.on('error', (err) => {
+        opts.onError?.(err);
+        callback(new Error('451 stream error, please retry'));
+      });
+    },
+  });
+
+  return {
+    server,
+    listen: (port, host) =>
+      new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(port, host, () => {
+          server.removeListener('error', reject);
+          resolve();
+        });
+      }),
+    close: () => new Promise<void>((resolve) => server.close(resolve)),
+  };
+}

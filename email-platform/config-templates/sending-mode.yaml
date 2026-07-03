@@ -1,0 +1,28 @@
+# F2 outbound sending mode (SYS-ARCH-004, SYS-REP-001/002).
+# The platform supports two mutually-exclusive postures behind the SenderPort (SYS-ENG-002):
+#
+#   direct  — we operate our own egress IPs and reputation (SYS-REP own-IP fork).
+#   relay   — we hand off to a documented smarthost / relay provider (SYS-REP relay fork).
+#
+sending:
+  mode: relay # one of: direct | relay
+
+  direct:
+    egress_pools:
+      - name: transactional
+        ips: [] # e.g. ["203.0.113.10"]
+      - name: bulk
+        ips: []
+    warming:
+      enabled: true
+      start_volume: 50
+      target_volume: 100000
+      days: 30
+
+  relay:
+    host: smarthost.example.net
+    port: 587
+    require_tls: true
+    require_auth: true
+    # Credentials are resolved from the secrets vault, never stored here (SYS-ENG-004).
+    credentials_ref: vault://email-platform/relay

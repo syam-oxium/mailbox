@@ -1,0 +1,64 @@
+# High availability + autoscaling (Doc-1 SYS-NFR-006 uptime SLO/HA, SYS-NFR-007 concurrency).
+# PodDisruptionBudgets keep a minimum available during voluntary disruption; HPAs scale on load;
+# topologySpreadConstraints (set on the Deployments via patches) spread replicas across zones.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: webmail
+  namespace: email-platform
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: webmail
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: admin-console
+  namespace: email-platform
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: admin-console
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: webmail
+  namespace: email-platform
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: webmail
+  minReplicas: 2
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: admin-console
+  namespace: email-platform
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: admin-console
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

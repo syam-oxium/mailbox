@@ -1,0 +1,13 @@
+# Code ownership + mandatory reviewers (Doc-1 SYS-ENG-007).
+# Security-sensitive paths require review from the security owners (a second reviewer).
+
+* @platform/maintainers
+
+# Security-sensitive paths — require a second, security-team reviewer.
+/services/security-access/        @platform/security @platform/maintainers
+/services/auth-email/             @platform/security @platform/maintainers
+/services/inbound-security/       @platform/security @platform/maintainers
+/services/identity-directory/     @platform/security @platform/maintainers
+/services/compliance-archival/    @platform/security @platform/maintainers
+/packages/ui/src/lib/sanitize-html.ts @platform/security @platform/maintainers
+/.github/workflows/               @platform/security @platform/maintainers

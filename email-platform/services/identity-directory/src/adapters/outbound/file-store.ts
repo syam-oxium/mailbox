@@ -1,0 +1,125 @@
+import { promises as fs } from 'node:fs';
+import { dirname } from 'node:path';
+import { isSuperAdmin, type User } from '../../domain/user';
+import type { OrgUnit } from '../../domain/org-unit';
+import type { DomainRegistration } from '../../domain/domain-registration';
+import type {
+  DomainRepository,
+  OrgUnitRepository,
+  UserRepository,
+} from '../../ports/outbound/repositories';
+
+/**
+ * Durable, mtime-aware keyed JSON store: an in-memory Map hydrated from a file, written through
+ * (serialized, atomic temp+rename, 0600). Reads re-hydrate when the file's mtime changes, so a
+ * SEPARATE process that only reads (webmail) sees writes made by another process (admin) without a
+ * restart — the property that makes "provision in admin, log in on webmail" work against one shared
+ * data directory. Single-writer per file is assumed (admin owns identity writes).
+ */
+class JsonKeyedStore<T> {
+  private cache: Map<string, T> | null = null;
+  private mtimeMs = -1;
+  private writeChain: Promise<void> = Promise.resolve();
+
+  constructor(
+    private readonly filePath: string,
+    private readonly keyOf: (item: T) => string,
+  ) {}
+
+  private async load(): Promise<Map<string, T>> {
+    try {
+      const stat = await fs.stat(this.filePath);
+      if (this.cache && stat.mtimeMs === this.mtimeMs) return this.cache;
+      const raw = await fs.readFile(this.filePath, 'utf8');
+      const list: unknown = JSON.parse(raw);
+      const map = new Map<string, T>();
+      if (Array.isArray(list)) for (const it of list as T[]) map.set(this.keyOf(it), it);
+      this.cache = map;
+      this.mtimeMs = stat.mtimeMs;
+    } catch (err: unknown) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+        console.error(`[JsonKeyedStore] could not read ${this.filePath}:`, err);
+      }
+      this.cache = this.cache ?? new Map();
+    }
+    return this.cache;
+  }
+
+  private persist(map: Map<string, T>): Promise<void> {
+    this.writeChain = this.writeChain.then(async () => {
+      await fs.mkdir(dirname(this.filePath), { recursive: true });
+      const tmp = `${this.filePath}.tmp`;
+      await fs.writeFile(tmp, JSON.stringify([...map.values()], null, 2), { mode: 0o600 });
+      await fs.rename(tmp, this.filePath);
+      this.mtimeMs = (await fs.stat(this.filePath)).mtimeMs;
+    });
+    return this.writeChain;
+  }
+
+  async put(item: T): Promise<void> {
+    const map = await this.load();
+    map.set(this.keyOf(item), item);
+    await this.persist(map);
+  }
+  async byKey(key: string): Promise<T | null> {
+    return (await this.load()).get(key) ?? null;
+  }
+  async values(): Promise<T[]> {
+    return [...(await this.load()).values()];
+  }
+}
+
+export class FileUserRepository implements UserRepository {
+  private readonly store: JsonKeyedStore<User>;
+  constructor(filePath: string) {
+    this.store = new JsonKeyedStore(filePath, (u) => u.id);
+  }
+  save(user: User): Promise<void> {
+    return this.store.put(user);
+  }
+  findById(id: string): Promise<User | null> {
+    return this.store.byKey(id);
+  }
+  async findByEmail(email: string): Promise<User | null> {
+    const lower = email.toLowerCase();
+    return (await this.store.values()).find((u) => u.email.toLowerCase() === lower) ?? null;
+  }
+  list(): Promise<User[]> {
+    return this.store.values();
+  }
+  async countSuperAdmins(): Promise<number> {
+    return (await this.store.values()).filter(isSuperAdmin).length;
+  }
+}
+
+export class FileOrgUnitRepository implements OrgUnitRepository {
+  private readonly store: JsonKeyedStore<OrgUnit>;
+  constructor(filePath: string) {
+    this.store = new JsonKeyedStore(filePath, (o) => o.id);
+  }
+  save(unit: OrgUnit): Promise<void> {
+    return this.store.put(unit);
+  }
+  get(id: string): Promise<OrgUnit | null> {
+    return this.store.byKey(id);
+  }
+  all(): Promise<OrgUnit[]> {
+    return this.store.values();
+  }
+}
+
+export class FileDomainRepository implements DomainRepository {
+  private readonly store: JsonKeyedStore<DomainRegistration>;
+  constructor(filePath: string) {
+    this.store = new JsonKeyedStore(filePath, (r) => r.domain.toLowerCase());
+  }
+  save(reg: DomainRegistration): Promise<void> {
+    return this.store.put(reg);
+  }
+  get(domain: string): Promise<DomainRegistration | null> {
+    return this.store.byKey(domain.toLowerCase());
+  }
+  all(): Promise<DomainRegistration[]> {
+    return this.store.values();
+  }
+}

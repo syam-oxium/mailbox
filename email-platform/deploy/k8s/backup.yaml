@@ -1,0 +1,40 @@
+# Point-in-time backup/restore (Doc-1 SYS-NFR-011). Archival is NOT backup: this is a separate
+# capability. A CronJob takes consistent snapshots of Postgres + the object store on a cadence that
+# satisfies the 15-minute RPO; restores are driven by the backup domain's planPointInTimeRestore().
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pitr-backup
+  namespace: email-platform
+spec:
+  schedule: '*/15 * * * *' # every 15 minutes → RPO ≤ 15 min
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 24
+  failedJobsHistoryLimit: 24
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: backup
+              image: ghcr.io/email-platform/backup-agent:latest
+              args: ['snapshot', '--rpo-minutes=15', '--rto-minutes=60']
+              envFrom:
+                - secretRef:
+                    name: email-platform-secrets
+---
+# WAL/incremental shipping sidecar config is provided via the backup-agent; full snapshots roll up
+# nightly while 15-minute incrementals keep the achievable restore point within RPO.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backup-policy
+  namespace: email-platform
+data:
+  rpo-minutes: '15'
+  rto-minutes: '60'
+  full-schedule: '0 2 * * *'
+  incremental-schedule: '*/15 * * * *'
+  retention-days: '35'

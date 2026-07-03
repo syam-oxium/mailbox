@@ -1,0 +1,69 @@
+import type { StoredMessage } from '../../domain/message';
+import type { Draft, OutboxEntry } from '../../domain/compose';
+import type { Label } from '../../domain/folders';
+import type { Rule } from '../../domain/rules';
+import type { MailboxSettings } from '../../domain/settings';
+
+export interface Clock {
+  now(): Date;
+}
+export interface IdGenerator {
+  next(prefix?: string): string;
+}
+
+export interface MailboxRepo {
+  messages(): Promise<StoredMessage[]>;
+  saveMessage(msg: StoredMessage): Promise<void>;
+  getMessage(id: string): Promise<StoredMessage | null>;
+  deleteMessage(id: string): Promise<void>;
+
+  drafts(): Promise<Draft[]>;
+  saveDraft(draft: Draft): Promise<void>;
+  deleteDraft(id: string): Promise<void>;
+
+  labels(): Promise<Label[]>;
+  saveLabel(label: Label): Promise<void>;
+
+  rules(): Promise<Rule[]>;
+  saveRule(rule: Rule): Promise<void>;
+
+  outbox(): Promise<OutboxEntry[]>;
+  saveOutbox(entry: OutboxEntry): Promise<void>;
+
+  getSettings(): Promise<MailboxSettings>;
+  saveSettings(settings: MailboxSettings): Promise<void>;
+}
+
+/** An attachment as it travels to transport — raw bytes, since the SMTP adapter has no blob store. */
+export interface OutboundAttachment {
+  filename: string;
+  contentType: string;
+  content: Uint8Array;
+  inline?: boolean;
+  contentId?: string;
+}
+
+export interface OutboundPort {
+  send(envelope: {
+    from: string;
+    to: string[];
+    subject: string;
+    body: string;
+    attachments?: OutboundAttachment[];
+  }): Promise<void>;
+}
+
+/**
+ * Content-addressable store for attachment bytes (Doc-1 SYS-MBX-003). Metadata rides on messages;
+ * bytes live here behind an opaque, unguessable id.
+ */
+export interface AttachmentBlobStore {
+  put(
+    bytes: Uint8Array,
+    meta: { contentType: string; filename: string },
+  ): Promise<{ id: string; size: number; sha256: string }>;
+  get(
+    id: string,
+  ): Promise<{ bytes: Uint8Array; contentType: string; filename: string; size: number } | null>;
+  delete(id: string): Promise<void>;
+}

@@ -1,0 +1,15 @@
+# Reverse proxy + automatic Let's Encrypt TLS. Domains come from env (set in .env). The customer's
+# WEBMAIL_DOMAIN / ADMIN_DOMAIN must resolve to this host and ports 80/443 must be reachable for ACME.
+{
+	email {$ACME_EMAIL}
+}
+
+{$WEBMAIL_DOMAIN} {
+	encode gzip
+	reverse_proxy webmail:3000
+}
+
+{$ADMIN_DOMAIN} {
+	encode gzip
+	reverse_proxy admin:3000
+}

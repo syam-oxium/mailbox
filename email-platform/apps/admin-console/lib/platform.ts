@@ -1,0 +1,141 @@
+import {
+  createIdentityDirectory,
+  NodeDnsVerifier,
+  NodeDkimKeyGenerator,
+  readMailDnsConfig,
+  FileUserRepository,
+  FileOrgUnitRepository,
+  FileDomainRepository,
+  type IdentityDirectory,
+} from '@email-platform/identity-directory';
+import { createAdminControlPlane, AdminControlPlane } from '@email-platform/admin-control-plane';
+import { createSecurityAccess, SecurityAccessService } from '@email-platform/security-access';
+import {
+  createInboundSecurity,
+  InboundSecurityService,
+  DEFAULT_PIPELINE_CONFIG,
+} from '@email-platform/inbound-security';
+import {
+  createComplianceArchival,
+  ComplianceArchivalService,
+} from '@email-platform/compliance-archival';
+import { createDeliverability, DeliverabilityService } from '@email-platform/deliverability';
+import { createReputation, ReputationService } from '@email-platform/reputation';
+import {
+  SessionStore,
+  FileCredentialStore,
+  InMemoryCredentialStore,
+  type CredentialStore,
+} from '@email-platform/authn';
+
+/**
+ * In-process composition root for the admin console (the in-memory deployment profile). Held on
+ * globalThis so it survives Next's dev HMR. A production build swaps the service adapters for
+ * Postgres/DNS-backed ones; the UI is unchanged.
+ */
+interface Platform {
+  identity: IdentityDirectory;
+  admin: AdminControlPlane;
+  security: SecurityAccessService;
+  inbound: InboundSecurityService;
+  compliance: ComplianceArchivalService;
+  deliverability: DeliverabilityService;
+  reputation: ReputationService;
+  sessions: SessionStore;
+  credentials: CredentialStore;
+  seeded: boolean;
+}
+
+const globalScope = globalThis as unknown as { __adminPlatform?: Platform };
+
+function build(): Platform {
+  // Persist domain registrations (ownership token + DKIM keypair) to disk when DOMAIN_STORE_PATH is
+  // set, so they survive restarts/redeploys instead of rotating on every boot. Falls back to the
+  // in-memory repo (unset ⇒ local dev / tests) with no behavior change.
+  const domainStorePath = process.env.DOMAIN_STORE_PATH?.trim();
+  // Persist admin identity (users + org units, hence the genesis super-admin) to disk when
+  // IDENTITY_STORE_DIR is set, so the admin login survives restarts instead of resetting to the
+  // first-run /genesis setup on every boot.
+  const identityDir = process.env.IDENTITY_STORE_DIR?.trim();
+  return {
+    identity: createIdentityDirectory({
+      dns: new NodeDnsVerifier(),
+      dkim: new NodeDkimKeyGenerator(),
+      mailDns: readMailDnsConfig(),
+      ...(domainStorePath ? { domains: new FileDomainRepository(domainStorePath) } : {}),
+      ...(identityDir
+        ? {
+            users: new FileUserRepository(`${identityDir}/users.json`),
+            orgUnits: new FileOrgUnitRepository(`${identityDir}/org-units.json`),
+          }
+        : {}),
+    }),
+    admin: createAdminControlPlane(),
+    security: createSecurityAccess().service,
+    inbound: createInboundSecurity({
+      config: DEFAULT_PIPELINE_CONFIG,
+      roster: { reviewers: ['admin@acme.com'] },
+    }).service,
+    compliance: createComplianceArchival().service,
+    deliverability: createDeliverability(),
+    reputation: createReputation(),
+    sessions: new SessionStore(),
+    // Password verifiers live next to identity in the shared data dir; admin writes them at
+    // provisioning time and webmail reads them at login (both point at the same credentials.json).
+    credentials: identityDir
+      ? new FileCredentialStore(`${identityDir}/credentials.json`)
+      : new InMemoryCredentialStore(),
+    seeded: false,
+  };
+}
+
+export const platform: Platform =
+  globalScope.__adminPlatform ?? (globalScope.__adminPlatform = build());
+
+/** Seed a couple of quarantined messages so the review queue (UI-QUAR) is populated. */
+export async function ensureSecuritySeeded(): Promise<void> {
+  if (platform.seeded) return;
+  platform.seeded = true;
+  await platform.inbound.process({
+    id: 'seed-spoof',
+    from: 'ceo@acme-payroll.com',
+    to: ['finance@acme.com'],
+    subject: 'Urgent wire transfer request',
+    body: 'Please send the bitcoin wire transfer now, act now, confidential.',
+    auth: { spf: 'fail', dkim: 'fail', dmarc: 'fail', arc: 'none' },
+    attachments: [],
+  });
+  await platform.inbound.process({
+    id: 'seed-malware',
+    from: 'invoices@unknown.io',
+    to: ['ap@acme.com'],
+    subject: 'Invoice attached',
+    body: 'See attached invoice.',
+    auth: { spf: 'pass', dkim: 'pass', dmarc: 'pass', arc: 'pass' },
+    attachments: [{ filename: 'invoice.exe', sha256: 'abc123', sizeBytes: 4096 }],
+  });
+
+  // Seed deliverability telemetry + a warming plan for the dashboards (CAP-DEL/REP).
+  platform.deliverability.ingest({
+    stream: 'transactional',
+    sent: 12000,
+    delivered: 11940,
+    bounced: 60,
+    complaints: 6,
+    dkimPass: 11940,
+    spfPass: 11940,
+    dmarcPass: 11940,
+  });
+  platform.deliverability.ingest({
+    stream: 'bulk',
+    sent: 50000,
+    delivered: 49000,
+    bounced: 1000,
+    complaints: 180,
+    dkimPass: 49000,
+    spfPass: 48500,
+    dmarcPass: 48000,
+  });
+  platform.reputation.planWarming(50, 100000, 14);
+  platform.reputation.recordSample({ at: new Date(), complaintRate: 0.0008, score: 92 });
+}

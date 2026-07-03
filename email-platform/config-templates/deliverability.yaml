@@ -1,0 +1,22 @@
+# Deliverability, stream separation and warming (SYS-DEL-001…006, SYS-REP-003).
+streams:
+  # Stream separation keeps transactional reputation isolated from bulk (SYS-MTA-006, SYS-DEL-005).
+  - name: transactional
+    egress_pool: transactional
+  - name: bulk
+    egress_pool: bulk
+
+thresholds:
+  spam_complaint_rate_max: 0.003 # < 0.30% hard gate (SYS-AUTH-007)
+  spam_complaint_rate_target: 0.001 # < 0.1% target
+  bounce_rate_max: 0.05
+
+blocklist_monitoring:
+  enabled: true # SYS-DEL-006
+  sources: [spamhaus-zen, barracuda, spamcop]
+  delisting_runbook: docs/runbooks/blocklist-delisting.md
+
+role_mailboxes:
+  # Abuse/postmaster monitored (SYS-DEL-008).
+  abuse: abuse@acme.example
+  postmaster: postmaster@acme.example

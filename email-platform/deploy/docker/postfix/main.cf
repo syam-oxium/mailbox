@@ -1,0 +1,19 @@
+# Outbound-only MTA (containerized). myhostname + mynetworks are set at runtime by entrypoint.sh from
+# env. The submission (:587) listener is added by the entrypoint; the public :25 smtpd is removed
+# because the inbound daemon container owns MX. relayhost empty = deliver direct-to-recipient-MX.
+compatibility_level = 3.6
+
+inet_interfaces = all
+inet_protocols = ipv4
+mydestination = localhost
+relayhost =
+
+smtp_tls_security_level = may
+smtp_tls_loglevel = 1
+
+message_size_limit = 41943040
+maximal_queue_lifetime = 1d
+bounce_queue_lifetime = 4h
+
+# Log to container stdout so `docker logs` / `docker compose logs postfix` shows delivery.
+maillog_file = /dev/stdout

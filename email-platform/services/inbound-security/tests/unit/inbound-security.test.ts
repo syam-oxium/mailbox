@@ -1,0 +1,107 @@
+import { describe, it, expect } from 'vitest';
+import { FakeClock } from '@email-platform/testkit';
+import {
+  createInboundSecurity,
+  runPipeline,
+  DEFAULT_PIPELINE_CONFIG,
+  type InboundMessage,
+  type AuthResults,
+} from '../../src/index';
+
+const goodAuth: AuthResults = { spf: 'pass', dkim: 'pass', dmarc: 'pass', arc: 'pass' };
+
+function msg(overrides: Partial<InboundMessage> = {}): InboundMessage {
+  return {
+    id: overrides.id ?? 'm1',
+    from: overrides.from ?? 'sender@partner.com',
+    to: overrides.to ?? ['me@acme.com'],
+    subject: overrides.subject ?? 'Hello',
+    body: overrides.body ?? 'A normal message',
+    auth: overrides.auth ?? goodAuth,
+    attachments: overrides.attachments ?? [],
+  };
+}
+
+describe('inbound-security / pipeline (SYS-INB-001/002/003)', () => {
+  it('delivers clean authenticated mail', () => {
+    const r = runPipeline(msg(), DEFAULT_PIPELINE_CONFIG);
+    expect(r.disposition).toBe('deliver');
+  });
+
+  it('quarantines on DMARC failure', () => {
+    const r = runPipeline(msg({ auth: { ...goodAuth, dmarc: 'fail' } }), DEFAULT_PIPELINE_CONFIG);
+    expect(r.disposition).toBe('quarantine');
+  });
+
+  it('marks spammy content as spam', () => {
+    const r = runPipeline(
+      msg({ subject: 'WIRE TRANSFER', body: 'send bitcoin to the prince, act now' }),
+      DEFAULT_PIPELINE_CONFIG,
+    );
+    expect(r.disposition).toBe('spam');
+    expect(r.spamScore).toBeGreaterThanOrEqual(5);
+  });
+
+  it('rejects known malware and quarantines dangerous extensions', () => {
+    const cfg = { ...DEFAULT_PIPELINE_CONFIG, maliciousHashes: ['deadbeef'] };
+    expect(
+      runPipeline(
+        msg({ attachments: [{ filename: 'invoice.pdf', sha256: 'deadbeef', sizeBytes: 10 }] }),
+        cfg,
+      ).disposition,
+    ).toBe('reject');
+    expect(
+      runPipeline(
+        msg({ attachments: [{ filename: 'setup.exe', sha256: 'abc', sizeBytes: 10 }] }),
+        cfg,
+      ).disposition,
+    ).toBe('quarantine');
+  });
+});
+
+describe('inbound-security / quarantine workflow (SYS-INB-004)', () => {
+  it('quarantines and only named reviewers can release', async () => {
+    const clock = new FakeClock(new Date('2026-01-01T00:00:00Z'));
+    const { service } = createInboundSecurity({
+      clock,
+      roster: { reviewers: ['secops@acme.com'] },
+    });
+
+    const res = await service.process(msg({ id: 'bad', auth: { ...goodAuth, dmarc: 'fail' } }));
+    expect(res.disposition).toBe('quarantine');
+    const qid = res.quarantineId!;
+
+    await expect(service.releaseQuarantine(qid, 'random@acme.com')).rejects.toThrow();
+
+    const released = await service.releaseQuarantine(qid, 'secops@acme.com', 'false positive');
+    expect(released.state).toBe('released');
+    expect(released.reviewedBy).toBe('secops@acme.com');
+  });
+});
+
+describe('inbound-security / logging + journaling (SYS-INB-005/006)', () => {
+  it('logs every disposition searchably and journals retained inbound', async () => {
+    const { service, journal } = createInboundSecurity({ retainInbound: true });
+    await service.process(msg({ id: 'm-find', subject: 'Quarterly report' }));
+    await service.process(msg({ id: 'm-spam', subject: 'WIRE TRANSFER bitcoin prince act now' }));
+
+    const all = await service.searchDispositions({});
+    expect(all).toHaveLength(2);
+    const found = await service.searchDispositions({ text: 'quarterly' });
+    expect(found).toHaveLength(1);
+    const spam = await service.searchDispositions({ disposition: 'spam' });
+    expect(spam).toHaveLength(1);
+
+    expect(journal.journaled).toHaveLength(2);
+  });
+});
+
+describe('inbound-security / investigation access (SYS-INB-009)', () => {
+  it('requires a justification and records the access', async () => {
+    const { service, audit } = createInboundSecurity();
+    await expect(service.viewForInvestigation('analyst', 'm1', '   ')).rejects.toThrow();
+    await service.viewForInvestigation('analyst', 'm1', 'phishing triage TICKET-42');
+    expect(audit.accesses).toHaveLength(1);
+    expect(audit.accesses[0]?.justification).toContain('TICKET-42');
+  });
+});

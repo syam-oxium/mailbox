@@ -1,0 +1,232 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Notion Mail · Light — clean white canvas, Notion blue accent, neutral grays */
+    --background: 0 0% 100%;
+    --foreground: 40 6% 20%;
+    --card: 0 0% 100%;
+    --card-foreground: 40 6% 20%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 40 6% 20%;
+    --primary: 210 77% 46%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 48 8% 95%;
+    --secondary-foreground: 40 6% 25%;
+    --muted: 48 13% 96%;
+    --muted-foreground: 40 3% 42%;
+    --accent: 48 8% 94%;
+    --accent-foreground: 40 6% 20%;
+    --highlight: 48 8% 92%;
+    --highlight-foreground: 40 6% 20%;
+    --destructive: 4 72% 48%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 152 48% 32%;
+    --success-foreground: 0 0% 100%;
+    --warning: 32 90% 42%;
+    --warning-foreground: 0 0% 100%;
+    --border: 48 6% 90%;
+    --input: 48 6% 88%;
+    --ring: 210 77% 46%;
+    --chart-1: 48 95% 60%;
+    --chart-2: 200 80% 62%;
+    --chart-3: 348 80% 70%;
+    --chart-4: 24 90% 60%;
+    --chart-5: 258 60% 66%;
+    --radius: 0.375rem;
+    --sidebar-background: 48 20% 99%;
+    --sidebar-foreground: 40 4% 38%;
+    --sidebar-primary: 210 77% 46%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 48 8% 93%;
+    --sidebar-accent-foreground: 40 6% 18%;
+    --sidebar-border: 48 6% 91%;
+    --sidebar-ring: 210 77% 46%;
+  }
+
+  .dark {
+    /* Notion Mail · Dark — charcoal canvas */
+    --background: 0 0% 11%;
+    --foreground: 60 3% 83%;
+    --card: 0 0% 13%;
+    --card-foreground: 60 3% 83%;
+    --popover: 0 0% 15%;
+    --popover-foreground: 60 3% 83%;
+    --primary: 210 77% 46%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 0 0% 18%;
+    --secondary-foreground: 60 3% 83%;
+    --muted: 0 0% 16%;
+    --muted-foreground: 0 0% 60%;
+    --accent: 0 0% 20%;
+    --accent-foreground: 60 3% 85%;
+    --highlight: 0 0% 24%;
+    --highlight-foreground: 60 3% 85%;
+    --destructive: 4 72% 48%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 152 48% 33%;
+    --success-foreground: 0 0% 100%;
+    --warning: 32 85% 55%;
+    --warning-foreground: 0 0% 8%;
+    --border: 0 0% 22%;
+    --input: 0 0% 24%;
+    --ring: 210 77% 46%;
+    --chart-1: 48 90% 60%;
+    --chart-2: 200 75% 60%;
+    --chart-3: 348 75% 68%;
+    --chart-4: 24 85% 60%;
+    --chart-5: 258 55% 68%;
+    --sidebar-background: 0 0% 9%;
+    --sidebar-foreground: 0 0% 66%;
+    --sidebar-primary: 210 77% 46%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 0 0% 18%;
+    --sidebar-accent-foreground: 60 3% 85%;
+    --sidebar-border: 0 0% 20%;
+    --sidebar-ring: 210 77% 46%;
+  }
+
+  /* High-contrast theme (Doc-2 UI-A11Y-081 / UI-SET-003): pure black/white, ≥7:1 body text. */
+  .hc {
+    --background: 0 0% 100%;
+    --foreground: 0 0% 0%;
+    --card: 0 0% 100%;
+    --card-foreground: 0 0% 0%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 0 0% 0%;
+    --primary: 0 0% 0%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 0 0% 92%;
+    --secondary-foreground: 0 0% 0%;
+    --muted: 0 0% 92%;
+    --muted-foreground: 0 0% 20%;
+    --accent: 0 0% 88%;
+    --accent-foreground: 0 0% 0%;
+    --highlight: 56 100% 50%;
+    --highlight-foreground: 0 0% 0%;
+    --destructive: 0 100% 32%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 140 100% 22%;
+    --success-foreground: 0 0% 100%;
+    --warning: 36 100% 28%;
+    --warning-foreground: 0 0% 100%;
+    --border: 0 0% 0%;
+    --input: 0 0% 0%;
+    --ring: 0 0% 0%;
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 0 0% 0%;
+    --sidebar-primary: 0 0% 0%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 0 0% 88%;
+    --sidebar-accent-foreground: 0 0% 0%;
+    --sidebar-border: 0 0% 0%;
+    --sidebar-ring: 0 0% 0%;
+  }
+
+  /* Density control (Doc-2 UI-A11Y-081): comfortable (default) vs compact. */
+  :root {
+    --density-row: 0.625rem;
+  }
+  [data-density='compact'] {
+    --density-row: 0.3125rem;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection {
+    @apply bg-highlight text-highlight-foreground;
+  }
+}
+
+@layer components {
+  /* Accessible skip link (Doc-2 UI-A11Y-010): visible on focus, jumps to main content. */
+  .skip-link {
+    @apply sr-only;
+  }
+  .skip-link:focus {
+    @apply not-sr-only fixed left-4 top-4 z-50 rounded-lg bg-primary px-4 py-2 text-primary-foreground shadow-float;
+  }
+}
+
+@layer utilities {
+  /* Thin, warm scrollbars for list/reading panes. */
+  .scrollbar-soft {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--border)) transparent;
+  }
+  .scrollbar-soft::-webkit-scrollbar {
+    height: 8px;
+    width: 8px;
+  }
+  .scrollbar-soft::-webkit-scrollbar-thumb {
+    background-color: hsl(var(--border));
+    border-radius: 9999px;
+  }
+  .scrollbar-soft::-webkit-scrollbar-thumb:hover {
+    background-color: hsl(var(--muted-foreground) / 0.5);
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  /* Decorative "+" plus-grid + warm paper texture (Grovia hero motifs), used on auth/empty states. */
+  .bg-plus-grid {
+    background-image: radial-gradient(
+      circle at center,
+      hsl(var(--muted-foreground) / 0.18) 1px,
+      transparent 1.5px
+    );
+    background-size: 28px 28px;
+  }
+  .bg-paper {
+    background-image: linear-gradient(90deg, hsl(var(--foreground) / 0.015) 1px, transparent 1px);
+    background-size: 6px 6px;
+  }
+
+  /* Warm aurora wash for the sign-in canvas. */
+  .bg-aurora {
+    background-image:
+      radial-gradient(60% 50% at 12% 0%, hsl(var(--highlight) / 0.5) 0%, transparent 60%),
+      radial-gradient(50% 50% at 100% 10%, hsl(var(--chart-2) / 0.28) 0%, transparent 55%),
+      radial-gradient(60% 60% at 80% 100%, hsl(var(--chart-3) / 0.22) 0%, transparent 60%);
+  }
+
+  /* Subtle entrance for panes/rows. */
+  @keyframes pane-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  .animate-pane-in {
+    animation: pane-in 0.28s ease-out both;
+  }
+
+  /* Respect reduced-motion preferences (Doc-2 UI-A11Y-019). */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

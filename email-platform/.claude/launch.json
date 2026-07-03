@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "admin",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@email-platform/admin-console", "dev"],
+      "port": 3001
+    },
+    {
+      "name": "webmail",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@email-platform/webmail", "dev"],
+      "port": 3000
+    }
+  ]
+}
