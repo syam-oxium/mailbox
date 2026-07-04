@@ -39,7 +39,8 @@ jobs:
           mkdir -p ~/.ssh
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -p "${VPS_SSH_PORT:-22}" "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          # Best-effort known_hosts; the ssh/rsync steps use accept-new so this must never fail the job.
+          ssh-keyscan -T 10 -p "${VPS_SSH_PORT:-22}" "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || echo "keyscan skipped (non-fatal)"
 
       - name: Rsync source to VPS (excludes prod .env + build artifacts)
         env:
@@ -58,7 +59,7 @@ jobs:
             --exclude 'coverage/' \
             --exclude 'test-results/' \
             --exclude 'deploy/compose/.env' \
-            -e "ssh -p ${VPS_SSH_PORT:-22} -i ~/.ssh/deploy_key" \
+            -e "ssh -p ${VPS_SSH_PORT:-22} -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30" \
             email-platform/ "$VPS_USER@$VPS_HOST:/opt/email-platform/"
 
       - name: Rebuild + roll the compose stack forward
@@ -68,7 +69,7 @@ jobs:
           VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
         run: |
           set -euo pipefail
-          ssh -p "${VPS_SSH_PORT:-22}" -i ~/.ssh/deploy_key "$VPS_USER@$VPS_HOST" bash -euo pipefail <<'REMOTE'
+          ssh -p "${VPS_SSH_PORT:-22}" -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30 "$VPS_USER@$VPS_HOST" bash -euo pipefail <<'REMOTE'
             cd /opt/email-platform/deploy/compose
             if [ ! -f .env ]; then
               echo "ERROR: /opt/email-platform/deploy/compose/.env missing on the VPS — aborting." >&2
