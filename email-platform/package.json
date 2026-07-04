@@ -24,8 +24,8 @@
     "build": "turbo run build",
     "test:e2e": "turbo run test:e2e",
     "a11y": "turbo run a11y",
-    "traceability:check": "node tools/scripts/traceability-check.ts",
-    "traceability:generate": "node tools/scripts/generate-matrix.ts",
+    "traceability:check": "tsx tools/scripts/traceability-check.ts",
+    "traceability:generate": "tsx tools/scripts/generate-matrix.ts",
     "verify": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run depcruise && pnpm run test:unit && pnpm run test:integration && pnpm run build && pnpm run traceability:check",
     "verify:full": "pnpm run verify && pnpm run test:e2e && pnpm run a11y"
   },
