@@ -8,6 +8,9 @@ FROM node:${NODE_VERSION} AS base
 RUN apk add --no-cache libc6-compat
 RUN corepack enable
 WORKDIR /repo
+# Alpine/musl image; the workspace includes services/huddle-sfu (mediasoup, allowlisted for its own
+# glibc image) which this daemon never uses and cannot compile here — skip its native build.
+ENV MEDIASOUP_WORKER_BIN=/bin/true
 COPY . .
 RUN pnpm install --frozen-lockfile
 

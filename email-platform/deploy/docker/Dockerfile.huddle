@@ -4,38 +4,46 @@
 #   - DM huddles: a dumb P2P relay (verify the webmail-minted ticket, keep per-huddle rosters, relay
 #     signal.* verbatim), unchanged from M0.
 #   - CHANNEL huddles (M1): a mediasoup SFU — one Worker pool (sized to os.cpus), a Router per channel
-#     huddle, WebRtcTransports/Producers/Consumers. mediasoup compiles a NATIVE C++ worker at install
-#     time, so the build stage needs a full toolchain (python3, make, g++/linux-headers). The compiled
-#     worker binary (node_modules/mediasoup/worker/out/Release/mediasoup-worker) is carried into the
-#     runtime image with the rest of the workspace.
-# Mirrors Dockerfile.daemon's run command (pnpm exec tsx), multi-staged like Dockerfile.next so the
-# heavy build toolchain never ships in the runtime image.
-ARG NODE_VERSION=20-alpine
+#     huddle, WebRtcTransports/Producers/Consumers.
+#
+# mediasoup 3.13+ DOWNLOADS a prebuilt mediasoup-worker binary for linux-glibc during its postinstall,
+# so we use a Debian/glibc base (NOT Alpine/musl — mediasoup has no musl prebuilt and the source build
+# is finicky). pnpm v10 blocks dependency build scripts by default, so the root package.json allowlists
+# mediasoup in `pnpm.onlyBuiltDependencies` — that is what lets the worker download run at install. A
+# python3 + C/C++ toolchain is kept in the BUILD stage only, as a fallback if the prebuilt is ever
+# unavailable; it never ships in the slim runtime image.
+ARG NODE_VERSION=20-bookworm-slim
 
 FROM node:${NODE_VERSION} AS base
-RUN apk add --no-cache libc6-compat
 RUN corepack enable
 WORKDIR /repo
 
 FROM base AS build
-# mediasoup's native worker is compiled from source on musl/alpine (no prebuilt binary): it needs
-# python3 + make + a C/C++ toolchain + linux-headers at install time. These live ONLY in this stage.
-RUN apk add --no-cache python3 make g++ linux-headers
-# mediasoup builds the worker during `pnpm install` (postinstall). Pin its build to the local toolchain.
+# mediasoup's worker is built ONLY in this image (its dep, services/huddle-sfu). It is NOT in the
+# workspace-wide pnpm.onlyBuiltDependencies allowlist, so the OTHER app images (webmail/admin/inbound,
+# on Alpine/musl with no python) never try to build it and their installs stay clean. Here we install
+# the toolchain + build it explicitly. mediasoup fetches meson/ninja via pip into a local target dir and
+# invokes `$PYTHON`; Debian ships only `python3`, so PYTHON=python3.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends python3 python3-pip make g++ ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
 ENV MEDIASOUP_BUILDTYPE=Release
+ENV PYTHON=python3
 # Context is the repo root; .dockerignore keeps node_modules/.next/.git out.
 COPY . .
+# mediasoup IS allowlisted (root pnpm.onlyBuiltDependencies), so its postinstall runs here: on this
+# glibc base it downloads the prebuilt linux-x64 worker (the toolchain above is only a source-build
+# fallback). The OTHER app images skip it via MEDIASOUP_WORKER_BIN (they are musl + never use it).
 RUN pnpm install --frozen-lockfile
 # Fail the build loudly if the native worker binary did not get produced.
 RUN test -x node_modules/.pnpm/mediasoup@*/node_modules/mediasoup/worker/out/Release/mediasoup-worker \
-    || test -x node_modules/mediasoup/worker/out/Release/mediasoup-worker
+  || test -x node_modules/mediasoup/worker/out/Release/mediasoup-worker
 
 FROM base AS runtime
 ENV NODE_ENV=production
 ENV HUDDLE_WS_PORT=4100
-# The whole installed workspace (including the compiled mediasoup worker binary) comes from the build
-# stage; the runtime image adds no toolchain. libc6-compat (from base) satisfies the worker's glibc-ish
-# dynamic linking on musl.
+# The whole installed workspace (including the mediasoup worker binary) comes from the build stage; the
+# glibc runtime runs the glibc-linked worker directly (no libc shim needed).
 COPY --from=build /repo /repo
 EXPOSE 4100
 CMD ["pnpm", "exec", "tsx", "services/huddle-sfu/src/gateway.ts"]

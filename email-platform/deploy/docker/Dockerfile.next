@@ -10,6 +10,10 @@ WORKDIR /repo
 
 FROM base AS build
 ARG APP
+# The workspace includes services/huddle-sfu (mediasoup, allowlisted for its own glibc image). This
+# Next app image is Alpine/musl + never uses mediasoup, and its native worker won't compile here — so
+# short-circuit the mediasoup postinstall: MEDIASOUP_WORKER_BIN makes it skip the build entirely.
+ENV MEDIASOUP_WORKER_BIN=/bin/true
 # Context is the repo root; .dockerignore keeps node_modules/.next/.git out.
 COPY . .
 RUN pnpm install --frozen-lockfile
