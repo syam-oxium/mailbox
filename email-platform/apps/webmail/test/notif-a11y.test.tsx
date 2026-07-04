@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { NotificationCenter } from '@app/components/notification-center';
+import { NotificationCenter } from '@app/app/mail/settings/notification-center';
 import { SessionTimeoutWarning } from '@app/components/session-timeout';
 import { Field, RouteHeading } from '@app/components/a11y-forms';
 import { expectNoA11yViolations } from './axe';

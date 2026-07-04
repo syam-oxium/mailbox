@@ -19,6 +19,7 @@ export {
   CapturingNotifications,
   CapturingImip,
 } from './adapters/outbound/in-memory';
+export { FileCalendarRepo } from './adapters/outbound/file-store';
 
 import {
   CalendarService,

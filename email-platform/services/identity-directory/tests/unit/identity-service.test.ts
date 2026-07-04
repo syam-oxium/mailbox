@@ -74,6 +74,33 @@ describe('identity-directory / user + OU management', () => {
       ConflictError,
     );
   });
+
+  it('sets a trimmed designation when provided', async () => {
+    const u = await dir.service.createUser(superAdmin, {
+      email: 'lead@acme.com',
+      displayName: 'Lead',
+      roles: ['user'],
+      designation: '  Head of Support  ',
+    });
+    expect(u.designation).toBe('Head of Support');
+  });
+
+  it('omits the designation field entirely when absent or blank', async () => {
+    const noneGiven = await dir.service.createUser(superAdmin, {
+      email: 'a@acme.com',
+      displayName: 'A',
+      roles: ['user'],
+    });
+    expect('designation' in noneGiven).toBe(false);
+
+    const blank = await dir.service.createUser(superAdmin, {
+      email: 'b@acme.com',
+      displayName: 'B',
+      roles: ['user'],
+      designation: '   ',
+    });
+    expect('designation' in blank).toBe(false);
+  });
 });
 
 describe('identity-directory / domain verification (SYS-FND-001)', () => {

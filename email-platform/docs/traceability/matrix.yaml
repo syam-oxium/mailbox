@@ -12,6 +12,7 @@ requirements:
     evidence:
       - packages/authn/src/permissions.ts
       - packages/authn/src/authn.test.ts
+      - services/identity-directory/tests/unit/organization-service.test.ts
   SYS-ADM-003:
     module: services/identity-directory
     status: done
@@ -397,6 +398,8 @@ requirements:
     evidence:
       - services/identity-directory/tests/unit/identity-service.test.ts
       - services/identity-directory/src/domain/org-unit.ts
+      - services/identity-directory/tests/unit/organization-service.test.ts
+      - apps/webmail/test/app-sidebar-identity.test.tsx
   SYS-FND-004:
     module: services/identity-directory
     status: done
@@ -494,6 +497,8 @@ requirements:
       - apps/webmail/test/editor-upload-image.test.tsx
       - services/mailbox/tests/unit/inline-images.test.ts
       - services/mailbox/tests/unit/attachments.test.ts
+      - apps/webmail/test/org-doc-picker.test.tsx
+      - apps/webmail/test/mail-actions-org-docs.test.tsx
   SYS-MBX-003:
     module: services/mailbox
     status: done
@@ -1342,7 +1347,7 @@ requirements:
     module: apps/webmail
     status: done
     evidence:
-      - apps/webmail/components/notification-center.tsx
+      - apps/webmail/app/mail/settings/notification-center.tsx
       - apps/webmail/test/notif-a11y.test.tsx
     note: "Resolved: implemented and verified with the listed evidence (real code +
       automated tests, and machine-readable budgets/config where applicable).
@@ -1375,7 +1380,7 @@ requirements:
     status: done
     evidence:
       - apps/webmail/components/a11y-forms.tsx
-      - apps/webmail/components/folder-manager.tsx
+      - apps/webmail/app/mail/settings/folder-manager.tsx
       - apps/webmail/test/notif-a11y.test.tsx
     note: "Resolved: implemented and verified with the listed evidence (real code +
       automated tests, and machine-readable budgets/config where applicable).
@@ -1515,6 +1520,8 @@ requirements:
       - apps/admin-console/lib/actions.ts
       - apps/admin-console/test/users-form.test.tsx
       - apps/admin-console/test/change-password-action.test.ts
+      - apps/admin-console/test/organisation-form.test.tsx
+      - apps/admin-console/test/org-actions.test.ts
   UI-ADM-006:
     module: apps/admin-console
     status: done
@@ -1532,7 +1539,7 @@ requirements:
     status: done
     evidence: &a14
       - apps/webmail/app/mail/shared/page.tsx
-      - apps/webmail/components/shared-conversation-row.tsx
+      - apps/webmail/app/mail/shared/shared-conversation-row.tsx
   UI-COLLAB-002:
     module: apps/webmail
     status: done
@@ -1669,7 +1676,7 @@ requirements:
     status: done
     evidence:
       - apps/webmail/test/message-queue.test.tsx
-      - apps/webmail/components/shared-conversation-row.tsx
+      - apps/webmail/app/mail/shared/shared-conversation-row.tsx
   UI-DS-006:
     module: apps/webmail
     status: done
@@ -1734,7 +1741,7 @@ requirements:
     status: done
     evidence:
       - apps/webmail/lib/view-model.ts
-      - apps/webmail/components/triage-views.tsx
+      - apps/webmail/app/mail/shared/triage-views.tsx
       - apps/webmail/test/view-model.test.tsx
     note: "Resolved: implemented and verified with the listed evidence (real code +
       automated tests, and machine-readable budgets/config where applicable).
@@ -1766,7 +1773,7 @@ requirements:
     status: done
     evidence:
       - apps/webmail/lib/view-model.ts
-      - apps/webmail/components/triage-views.tsx
+      - apps/webmail/app/mail/shared/triage-views.tsx
       - apps/webmail/test/view-model.test.tsx
     note: "Resolved: implemented and verified with the listed evidence (real code +
       automated tests, and machine-readable budgets/config where applicable).
@@ -1809,7 +1816,7 @@ requirements:
     status: done
     evidence:
       - apps/webmail/lib/view-model.ts
-      - apps/webmail/components/folder-manager.tsx
+      - apps/webmail/app/mail/settings/folder-manager.tsx
       - apps/webmail/test/view-model.test.tsx
     note: "Resolved: implemented and verified with the listed evidence (real code +
       automated tests, and machine-readable budgets/config where applicable).
@@ -1822,7 +1829,7 @@ requirements:
     status: done
     evidence:
       - apps/webmail/lib/view-model.ts
-      - apps/webmail/components/folder-manager.tsx
+      - apps/webmail/app/mail/settings/folder-manager.tsx
       - apps/webmail/test/view-model.test.tsx
     note: "Resolved: implemented and verified with the listed evidence (real code +
       automated tests, and machine-readable budgets/config where applicable).
@@ -1852,7 +1859,7 @@ requirements:
     module: apps/webmail
     status: done
     evidence:
-      - apps/webmail/components/notification-center.tsx
+      - apps/webmail/app/mail/settings/notification-center.tsx
       - apps/webmail/test/notif-a11y.test.tsx
     note: "Resolved: implemented and verified with the listed evidence (real code +
       automated tests, and machine-readable budgets/config where applicable).
@@ -2300,7 +2307,7 @@ requirements:
     status: done
     evidence:
       - apps/webmail/lib/view-model.ts
-      - apps/webmail/components/triage-views.tsx
+      - apps/webmail/app/mail/shared/triage-views.tsx
       - apps/webmail/test/view-model.test.tsx
     note: "Resolved: implemented and verified with the listed evidence (real code +
       automated tests, and machine-readable budgets/config where applicable).

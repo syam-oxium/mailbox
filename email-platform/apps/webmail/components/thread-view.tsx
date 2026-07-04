@@ -38,6 +38,8 @@ import { ThreadLabelBar } from '@app/components/thread-label-bar';
 import { useCollapseQuotes } from '@app/lib/use-collapse-quotes';
 import { InlineReply } from '@app/components/inline-reply';
 import { MessageAttachments } from '@app/components/message-attachments';
+import { EventInviteCard } from '@app/components/event-invite-card';
+import type { CalendarInviteVM } from '@app/lib/calendar-invite';
 import type { MessageAttachmentView } from '@app/lib/attachment-view';
 import { displayName, initials, avatarClass, stripHtml } from '@app/lib/ui-helpers';
 
@@ -57,6 +59,8 @@ export interface ThreadViewMessage {
   time: string;
   body: string;
   attachments?: MessageAttachmentView[];
+  /** Calendar invitations parsed from this message's `.ics` attachments (server-built). */
+  invites?: CalendarInviteVM[];
 }
 
 export interface ThreadViewData {
@@ -335,7 +339,9 @@ export function ThreadView({
       {/* Scrollable content */}
       <div className="min-h-0 flex-1 overflow-auto scrollbar-soft">
         <div className="mx-auto max-w-3xl px-4 py-6 md:px-8">
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">{subject}</h1>
+          <h1 className="font-serif text-[1.9rem] font-normal leading-tight tracking-tight text-foreground">
+            {subject}
+          </h1>
           <div className="mt-2">
             <ThreadLabelBar threadId={thread.threadId} labels={labels} />
           </div>
@@ -399,6 +405,10 @@ export function ThreadView({
                 ) : (
                   <div className={cn('whitespace-pre-wrap pt-4', PROSE)}>{m.body}</div>
                 )}
+
+                {m.invites?.map((invite) => (
+                  <EventInviteCard key={invite.attachmentId} messageId={m.id} invite={invite} />
+                ))}
 
                 {m.attachments && m.attachments.length > 0 && (
                   <MessageAttachments items={m.attachments} />

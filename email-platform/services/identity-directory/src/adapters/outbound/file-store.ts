@@ -3,8 +3,10 @@ import { dirname } from 'node:path';
 import { isSuperAdmin, type User } from '../../domain/user';
 import type { OrgUnit } from '../../domain/org-unit';
 import type { DomainRegistration } from '../../domain/domain-registration';
+import { DEFAULT_ORGANIZATION, type OrganizationProfile } from '../../domain/organization';
 import type {
   DomainRepository,
+  OrganizationRepository,
   OrgUnitRepository,
   UserRepository,
 } from '../../ports/outbound/repositories';
@@ -128,5 +130,62 @@ export class FileDomainRepository implements DomainRepository {
   }
   all(): Promise<DomainRegistration[]> {
     return this.store.values();
+  }
+}
+
+/**
+ * Durable, mtime-aware store for the SINGLE organization profile — one JSON object (not a keyed
+ * array). Reads merge the on-disk object over DEFAULT_ORGANIZATION so a fresh install or a partial
+ * legacy file yields a complete profile. Writes are atomic (temp+rename, 0600). Mirrors
+ * JsonKeyedStore's mtime-aware reload + serialized write-chain so a read-only process (webmail)
+ * observes another process's (admin) writes without a restart. Single-writer per file is assumed.
+ */
+export class FileOrganizationRepository implements OrganizationRepository {
+  private cache: OrganizationProfile | null = null;
+  private mtimeMs = -1;
+  private writeChain: Promise<void> = Promise.resolve();
+
+  constructor(private readonly filePath: string) {}
+
+  private async load(): Promise<OrganizationProfile> {
+    let stat: Awaited<ReturnType<typeof fs.stat>>;
+    try {
+      stat = await fs.stat(this.filePath);
+    } catch (err: unknown) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        // No profile saved yet (fresh install) — the defaults are the correct starting point.
+        this.cache = this.cache ?? DEFAULT_ORGANIZATION;
+        return this.cache;
+      }
+      // Any OTHER stat failure (EACCES, EIO, …) must fail loud, not masquerade as "no profile".
+      throw err;
+    }
+    if (this.cache && stat.mtimeMs === this.mtimeMs) return this.cache;
+    const raw = await fs.readFile(this.filePath, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<OrganizationProfile>;
+    // Merge over defaults so a partial/legacy object still yields every field.
+    this.cache = {
+      ...DEFAULT_ORGANIZATION,
+      ...parsed,
+      documents: parsed.documents ?? DEFAULT_ORGANIZATION.documents,
+    };
+    this.mtimeMs = stat.mtimeMs;
+    return this.cache;
+  }
+
+  async get(): Promise<OrganizationProfile> {
+    return this.load();
+  }
+
+  save(profile: OrganizationProfile): Promise<void> {
+    this.writeChain = this.writeChain.then(async () => {
+      await fs.mkdir(dirname(this.filePath), { recursive: true });
+      const tmp = `${this.filePath}.tmp`;
+      await fs.writeFile(tmp, JSON.stringify(profile, null, 2), { mode: 0o600 });
+      await fs.rename(tmp, this.filePath);
+      this.cache = profile;
+      this.mtimeMs = (await fs.stat(this.filePath)).mtimeMs;
+    });
+    return this.writeChain;
   }
 }

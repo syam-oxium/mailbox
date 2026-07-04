@@ -1,0 +1,49 @@
+import { promises as fs } from 'node:fs';
+import { join } from 'node:path';
+import type { OrgDocumentBlobStore } from '../../ports/outbound/repositories';
+
+/**
+ * Filesystem blob store for organization document bytes: one file per document at `<dir>/<id>`.
+ * Writes are atomic (temp+rename, 0600) after ensuring the directory exists; `get` returns the raw
+ * bytes or null when absent; `delete` unlinks and ignores a missing file (ENOENT). Mirrors the
+ * atomic-write discipline of FileOrganizationRepository / JsonKeyedStore.
+ */
+export class FileOrgDocumentBlobStore implements OrgDocumentBlobStore {
+  private writeChain: Promise<void> = Promise.resolve();
+
+  constructor(private readonly dir: string) {}
+
+  private pathFor(id: string): string {
+    return join(this.dir, id);
+  }
+
+  put(id: string, bytes: Uint8Array): Promise<void> {
+    const target = this.pathFor(id);
+    this.writeChain = this.writeChain.then(async () => {
+      await fs.mkdir(this.dir, { recursive: true });
+      const tmp = `${target}.tmp`;
+      await fs.writeFile(tmp, bytes, { mode: 0o600 });
+      await fs.rename(tmp, target);
+    });
+    return this.writeChain;
+  }
+
+  async get(id: string): Promise<Uint8Array | null> {
+    try {
+      return await fs.readFile(this.pathFor(id));
+    } catch (err: unknown) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+      // Any OTHER read failure (EACCES, EIO, …) is a real error and must surface, not read as null.
+      throw err;
+    }
+  }
+
+  async delete(id: string): Promise<void> {
+    try {
+      await fs.unlink(this.pathFor(id));
+    } catch (err: unknown) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+      throw err;
+    }
+  }
+}

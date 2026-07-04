@@ -3,16 +3,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { useFormState } from 'react-dom';
 import { useRouter } from 'next/navigation';
-import { Button, Input, Label, cn } from '@email-platform/ui';
-import { ShieldCheck, Minus, X, Trash2 } from 'lucide-react';
+import { Button, Input, Label, RichTextEditor, cn } from '@email-platform/ui';
+import { Popover, PopoverTrigger, PopoverContent } from '@email-platform/ui/popover';
+import { ShieldCheck, Minus, X, Trash2, PenLine, Check } from 'lucide-react';
 import { sendMail, undoReply, type ReplyResult } from '@app/lib/mail-actions';
 import { EMPTY_RESULT } from '@app/lib/action-types';
 import { SubmitButton, FormStatus } from '@app/components/form';
-import { RichTextEditor } from '@app/components/rich-text-editor';
 import { RecipientField } from '@app/components/recipient-field';
 import { AttachmentChips } from '@app/components/attachment-chips';
+import { OrgDocPicker } from '@app/components/org-doc-picker';
 import { useToast } from '@app/components/toast';
 import type { ComposeInitial } from '@app/components/compose-context';
+import type { OrgDocSummary } from '@app/lib/identity';
+import { signatureHtmlFor, type SignatureOption } from '@app/lib/signature-options';
 
 const fieldRow = 'flex items-center gap-3 border-b border-border px-4';
 const fieldLabel = 'w-12 shrink-0 text-sm font-medium text-muted-foreground';
@@ -28,21 +31,53 @@ export function ComposeWindow({
   open,
   onOpenChange,
   from = 'me@acme.com',
+  orgDocuments = [],
   initial,
+  signatureOptions = [],
+  initialSignatureId,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   from?: string;
+  /** Shared company documents offered by the "Attach company document" picker (empty ⇒ hidden). */
+  orgDocuments?: OrgDocSummary[];
   initial?: ComposeInitial;
+  /** Switchable signature options (Company / personal / None) for the picker; empty ⇒ no picker. */
+  signatureOptions?: SignatureOption[];
+  /** The signature selected when this compose opened (personal default → company → none). */
+  initialSignatureId?: string;
 }) {
   const [state, formAction] = useFormState<ReplyResult, FormData>(sendMail, EMPTY_RESULT);
   const [showCc, setShowCc] = useState(false);
   const [showBcc, setShowBcc] = useState(false);
   const [minimized, setMinimized] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
+  const [orgDocIds, setOrgDocIds] = useState<string[]>([]);
   const lastState = useRef(state);
   const router = useRouter();
   const { notify } = useToast();
+
+  // A caller-supplied body (reply/forward) is owned by the caller, so the signature picker is only
+  // offered for a fresh compose. `selectedSignatureId` drives which signature is seeded; changing it
+  // remounts the editor (initialHtml only applies on mount) so the new signature replaces the old.
+  const callerOwnsBody = initial?.body !== undefined;
+  const showSignaturePicker = !callerOwnsBody && signatureOptions.length > 1;
+  const [signatureMenuOpen, setSignatureMenuOpen] = useState(false);
+  const [selectedSignatureId, setSelectedSignatureId] = useState(
+    initialSignatureId ?? signatureOptions.at(-1)?.id ?? '',
+  );
+  const selectSignature = (id: string) => {
+    setSelectedSignatureId(id);
+    setSignatureMenuOpen(false);
+  };
+  const seededSignatureHtml = signatureHtmlFor(signatureOptions, selectedSignatureId);
+  const composeBody = callerOwnsBody
+    ? initial?.body
+    : seededSignatureHtml
+      ? `<p><br></p>${seededSignatureHtml}`
+      : undefined;
+  const selectedSignatureName =
+    signatureOptions.find((o) => o.id === selectedSignatureId)?.name ?? 'None';
 
   const ccVisible = showCc || Boolean(initial?.cc);
   const bccVisible = showBcc;
@@ -59,6 +94,7 @@ export function ComposeWindow({
     lastState.current = state;
     if (!state.ok) return;
     setFiles([]);
+    setOrgDocIds([]);
     const sentId = state.sentId;
     notify({
       message: 'Message sent',
@@ -198,15 +234,22 @@ export function ComposeWindow({
 
             <div className="flex min-h-0 flex-1 flex-col px-4 py-3">
               <RichTextEditor
+                key={callerOwnsBody ? 'compose-body' : `sig-${selectedSignatureId}`}
                 name="body"
                 ariaLabel="Message"
                 minHeight="9rem"
-                initialHtml={initial?.body}
+                initialHtml={composeBody}
+                imageUploadUrl="/api/images"
               />
             </div>
 
-            <div className="px-4 pb-2">
+            <div className="space-y-2 px-4 pb-2">
               <AttachmentChips files={files} onFilesChange={setFiles} />
+              <OrgDocPicker
+                documents={orgDocuments}
+                selectedIds={orgDocIds}
+                onSelectedChange={setOrgDocIds}
+              />
             </div>
 
             <div className="px-4">
@@ -215,9 +258,49 @@ export function ComposeWindow({
           </div>
 
           <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-2.5">
-            <SubmitButton size="sm" className="rounded-md px-4">
-              Send
-            </SubmitButton>
+            <div className="flex items-center gap-2">
+              <SubmitButton size="sm" className="rounded-md px-4">
+                Send
+              </SubmitButton>
+              {showSignaturePicker && (
+                <Popover open={signatureMenuOpen} onOpenChange={setSignatureMenuOpen}>
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={`Signature: ${selectedSignatureName}`}
+                      className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <PenLine className="size-3.5" aria-hidden="true" />
+                      <span className="max-w-[9rem] truncate">{selectedSignatureName}</span>
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="w-56 p-1">
+                    <p className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
+                      Signature
+                    </p>
+                    <ul aria-label="Signature options">
+                      {signatureOptions.map((opt) => {
+                        const active = opt.id === selectedSignatureId;
+                        return (
+                          <li key={opt.id}>
+                            <button
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={active}
+                              onClick={() => selectSignature(opt.id)}
+                              className="flex w-full items-center justify-between gap-4 rounded-md px-2 py-1.5 text-left text-[13px] transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                              <span className="truncate">{opt.name}</span>
+                              {active && <Check className="size-4 shrink-0" aria-hidden="true" />}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </PopoverContent>
+                </Popover>
+              )}
+            </div>
             <Button
               type="button"
               variant="ghost"

@@ -2,9 +2,15 @@ import type { OrgUnitId, UserId } from '@email-platform/domain-core';
 import type { User } from '../../domain/user';
 import type { OrgUnit } from '../../domain/org-unit';
 import type { DomainRegistration } from '../../domain/domain-registration';
+import type { OrganizationProfile } from '../../domain/organization';
 
 export interface Clock {
   now(): Date;
+}
+
+/** Mints opaque ids for records that don't carry a branded domain id (e.g. org documents). */
+export interface IdGenerator {
+  next(prefix?: string): string;
 }
 
 export interface UserRepository {
@@ -25,6 +31,19 @@ export interface DomainRepository {
   save(reg: DomainRegistration): Promise<void>;
   get(domain: string): Promise<DomainRegistration | null>;
   all(): Promise<DomainRegistration[]>;
+}
+
+/** The single tenant-wide organization profile (name, website, document metadata). */
+export interface OrganizationRepository {
+  get(): Promise<OrganizationProfile>;
+  save(p: OrganizationProfile): Promise<void>;
+}
+
+/** Opaque blob store for organization document bytes, keyed by the document's id. */
+export interface OrgDocumentBlobStore {
+  put(id: string, bytes: Uint8Array): Promise<void>;
+  get(id: string): Promise<Uint8Array | null>;
+  delete(id: string): Promise<void>;
 }
 
 /** DNS verifier port — the real adapter queries DNS; the stub checks an in-memory zone. */

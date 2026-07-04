@@ -4,7 +4,7 @@ import {
   PermissionDeniedError,
   ValidationError,
 } from '@email-platform/domain-core';
-import type { CalendarEvent, Resource } from '../domain/event';
+import type { CalendarEvent, EventAttendee, Resource } from '../domain/event';
 import { expandOccurrences, parseRRule } from '../domain/recurrence';
 import { overlaps, combineBusy, findFreeSlots, type Interval } from '../domain/freebusy';
 import {
@@ -43,11 +43,31 @@ export interface CreateEventInput {
   start: Date;
   end: Date;
   location?: string;
+  description?: string;
+  allDay?: boolean;
+  conferencing?: string;
   rrule?: string;
   attendees?: string[];
   resourceId?: string;
   reminderMinutes?: number[];
 }
+
+/** Patch applied by {@link CalendarService.updateEvent}. Every field is optional. */
+export interface UpdateEventPatch {
+  summary?: string;
+  location?: string;
+  description?: string;
+  allDay?: boolean;
+  conferencing?: string;
+  start?: Date;
+  end?: Date;
+  attendees?: EventAttendee[];
+  rrule?: string | null;
+  reminderMinutes?: number[];
+}
+
+/** Scope of an edit/delete against a recurring event. */
+export type EventScope = 'all' | 'single';
 
 export interface Occurrence {
   event: CalendarEvent;
@@ -73,6 +93,9 @@ export class CalendarService {
       organizer: input.organizer,
       summary: input.summary,
       location: input.location,
+      description: input.description,
+      allDay: input.allDay,
+      conferencing: input.conferencing,
       start: input.start,
       end: input.end,
       rrule: input.rrule,
@@ -117,9 +140,96 @@ export class CalendarService {
   async excludeOccurrence(id: string, occurrenceStart: Date): Promise<CalendarEvent> {
     const event = await this.getEvent(id);
     if (!event.rrule) throw new ValidationError('event is not recurring');
-    event.exDates = [...event.exDates, occurrenceStart];
-    await this.deps.repo.putEvent(event);
-    return event;
+    // Immutable update — getEvent may return the repo's live reference (in-memory), so never mutate it.
+    const next: CalendarEvent = { ...event, exDates: [...event.exDates, occurrenceStart] };
+    await this.deps.repo.putEvent(next);
+    return next;
+  }
+
+  /**
+   * SYS-CAL-001 — edit an event, bumping its sequence.
+   *
+   * Recurring-scope semantics:
+   *  • scope 'all' (default): edits the master event in place (whole series changes).
+   *  • scope 'single' (requires occurrenceStart): splits ONE occurrence off — the master gains an
+   *    EXDATE for occurrenceStart, and a NEW non-recurring override event (same fields + the patch,
+   *    no rrule) is created for that one occurrence. The rest of the series is untouched.
+   *
+   * Returns the event the caller edited: the master for 'all', the new override for 'single'.
+   */
+  async updateEvent(
+    id: string,
+    patch: UpdateEventPatch,
+    scope: EventScope = 'all',
+    occurrenceStart?: Date,
+  ): Promise<CalendarEvent> {
+    const event = await this.getEvent(id);
+
+    if (scope === 'single') {
+      if (!event.rrule) throw new ValidationError('event is not recurring');
+      if (!occurrenceStart) {
+        throw new ValidationError('occurrenceStart is required for a single-occurrence edit');
+      }
+      // Detach this occurrence from the series so it no longer expands from the master.
+      const master: CalendarEvent = {
+        ...event,
+        exDates: [...event.exDates, occurrenceStart],
+      };
+      await this.deps.repo.putEvent(master);
+
+      // The override defaults to this occurrence's window (occurrenceStart + master duration) so a
+      // pure "detach" without a time patch still lands on the right slot; an explicit start/end in
+      // the patch wins.
+      const durationMs = event.end.getTime() - event.start.getTime();
+      const overrideId = this.deps.ids.next('evt');
+      const override = applyPatch(
+        {
+          ...event,
+          id: overrideId,
+          uid: `${overrideId}@email-platform`,
+          rrule: undefined,
+          exDates: [],
+          start: occurrenceStart,
+          end: new Date(occurrenceStart.getTime() + durationMs),
+          sequence: 0,
+        },
+        patch,
+      );
+      this.assertOrder(override);
+      await this.deps.repo.putEvent(override);
+      return override;
+    }
+
+    const updated = applyPatch({ ...event, sequence: event.sequence + 1 }, patch);
+    this.assertOrder(updated);
+    await this.deps.repo.putEvent(updated);
+    return updated;
+  }
+
+  /**
+   * SYS-CAL-001 — delete an event or one of its occurrences. scope 'single' excludes just the given
+   * occurrence (EXDATE); scope 'all' (default) cancels the whole event. Reuses the existing methods.
+   */
+  async deleteEvent(
+    actor: string,
+    id: string,
+    scope: EventScope = 'all',
+    occurrenceStart?: Date,
+  ): Promise<void> {
+    if (scope === 'single') {
+      if (!occurrenceStart) {
+        throw new ValidationError('occurrenceStart is required for a single-occurrence delete');
+      }
+      await this.excludeOccurrence(id, occurrenceStart);
+      return;
+    }
+    await this.cancelEvent(actor, id);
+  }
+
+  private assertOrder(event: CalendarEvent): void {
+    if (event.end.getTime() <= event.start.getTime()) {
+      throw new ValidationError('event end must be after start');
+    }
   }
 
   // SYS-CAL-001 — expand occurrences within a range.
@@ -191,6 +301,8 @@ export class CalendarService {
       organizer: ve.organizer ?? '',
       summary: ve.summary,
       location: ve.location,
+      description: ve.description,
+      allDay: ve.allDay,
       start: ve.start,
       end: ve.end,
       rrule: ve.rrule,
@@ -203,6 +315,57 @@ export class CalendarService {
       sequence: ve.sequence ?? 0,
     };
     await this.deps.repo.putEvent(event);
+    return event;
+  }
+
+  /**
+   * Respond to an inbound invitation (iTIP REPLY). Upserts the event into `calendarId` keyed by its
+   * iCalendar UID (responding twice never duplicates), records the responder's participation status,
+   * and — when the invite names a distinct organizer — emails them the REPLY via the iMIP port.
+   */
+  async respondToInvitation(
+    calendarId: string,
+    responder: string,
+    icalendar: string,
+    partstat: PartStat,
+  ): Promise<CalendarEvent> {
+    const { event: ve } = parseICalendar(icalendar);
+    const existing = (await this.deps.repo.eventsByCalendar(calendarId)).find(
+      (e) => e.uid === ve.uid,
+    );
+    const base: CalendarEvent = existing ?? {
+      id: this.deps.ids.next('evt'),
+      uid: ve.uid,
+      calendarId,
+      organizer: ve.organizer ?? '',
+      summary: ve.summary,
+      location: ve.location,
+      description: ve.description,
+      allDay: ve.allDay,
+      start: ve.start,
+      end: ve.end,
+      rrule: ve.rrule,
+      exDates: [],
+      attendees: (ve.attendees ?? []).map((a) => ({
+        email: a.email,
+        partstat: a.partstat ?? 'NEEDS-ACTION',
+      })),
+      reminderMinutes: [],
+      sequence: ve.sequence ?? 0,
+    };
+    const attendees: EventAttendee[] = base.attendees.some((a) => a.email === responder)
+      ? base.attendees.map((a) => (a.email === responder ? { ...a, partstat } : a))
+      : [...base.attendees, { email: responder, partstat }];
+    const event: CalendarEvent = { ...base, attendees };
+    await this.deps.repo.putEvent(event);
+    if (event.organizer && event.organizer !== responder) {
+      await this.deps.imip.send(
+        [event.organizer],
+        `Response: ${event.summary}`,
+        serializeICalendar(toVEvent(event), 'REPLY'),
+        'REPLY',
+      );
+    }
     return event;
   }
 
@@ -317,16 +480,44 @@ export class CalendarService {
   }
 }
 
+/**
+ * Apply an {@link UpdateEventPatch} immutably. Only keys present in the patch are touched, so
+ * omitted fields keep their prior value. `rrule: null` clears recurrence; a string is validated.
+ */
+function applyPatch(base: CalendarEvent, patch: UpdateEventPatch): CalendarEvent {
+  const next: CalendarEvent = { ...base };
+  if (patch.summary !== undefined) next.summary = patch.summary;
+  if (patch.location !== undefined) next.location = patch.location;
+  if (patch.description !== undefined) next.description = patch.description;
+  if (patch.allDay !== undefined) next.allDay = patch.allDay;
+  if (patch.conferencing !== undefined) next.conferencing = patch.conferencing;
+  if (patch.start !== undefined) next.start = patch.start;
+  if (patch.end !== undefined) next.end = patch.end;
+  if (patch.attendees !== undefined) next.attendees = patch.attendees;
+  if (patch.reminderMinutes !== undefined) next.reminderMinutes = patch.reminderMinutes;
+  if (patch.rrule !== undefined) {
+    if (patch.rrule === null) {
+      next.rrule = undefined;
+    } else {
+      parseRRule(patch.rrule.startsWith('RRULE:') ? patch.rrule : `RRULE:${patch.rrule}`);
+      next.rrule = patch.rrule;
+    }
+  }
+  return next;
+}
+
 function toVEvent(event: CalendarEvent) {
   return {
     uid: event.uid,
     summary: event.summary,
     start: event.start,
     end: event.end,
+    allDay: event.allDay,
     organizer: event.organizer,
     attendees: event.attendees,
     rrule: event.rrule,
     location: event.location,
+    description: event.description,
     sequence: event.sequence,
   };
 }

@@ -28,7 +28,9 @@ export default function LoginPage() {
       <div className="w-full max-w-md animate-pane-in">
         <div className="mb-8 flex flex-col items-center text-center">
           <Logo className="mb-5 h-8 w-auto text-foreground" />
-          <h1 className="text-balance text-3xl font-bold tracking-tight">Welcome back</h1>
+          <h1 className="text-balance font-serif text-4xl font-normal tracking-tight">
+            Welcome back
+          </h1>
           <p className="mt-2 text-muted-foreground">Sign in to your workspace mailbox.</p>
         </div>
 

@@ -14,7 +14,7 @@ vi.mock('@app/lib/shared-actions', () => ({
   simulateCollision: (...a: unknown[]) => simulateCollision(...a),
 }));
 
-import { SharedConversationRow } from '@app/components/shared-conversation-row';
+import { SharedConversationRow } from '@app/app/mail/shared/shared-conversation-row';
 
 const convo = { id: 'c1', subject: 'Refund request', state: 'open', assignee: null };
 

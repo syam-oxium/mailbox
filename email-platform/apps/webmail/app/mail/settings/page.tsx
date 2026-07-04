@@ -2,9 +2,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@emai
 import { platform } from '@app/lib/platform';
 import { SettingsForm } from './settings-form';
 import { ThemeControls } from '@app/components/theme-controls';
-import { FolderManager } from '@app/components/folder-manager';
+import { FolderManager } from './folder-manager';
 import { SignatureManager } from '@app/components/signature-manager';
-import { NotificationCenter } from '@app/components/notification-center';
+import { NotificationCenter } from './notification-center';
 import { PageShell } from '@app/components/page-shell';
 
 export const dynamic = 'force-dynamic';

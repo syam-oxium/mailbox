@@ -1,0 +1,656 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { WorkspaceSidebar } from './sidebar/workspace-sidebar';
+import { ChannelHeader } from './header/channel-header';
+import { MessageList } from './thread/message-list';
+import { ChannelIntro } from './thread/channel-intro';
+import { Composer } from './thread/composer';
+import { ThreadPanel } from './thread/thread-panel';
+import { ThreadsView } from './thread/threads-view';
+import {
+  useChatSocket,
+  type StreamMessage,
+  type ChatSocketHandlers,
+} from './realtime/use-chat-socket';
+import { useUnread, type UnreadSeed } from './realtime/use-unread';
+import { useNotifications } from './realtime/use-notifications';
+import { useTyping } from './realtime/use-typing';
+import { usePresence } from './realtime/use-presence';
+import {
+  sendChatMessage,
+  addReaction,
+  removeReaction,
+  editMessage,
+  deleteMessage,
+  setStarred as setStarredAction,
+  markReadAction,
+  setTypingAction,
+  heartbeatAction,
+  moveConversationToSectionAction,
+  setSectionCollapsedAction,
+} from './actions';
+import type {
+  ChatsMe,
+  ConversationVM,
+  MessageVM,
+  OrgUserVM,
+  SidebarSectionVM,
+  ThreadSummaryVM,
+} from './view-models';
+import type { UnreadSummary } from '@email-platform/chat';
+import { chatMarkdownToHtml, sanitizeEmailHtml } from '@email-platform/ui';
+
+// Re-export the serializable VMs so existing importers (`./page`, tests) keep resolving them here.
+export type {
+  ChatsMe,
+  ConversationVM,
+  MessageVM,
+  OrgUserVM,
+  SidebarSectionVM,
+} from './view-models';
+
+export interface ChatsViewProps {
+  me: ChatsMe;
+  conversations: ConversationVM[];
+  /** The signed-in user's custom sidebar sections (Slack "Create section"). Defaults to empty. */
+  sections?: SidebarSectionVM[];
+  /** The active conversation's id (from `?c=`), or null when there is nothing to show. */
+  activeId: string | null;
+  /** The active conversation's recent messages (top-level, oldest first) mapped to MessageVM. */
+  messages: MessageVM[];
+  orgUsers: OrgUserVM[];
+  /**
+   * Per-conversation unread/mention rollup derived on the server (§3.4). Optional and redundant with
+   * the `unread`/`mentions` fields already on each `ConversationVM` — provided as the array form for
+   * clients that prefer to seed a `use-unread` map and maintain it incrementally from realtime events.
+   */
+  unreadSummary?: UnreadSummary[];
+  /**
+   * Emails already known online at first paint (§3.3). The SSE route also pushes a presence snapshot
+   * on connect, so this is an optional optimization to avoid a flash of "no dots" while the stream
+   * connects. Defaults to empty.
+   */
+  onlineSeed?: string[];
+}
+
+/**
+ * Aggregate a stream message's raw `reactions` map (emoji -> emails) into the display shape the
+ * thread's `MessageList` expects: `{ emoji, count, mine }[]`. Pure; used when an inbound realtime
+ * message replaces/patches an optimistic row.
+ */
+function aggregateReactions(
+  reactions: Record<string, string[]> | undefined,
+  meEmail: string,
+): { emoji: string; count: number; mine: boolean }[] {
+  const me = meEmail.toLowerCase();
+  return Object.entries(reactions ?? {})
+    .map(([emoji, emails]) => ({
+      emoji,
+      count: emails.length,
+      mine: emails.some((e) => e.toLowerCase() === me),
+    }))
+    .filter((r) => r.count > 0);
+}
+
+/**
+ * Chats client shell (§3.5). Three regions: LEFT `WorkspaceSidebar`, CENTER (`ChannelHeader` +
+ * `MessageList` + `Composer`). Owns the optimistic thread state and the SSE subscription (via
+ * `useChatSocket`), routing typed envelopes: message.created appends (deduped by id),
+ * message.updated/deleted and reaction.updated patch the row in place, and conversation.updated
+ * triggers a `router.refresh()` so the server re-renders sidebar/header metadata. All writes go
+ * through server actions with optimistic UI. The thread components are consumed from `./thread`.
+ */
+export function ChatsView({
+  me,
+  conversations,
+  sections = [],
+  activeId,
+  messages,
+  orgUsers,
+  unreadSummary,
+  onlineSeed,
+}: ChatsViewProps) {
+  const router = useRouter();
+
+  // Seed the unread hook from the server-derived summary when provided; otherwise fall back to the
+  // per-conversation `unread`/`mentions` fields already on each VM (they carry the same rollup).
+  const unreadSeed = useMemo<UnreadSeed[]>(() => {
+    if (unreadSummary && unreadSummary.length > 0) {
+      return unreadSummary.map((s) => ({
+        conversationId: s.conversationId,
+        unread: s.unread,
+        mentions: s.mentions,
+      }));
+    }
+    return conversations.map((c) => ({
+      conversationId: c.id,
+      unread: c.unread,
+      mentions: c.mentions,
+    }));
+  }, [unreadSummary, conversations]);
+
+  const routeToConversation = useCallback(
+    (id: string) => router.push(`/mail/chats?c=${encodeURIComponent(id)}`),
+    [router],
+  );
+
+  const { unread, mentions, markActiveRead, onInbound } = useUnread({
+    seed: unreadSeed,
+    myEmail: me.email,
+    activeId,
+    conversations,
+    markRead: (id) => markReadAction(id),
+  });
+
+  const notifications = useNotifications({
+    myEmail: me.email,
+    conversations,
+    onOpenConversation: routeToConversation,
+  });
+
+  // email -> friendly display name, for labelling LIVE inbound messages (the envelope carries only
+  // senderEmail; server-rendered rows already carry senderName). Falls back to the email.
+  const nameByEmail = useMemo(() => {
+    const map = new Map<string, string>();
+    map.set(me.email.toLowerCase(), me.name);
+    for (const u of orgUsers) map.set(u.email.toLowerCase(), u.name);
+    return map;
+  }, [me, orgUsers]);
+
+  const nameFor = useCallback(
+    (email: string) => nameByEmail.get(email.toLowerCase()) ?? email,
+    [nameByEmail],
+  );
+
+  // Presence (§3.3): an online set maintained from `presence` SSE events, seeded from the route/prop.
+  const { isOnline, onPresenceEvent } = usePresence({
+    myEmail: me.email,
+    initialOnline: onlineSeed,
+  });
+
+  // Typing indicator + presence heartbeat (§3.3), scoped to the active conversation.
+  const { typingLabel, onLocalInput, stopLocalTyping, onTypingEvent } = useTyping({
+    conversationId: activeId,
+    myEmail: me.email,
+    nameFor,
+    // Pass the stable module-level action refs directly (NOT fresh inline closures) so the typing
+    // hook's 25s heartbeat interval isn't torn down + re-created (and re-fired) on every re-render.
+    setTyping: setTypingAction,
+    heartbeat: heartbeatAction,
+  });
+
+  // Right-docked thread panel (§5 Phase 3): the open parent message, or null when closed. The Threads
+  // center VIEW is a separate toggle that replaces the conversation pane.
+  const [openThreadParent, setOpenThreadParent] = useState<MessageVM | null>(null);
+  const [showThreads, setShowThreads] = useState(false);
+  // The most recent live reply (message.created with a threadParentId) for the panel to append.
+  const [liveThreadReply, setLiveThreadReply] = useState<MessageVM | null>(null);
+
+  // The thread is seeded from the server payload and grown by optimistic sends + inbound realtime.
+  // Keyed by id so re-renders/reconnects never duplicate a line. Reset when the active conversation
+  // or its server-rendered history changes (route change re-fetches server-side).
+  const [thread, setThread] = useState<MessageVM[]>(messages);
+  useEffect(() => {
+    setThread(messages);
+  }, [messages, activeId]);
+
+  // Keep the freshest activeId available to the (long-lived) realtime handlers without re-subscribing.
+  const activeIdRef = useRef<string | null>(activeId);
+  useEffect(() => {
+    activeIdRef.current = activeId;
+  }, [activeId]);
+
+  // Route the unread-folding + desktop-notification side effects through refs so the SSE handlers
+  // stay referentially stable (a single subscription for the shell's lifetime).
+  const onInboundRef = useRef(onInbound);
+  useEffect(() => {
+    onInboundRef.current = onInbound;
+  }, [onInbound]);
+  const notifyRef = useRef(notifications.notify);
+  useEffect(() => {
+    notifyRef.current = notifications.notify;
+  }, [notifications.notify]);
+
+  // Presence/typing handlers routed through refs so the SSE subscription stays referentially stable.
+  const onPresenceRef = useRef(onPresenceEvent);
+  useEffect(() => {
+    onPresenceRef.current = onPresenceEvent;
+  }, [onPresenceEvent]);
+  const onTypingRef = useRef(onTypingEvent);
+  useEffect(() => {
+    onTypingRef.current = onTypingEvent;
+  }, [onTypingEvent]);
+
+  // The open thread parent id, read by the (long-lived) SSE handler to gate live thread-reply routing.
+  const openThreadParentIdRef = useRef<string | null>(openThreadParent?.id ?? null);
+  // The open thread's conversation id, read by the close-on-navigation effect so opening a thread in
+  // ANOTHER conversation (from the Threads view) survives the follow-up `activeId` change.
+  const openThreadParentConvRef = useRef<string | null>(openThreadParent?.conversationId ?? null);
+  useEffect(() => {
+    openThreadParentIdRef.current = openThreadParent?.id ?? null;
+    openThreadParentConvRef.current = openThreadParent?.conversationId ?? null;
+  }, [openThreadParent]);
+
+  // Mark the active conversation read whenever it changes: zero its unread/mention pills locally and
+  // persist the read cursor (§3.4). The server already marks-read on load; this keeps the client map
+  // in sync on client-side navigation and after inbound activity while the conversation is focused.
+  useEffect(() => {
+    if (activeId) markActiveRead(activeId);
+  }, [activeId, markActiveRead]);
+
+  const toVM = useCallback(
+    (msg: StreamMessage): MessageVM => ({
+      id: msg.id,
+      conversationId: msg.conversationId,
+      senderEmail: msg.senderEmail,
+      senderName: nameByEmail.get(msg.senderEmail.toLowerCase()) ?? msg.senderEmail,
+      body: msg.body,
+      format: msg.format ?? 'text',
+      createdAt: msg.createdAt,
+      mine: msg.senderEmail.toLowerCase() === me.email.toLowerCase(),
+      reactions: aggregateReactions(msg.reactions, me.email),
+      editedAt: msg.editedAt ?? null,
+      deletedAt: msg.deletedAt ?? null,
+      threadParentId: msg.threadParentId ?? null,
+      replyCount: msg.replyCount ?? 0,
+      mentions: msg.mentions ?? [],
+    }),
+    [me.email, nameByEmail],
+  );
+
+  // Stable realtime handlers (do not depend on activeId directly — read it via the ref).
+  const handlers = useMemo<ChatSocketHandlers>(
+    () => ({
+      onMessageCreated: (msg) => {
+        // Update sidebar unread/mention counts and consider a desktop notification for EVERY inbound
+        // message (the hooks internally ignore the active/own/muted cases). Done before the
+        // active-conversation gate below, which only governs the in-thread append.
+        onInboundRef.current(msg);
+        notifyRef.current(msg);
+        // Threaded replies never enter the main (top-level-only) message list. Route a reply for the
+        // OPEN thread to the panel; otherwise the parent's replyCount will refresh via revalidation.
+        if (msg.threadParentId) {
+          if (msg.threadParentId === openThreadParentIdRef.current) {
+            setLiveThreadReply(toVM(msg));
+          }
+          return;
+        }
+        if (msg.conversationId !== activeIdRef.current) return;
+        setThread((prev) => {
+          if (prev.some((m) => m.id === msg.id)) return prev; // already have the real row
+          // Reconcile the sender's own optimistic row (temp id) with the server echo so it doesn't
+          // render twice — replace the matching optimistic line in place instead of appending.
+          if (msg.senderEmail.toLowerCase() === me.email.toLowerCase()) {
+            const optIdx = prev.findIndex(
+              (m) =>
+                m.id.startsWith('optimistic:') &&
+                m.conversationId === msg.conversationId &&
+                m.body === msg.body,
+            );
+            if (optIdx !== -1) {
+              const next = prev.slice();
+              next[optIdx] = toVM(msg);
+              return next;
+            }
+          }
+          return [...prev, toVM(msg)];
+        });
+      },
+      onMessageUpdated: (msg) => {
+        if (msg.conversationId !== activeIdRef.current) return;
+        setThread((prev) => prev.map((m) => (m.id === msg.id ? toVM(msg) : m)));
+      },
+      onMessageDeleted: (msg) => {
+        if (msg.conversationId !== activeIdRef.current) return;
+        setThread((prev) => prev.map((m) => (m.id === msg.id ? toVM(msg) : m)));
+      },
+      onReactionUpdated: (msg) => {
+        if (msg.conversationId !== activeIdRef.current) return;
+        setThread((prev) =>
+          prev.map((m) =>
+            m.id === msg.id ? { ...m, reactions: aggregateReactions(msg.reactions, me.email) } : m,
+          ),
+        );
+      },
+      onConversationUpdated: () => {
+        // Sidebar/header metadata (name, topic, membership, visibility) is server-rendered; refresh.
+        router.refresh();
+      },
+      onTyping: (typing) => onTypingRef.current(typing),
+      onPresence: (presence) => onPresenceRef.current(presence),
+    }),
+    [toVM, me.email, router],
+  );
+
+  useChatSocket(handlers);
+
+  const selectConversation = useCallback(
+    (id: string) => {
+      setShowThreads(false);
+      if (id === activeId) return;
+      router.push(`/mail/chats?c=${encodeURIComponent(id)}`);
+    },
+    [router, activeId],
+  );
+
+  const active = useMemo(
+    () => conversations.find((c) => c.id === activeId) ?? null,
+    [conversations, activeId],
+  );
+
+  const onToggleStar = useCallback(
+    async (conversation: ConversationVM) => {
+      // Fire-and-refresh: per-user state is server-rendered, so re-fetch after toggling.
+      const result = await setStarredAction(conversation.id, !conversation.starred);
+      if (result.ok) router.refresh();
+    },
+    [router],
+  );
+
+  // Move a conversation into a custom section (or back to the default group with `null`), then
+  // re-fetch so the server re-renders the sidebar groups. Mirrors how star/mute are wired.
+  const onMoveToSection = useCallback(
+    async (conversationId: string, sectionId: string | null) => {
+      const result = await moveConversationToSectionAction(conversationId, sectionId);
+      if (result.ok) router.refresh();
+    },
+    [router],
+  );
+
+  // Toggle a custom section's collapsed flag (persisted per-user), then re-fetch the sidebar.
+  const onToggleSectionCollapsed = useCallback(
+    async (section: SidebarSectionVM) => {
+      const result = await setSectionCollapsedAction(section.id, !section.collapsed);
+      if (result.ok) router.refresh();
+    },
+    [router],
+  );
+
+  const send = useCallback(
+    async (body: string, opts?: { format?: 'text' | 'markdown' }) => {
+      if (!activeId) return;
+      const trimmed = body.trim();
+      if (!trimmed) return;
+      // For a formatted send, compute the SAME sanitized HTML the server will store so (a) the
+      // optimistic row renders formatted immediately and (b) the server echo reconciles by matching
+      // sender + body in place (the reconciler compares `m.body === msg.body`) instead of duplicating.
+      const isMarkdown = opts?.format === 'markdown';
+      const storedBody = isMarkdown ? sanitizeEmailHtml(chatMarkdownToHtml(trimmed)) : trimmed;
+      const optimistic: MessageVM = {
+        id: `optimistic:${Date.now()}:${Math.random().toString(36).slice(2)}`,
+        conversationId: activeId,
+        senderEmail: me.email,
+        senderName: me.name,
+        body: storedBody,
+        format: isMarkdown ? 'html' : 'text',
+        createdAt: new Date().toISOString(),
+        mine: true,
+        reactions: [],
+      };
+      setThread((prev) => [...prev, optimistic]);
+      // Sending ends the typing run immediately so peers don't see a stale "is typing" line.
+      stopLocalTyping();
+      const result = await sendChatMessage(activeId, trimmed, opts);
+      if (!result.ok) {
+        setThread((prev) => prev.filter((m) => m.id !== optimistic.id));
+      }
+    },
+    [activeId, me.email, me.name, stopLocalTyping],
+  );
+
+  const onReact = useCallback(
+    async (messageId: string, emoji: string) => {
+      if (!activeId) return;
+      const target = thread.find((m) => m.id === messageId);
+      const alreadyMine = target?.reactions.some((r) => r.emoji === emoji && r.mine) ?? false;
+      // Optimistically toggle the local reaction.
+      setThread((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? { ...m, reactions: toggleReaction(m.reactions, emoji, alreadyMine) }
+            : m,
+        ),
+      );
+      const result = alreadyMine
+        ? await removeReaction(activeId, messageId, emoji)
+        : await addReaction(activeId, messageId, emoji);
+      if (!result.ok) router.refresh();
+    },
+    [activeId, thread, router],
+  );
+
+  const onEdit = useCallback(
+    async (messageId: string, body: string, opts?: { format?: 'text' | 'markdown' }) => {
+      const trimmed = body.trim();
+      if (!trimmed) return;
+      // The editing row tells us whether it held markdown (a formatted message) so we re-derive the
+      // SAME sanitized HTML for the optimistic row and format the edit server-side too — a plain
+      // message stays plain. This keeps formatting round-trip safe (no raw markup leak on edit) and
+      // works for thread replies (which never appear in `thread`) since the row carries its own format.
+      const isMarkdown = opts?.format === 'markdown';
+      const optimisticBody = isMarkdown ? sanitizeEmailHtml(chatMarkdownToHtml(trimmed)) : trimmed;
+      setThread((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? {
+                ...m,
+                body: optimisticBody,
+                format: isMarkdown ? 'html' : 'text',
+                editedAt: new Date().toISOString(),
+              }
+            : m,
+        ),
+      );
+      const result = await editMessage(messageId, trimmed, opts);
+      if (!result.ok) router.refresh();
+    },
+    [router],
+  );
+
+  const onDelete = useCallback(
+    async (messageId: string) => {
+      setThread((prev) =>
+        prev.map((m) =>
+          m.id === messageId ? { ...m, body: '', deletedAt: new Date().toISOString() } : m,
+        ),
+      );
+      const result = await deleteMessage(messageId);
+      if (!result.ok) router.refresh();
+    },
+    [router],
+  );
+
+  // Open the right-docked thread panel for a message in the CURRENT conversation. Resolves the full
+  // parent VM from the loaded thread; the panel fetches the replies itself.
+  const onOpenThread = useCallback(
+    (messageId: string) => {
+      const parent = thread.find((m) => m.id === messageId);
+      if (!parent) return;
+      setLiveThreadReply(null);
+      setOpenThreadParent(parent);
+    },
+    [thread],
+  );
+
+  // Open a thread from the Threads VIEW: build a lightweight parent VM from the summary, close the
+  // Threads view, route to the host conversation, and open the panel. The panel fetches the replies.
+  const openThreadFromSummary = useCallback(
+    (summary: ThreadSummaryVM) => {
+      const parent: MessageVM = {
+        id: summary.parentId,
+        conversationId: summary.conversationId,
+        senderEmail: '',
+        senderName: summary.senderName,
+        body: summary.snippet,
+        createdAt: summary.lastReplyAt,
+        mine: false,
+        reactions: [],
+        replyCount: summary.replyCount,
+        lastReplyAt: summary.lastReplyAt,
+      };
+      setShowThreads(false);
+      setLiveThreadReply(null);
+      setOpenThreadParent(parent);
+      if (summary.conversationId !== activeId) {
+        router.push(`/mail/chats?c=${encodeURIComponent(summary.conversationId)}`);
+      }
+    },
+    [router, activeId],
+  );
+
+  const closeThreadPanel = useCallback(() => {
+    setOpenThreadParent(null);
+    setLiveThreadReply(null);
+  }, []);
+
+  // Close the thread panel when the active conversation changes AWAY from the open thread's room.
+  // Guarded via the ref so opening a thread from the Threads view (which routes to that thread's
+  // conversation) doesn't immediately self-close when `activeId` catches up to the new room.
+  useEffect(() => {
+    if (openThreadParentIdRef.current && openThreadParentConvRef.current === activeId) return;
+    setOpenThreadParent(null);
+    setLiveThreadReply(null);
+  }, [activeId]);
+
+  const composerPlaceholder = active
+    ? active.kind === 'channel'
+      ? `Message #${active.title}`
+      : `Message ${active.title}`
+    : 'Message';
+
+  return (
+    <div className="flex h-full flex-col bg-background">
+      <header className="flex items-end justify-between gap-4 border-b border-border px-4 py-4 md:px-8">
+        <div className="min-w-0">
+          <h1 className="font-serif text-[1.75rem] font-normal leading-tight tracking-tight">
+            Chats
+          </h1>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            Channels and direct messages for your team.
+          </p>
+        </div>
+      </header>
+
+      <div className="grid min-h-0 flex-1 md:grid-cols-[16rem_1fr]">
+        <WorkspaceSidebar
+          conversations={conversations}
+          sections={sections}
+          activeId={showThreads ? null : activeId}
+          orgUsers={orgUsers}
+          unread={unread}
+          mentions={mentions}
+          isOnline={isOnline}
+          threadsActive={showThreads}
+          onOpenThreads={() => {
+            setOpenThreadParent(null);
+            setShowThreads(true);
+          }}
+          onSelect={selectConversation}
+          onToggleStar={(c) => void onToggleStar(c)}
+          onMoveToSection={(id, sectionId) => void onMoveToSection(id, sectionId)}
+          onToggleSectionCollapsed={(s) => void onToggleSectionCollapsed(s)}
+        />
+
+        {/* Center + optional right thread panel. On wide screens the panel is a 3rd column; on narrow
+            screens it overlays. */}
+        <div
+          className={openThreadParent ? 'grid min-h-0 md:grid-cols-[1fr_24rem]' : 'grid min-h-0'}
+        >
+          {showThreads ? (
+            <ThreadsView onOpenThread={openThreadFromSummary} />
+          ) : active ? (
+            <section aria-label={`Conversation: ${active.title}`} className="flex min-h-0 flex-col">
+              <ChannelHeader
+                conversation={active}
+                orgUsers={orgUsers}
+                notifyPermission={notifications.permission}
+                canRequestNotifyPermission={notifications.canRequest}
+                onRequestNotifyPermission={() => void notifications.requestPermission()}
+                peerOnline={
+                  active.kind === 'dm' && active.peerEmail ? isOnline(active.peerEmail) : undefined
+                }
+              />
+              <div className="min-h-0 flex-1 overflow-auto px-4 py-5 md:px-6 scrollbar-soft">
+                <ChannelIntro
+                  conversation={active}
+                  creatorName={active.createdBy ? nameFor(active.createdBy) : undefined}
+                />
+                {thread.length > 0 && (
+                  <MessageList
+                    messages={thread}
+                    me={{ email: me.email, name: me.name }}
+                    isOnline={isOnline}
+                    onReact={(id, emoji) => void onReact(id, emoji)}
+                    onEdit={(id, body, opts) => void onEdit(id, body, opts)}
+                    onDelete={(id) => void onDelete(id)}
+                    onOpenThread={onOpenThread}
+                  />
+                )}
+              </div>
+              {typingLabel && (
+                <p
+                  aria-live="polite"
+                  className="px-4 pt-1 text-xs italic text-muted-foreground md:px-6"
+                >
+                  {typingLabel}
+                </p>
+              )}
+              <div className="border-t border-border p-3 md:p-4">
+                <Composer
+                  placeholder={composerPlaceholder}
+                  onSend={(body, opts) => void send(body, opts)}
+                  onInput={onLocalInput}
+                />
+              </div>
+            </section>
+          ) : (
+            <EmptyPane />
+          )}
+
+          {openThreadParent && (
+            <ThreadPanel
+              parent={openThreadParent}
+              me={{ email: me.email, name: me.name }}
+              liveReply={liveThreadReply}
+              onClose={closeThreadPanel}
+              onReact={(id, emoji) => void onReact(id, emoji)}
+              onEdit={(id, body, opts) => void onEdit(id, body, opts)}
+              onDelete={(id) => void onDelete(id)}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Pure optimistic toggle of `emoji` for the signed-in user in a display reactions array. */
+function toggleReaction(
+  reactions: { emoji: string; count: number; mine: boolean }[],
+  emoji: string,
+  wasMine: boolean,
+): { emoji: string; count: number; mine: boolean }[] {
+  const existing = reactions.find((r) => r.emoji === emoji);
+  if (!existing) {
+    return wasMine ? reactions : [...reactions, { emoji, count: 1, mine: true }];
+  }
+  const nextCount = existing.count + (wasMine ? -1 : 1);
+  if (nextCount <= 0) return reactions.filter((r) => r.emoji !== emoji);
+  return reactions.map((r) => (r.emoji === emoji ? { ...r, count: nextCount, mine: !wasMine } : r));
+}
+
+function EmptyPane() {
+  return (
+    <section
+      aria-label="No conversation selected"
+      className="flex min-h-0 flex-col items-center justify-center gap-1 p-8 text-center"
+    >
+      <p className="text-sm font-medium">No conversations yet</p>
+      <p className="text-sm text-muted-foreground">
+        Create a channel or start a direct message to begin.
+      </p>
+    </section>
+  );
+}

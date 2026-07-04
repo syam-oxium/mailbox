@@ -6,6 +6,7 @@ import { cn } from '@email-platform/ui';
 import {
   LayoutDashboard,
   Users,
+  Building2,
   Globe,
   ShieldCheck,
   ScrollText,
@@ -18,6 +19,7 @@ import {
 const items = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/users', label: 'Users', icon: Users },
+  { href: '/organisation', label: 'Organisation', icon: Building2 },
   { href: '/domains', label: 'Domains', icon: Globe },
   { href: '/policy', label: 'Mail policy', icon: ShieldCheck },
   { href: '/security', label: 'Security', icon: Lock },

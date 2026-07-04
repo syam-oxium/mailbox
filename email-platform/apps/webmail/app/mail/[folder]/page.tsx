@@ -20,6 +20,7 @@ import { ListFilters } from '@app/components/list-filters';
 import { ListRefresh } from '@app/components/list-refresh';
 import { formatListTime, formatFullTime, dateGroup } from '@app/lib/ui-helpers';
 import { toAttachmentView } from '@app/lib/attachment-view';
+import { invitesForAttachments } from '@app/lib/calendar-invite';
 
 export const dynamic = 'force-dynamic';
 
@@ -156,6 +157,22 @@ export default async function FolderPage({
     }
   }
 
+  // Build the reading-pane messages (including any calendar-invite cards) once, off the open thread.
+  const readingMessages = openThread
+    ? await Promise.all(
+        openThread.messages.map(async (m) => ({
+          id: m.id,
+          from: m.from,
+          to: m.to,
+          receivedAt: m.receivedAt,
+          time: formatFullTime(m.receivedAt),
+          body: m.body,
+          attachments: (m.attachments ?? []).map((a) => toAttachmentView(m.id, a)),
+          invites: await invitesForAttachments(platform.blobs, m.attachments, platform.owner, now),
+        })),
+      )
+    : [];
+
   const emptyLabel = query
     ? 'No messages match your search.'
     : filter === 'unread'
@@ -185,7 +202,7 @@ export default async function FolderPage({
             )}
             aria-hidden="true"
           />
-          <h1 className="truncate text-[15px] font-semibold tracking-tight">{heading}</h1>
+          <h1 className="truncate font-serif text-xl font-normal tracking-tight">{heading}</h1>
           <span aria-live="polite" className="shrink-0 text-xs text-muted-foreground">
             {visible.length}
           </span>
@@ -237,15 +254,7 @@ export default async function FolderPage({
             thread={{
               threadId: openThread.threadId,
               subject: openThread.subject,
-              messages: openThread.messages.map((m) => ({
-                id: m.id,
-                from: m.from,
-                to: m.to,
-                receivedAt: m.receivedAt,
-                time: formatFullTime(m.receivedAt),
-                body: m.body,
-                attachments: (m.attachments ?? []).map((a) => toAttachmentView(m.id, a)),
-              })),
+              messages: readingMessages,
             }}
             labels={threadLabels}
             backHref={buildHref(folder, { q: query, sort, filter })}

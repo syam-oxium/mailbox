@@ -2,12 +2,16 @@ import type { OrgUnitId, UserId } from '@email-platform/domain-core';
 import { isSuperAdmin, type User } from '../../domain/user';
 import type { OrgUnit } from '../../domain/org-unit';
 import type { DomainRegistration } from '../../domain/domain-registration';
+import { DEFAULT_ORGANIZATION, type OrganizationProfile } from '../../domain/organization';
 import type {
   Clock,
   DkimKeyGeneratorPort,
   DkimKeyPair,
   DnsVerifierPort,
   DomainRepository,
+  IdGenerator,
+  OrganizationRepository,
+  OrgDocumentBlobStore,
   OrgUnitRepository,
   UserRepository,
 } from '../../ports/outbound/repositories';
@@ -63,6 +67,31 @@ export class InMemoryDomainRepository implements DomainRepository {
   }
   async all(): Promise<DomainRegistration[]> {
     return [...this.byDomain.values()];
+  }
+}
+
+/** Holds the single organization profile in memory, starting from the defaults. */
+export class InMemoryOrganizationRepository implements OrganizationRepository {
+  private profile: OrganizationProfile = DEFAULT_ORGANIZATION;
+  async get(): Promise<OrganizationProfile> {
+    return this.profile;
+  }
+  async save(profile: OrganizationProfile): Promise<void> {
+    this.profile = profile;
+  }
+}
+
+/** In-memory org-document blob store (a Map keyed by document id). Used by tests + zero-config. */
+export class InMemoryOrgDocumentBlobStore implements OrgDocumentBlobStore {
+  private readonly blobs = new Map<string, Uint8Array>();
+  async put(id: string, bytes: Uint8Array): Promise<void> {
+    this.blobs.set(id, bytes);
+  }
+  async get(id: string): Promise<Uint8Array | null> {
+    return this.blobs.get(id) ?? null;
+  }
+  async delete(id: string): Promise<void> {
+    this.blobs.delete(id);
   }
 }
 
@@ -134,5 +163,15 @@ export class StubDkimKeyGenerator implements DkimKeyGeneratorPort {
 export class SystemClock implements Clock {
   now(): Date {
     return new Date();
+  }
+}
+
+/** Deterministic, sequential id generator for tests + zero-config wiring (`<prefix>-<n>`). */
+export class SequentialIds implements IdGenerator {
+  private readonly counters = new Map<string, number>();
+  next(prefix = 'id'): string {
+    const n = (this.counters.get(prefix) ?? 0) + 1;
+    this.counters.set(prefix, n);
+    return `${prefix}-${n}`;
   }
 }

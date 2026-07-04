@@ -9,6 +9,15 @@ class ResizeObserverStub {
   disconnect(): void {}
 }
 globalThis.ResizeObserver ??= ResizeObserverStub as unknown as typeof ResizeObserver;
+// jsdom does not implement these element methods that Radix popovers / our pickers call. Guarded so
+// node-environment test files (e.g. route tests with `@vitest-environment node`, where `Element` is
+// undefined) don't crash while loading this shared setup.
+if (typeof Element !== 'undefined') {
+  Element.prototype.scrollIntoView ??= () => {};
+  Element.prototype.hasPointerCapture ??= () => false;
+  Element.prototype.setPointerCapture ??= () => {};
+  Element.prototype.releasePointerCapture ??= () => {};
+}
 globalThis.matchMedia ??= ((query: string) => ({
   matches: false,
   media: query,

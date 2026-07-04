@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useFormState } from 'react-dom';
-import { Button, Input, Label } from '@email-platform/ui';
+import { Button, Input, Label, RichTextEditor } from '@email-platform/ui';
 import { Pencil, Trash2, Star, Plus, X } from 'lucide-react';
 import {
   createSignature,
@@ -12,7 +12,6 @@ import {
 } from '@app/lib/mail-actions';
 import { EMPTY_RESULT } from '@app/lib/action-types';
 import { SubmitButton, FormStatus } from '@app/components/form';
-import { RichTextEditor } from '@app/components/rich-text-editor';
 
 /** A managed signature as passed from the server (mirrors the domain `Signature`). */
 export interface SignatureView {
@@ -187,6 +186,7 @@ function SignatureEditor({
           placeholder="Best regards, Your name"
           minHeight="7rem"
           {...(existing?.html ? { initialHtml: existing.html } : {})}
+          imageUploadUrl="/api/images"
         />
       </div>
 

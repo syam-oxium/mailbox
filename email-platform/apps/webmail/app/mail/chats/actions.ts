@@ -1,0 +1,663 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { platform } from '@app/lib/platform';
+import { getActor } from '@app/lib/session';
+import {
+  parseMentions,
+  canSee,
+  normalizeEmail,
+  type ChannelVisibility,
+  type ChatMessage,
+  type MessageFormat,
+  type NotificationPref,
+  type RosterEntry,
+} from '@email-platform/chat';
+import { sanitizeEmailHtml, chatMarkdownToHtml } from '@email-platform/ui';
+import { displayName } from '@app/lib/ui-helpers';
+import type { MessageVM, ThreadSummaryVM } from './view-models';
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'Something went wrong.';
+}
+
+/** Revalidate the chats route so the server-rendered history/sidebar stays fresh after a mutation. */
+function revalidateChats(): void {
+  revalidatePath('/mail/chats');
+}
+
+/**
+ * The workspace roster for mention resolution. Loaded from the identity directory so `parseMentions`
+ * (pure, no IO) can resolve `@email` tokens. Users have no short handle yet, so only the email maps.
+ */
+async function loadRoster(): Promise<RosterEntry[]> {
+  const users = await platform.identity.service.listUsers();
+  return users.map((u) => ({ email: u.email }));
+}
+
+/** How a client composer wants its body stored: plain text, or the composer's inline-mark markdown. */
+export type ComposerFormat = 'text' | 'markdown';
+
+/**
+ * The trust boundary for message bodies (§ rich-content plan D2/D3). For a `'markdown'` body it
+ * transforms the composer's inline marks to HTML, sanitizes that HTML with the shared
+ * `sanitizeEmailHtml`, and stores it with `format: 'html'`. Mentions are parsed from a plain-text
+ * source (D3): the ORIGINAL markdown text, whose `@email` tokens are intact and never HTML. A plain
+ * `'text'` body is passed through unchanged (no `format` stored), preserving the legacy path exactly.
+ * Never trusts the client's flag — a `'markdown'` claim always goes through sanitize-at-boundary.
+ */
+function prepareBody(
+  rawBody: string,
+  format: ComposerFormat | undefined,
+): { stored: string; mentionSource: string; format?: MessageFormat } {
+  const body = rawBody ?? '';
+  if (format !== 'markdown') return { stored: body, mentionSource: body };
+  const html = sanitizeEmailHtml(chatMarkdownToHtml(body));
+  return { stored: html, mentionSource: body, format: 'html' };
+}
+
+/**
+ * Post a message to a conversation as the signed-in user. Mentions are computed here from the
+ * identity roster (kept out of the domain) and passed to the service. When the composer sends
+ * `format: 'markdown'`, the body is transformed to sanitized HTML at this boundary (D2) and stored
+ * with `format: 'html'`; mentions are parsed from the plain-text source (D3). Sending publishes a
+ * message.created envelope to the realtime hub so live SSE subscribers receive it immediately;
+ * revalidating keeps the server-rendered history fresh. The sender is ALWAYS platform.owner (the
+ * signed-in user) — never a client-supplied value.
+ */
+export async function sendChatMessage(
+  conversationId: string,
+  body: string,
+  opts?: { format?: ComposerFormat },
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    const { stored, mentionSource, format } = prepareBody(body, opts?.format);
+    const mentions = parseMentions(mentionSource, await loadRoster());
+    await platform.chat.sendMessage(conversationId, platform.owner, stored, {
+      mentions,
+      ...(format ? { format } : {}),
+    });
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/** Create a workspace channel (public by default; pass `{ visibility: 'private' }`) and return its id. */
+export async function createChannel(
+  name: string,
+  opts?: { visibility?: ChannelVisibility },
+): Promise<{ ok: boolean; id?: string }> {
+  if (!getActor()) return { ok: false };
+  try {
+    const channel = await platform.chat.createChannel(
+      name,
+      platform.owner,
+      opts?.visibility ? { visibility: opts.visibility } : undefined,
+    );
+    revalidateChats();
+    return { ok: true, id: channel.id };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/** Find-or-create the 1:1 DM between the signed-in user and another user; returns its id. */
+export async function startDm(otherEmail: string): Promise<{ ok: boolean; id?: string }> {
+  if (!getActor()) return { ok: false };
+  try {
+    const dm = await platform.chat.ensureDm(platform.owner, otherEmail);
+    revalidateChats();
+    return { ok: true, id: dm.id };
+  } catch {
+    return { ok: false };
+  }
+}
+
+// ── Reactions ──────────────────────────────────────────────────────────────────────────────────
+
+/** Toggle-on the signed-in user's reaction with `emoji` on a message (publishes reaction.updated). */
+export async function addReaction(
+  conversationId: string,
+  messageId: string,
+  emoji: string,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.addReaction(conversationId, messageId, emoji, platform.owner);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/** Toggle-off the signed-in user's reaction with `emoji` on a message (publishes reaction.updated). */
+export async function removeReaction(
+  conversationId: string,
+  messageId: string,
+  emoji: string,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.removeReaction(conversationId, messageId, emoji, platform.owner);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+// ── Edit / delete ────────────────────────────────────────────────────────────────────────────
+
+/** Edit one of the signed-in user's own messages (author-only in the service; publishes updated). */
+export async function editMessage(
+  messageId: string,
+  body: string,
+  opts?: { format?: ComposerFormat },
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    // Edits go through the same markdown→sanitized-HTML boundary as sends, so a formatted message
+    // round-trips (its edit box holds markdown) instead of being down-converted to raw-HTML-as-text.
+    const { stored, format } = prepareBody(body, opts?.format);
+    await platform.chat.editMessage(
+      messageId,
+      platform.owner,
+      stored,
+      format ? { format } : undefined,
+    );
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/** Soft-delete one of the signed-in user's own messages (author-only; publishes message.deleted). */
+export async function deleteMessage(messageId: string): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.deleteMessage(messageId, platform.owner);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+// ── Threads ──────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Post a threaded reply under `parentId` as the signed-in user; returns the new reply's id. A
+ * `format: 'markdown'` reply is transformed to sanitized HTML at this boundary (D2), exactly like
+ * `sendChatMessage`.
+ */
+export async function replyInThread(
+  parentId: string,
+  body: string,
+  opts?: { format?: ComposerFormat },
+): Promise<{ ok: boolean; id?: string; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    const { stored, format } = prepareBody(body, opts?.format);
+    const reply = await platform.chat.replyInThread(parentId, platform.owner, stored, {
+      ...(format ? { format } : {}),
+    });
+    revalidateChats();
+    return { ok: true, id: reply.id };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/** Aggregate a message's `reactions` map into `{ emoji, count, mine }[]` for the signed-in user. */
+function reactionsFor(message: ChatMessage, me: string): MessageVM['reactions'] {
+  const meNorm = normalizeEmail(me);
+  return Object.entries(message.reactions ?? {})
+    .map(([emoji, emails]) => ({
+      emoji,
+      count: emails.length,
+      mine: emails.some((e) => normalizeEmail(e) === meNorm),
+    }))
+    .filter((r) => r.count > 0);
+}
+
+/** Serialize a domain `ChatMessage` into the client `MessageVM` for the signed-in user. */
+function toMessageVM(message: ChatMessage, me: string): MessageVM {
+  const meNorm = normalizeEmail(me);
+  return {
+    id: message.id,
+    conversationId: message.conversationId,
+    senderEmail: message.senderEmail,
+    senderName: displayName(message.senderEmail),
+    body: message.body,
+    format: message.format ?? 'text',
+    createdAt: message.createdAt,
+    mine: normalizeEmail(message.senderEmail) === meNorm,
+    reactions: reactionsFor(message, me),
+    editedAt: message.editedAt ?? null,
+    deletedAt: message.deletedAt ?? null,
+    threadParentId: message.threadParentId ?? null,
+    replyCount: message.replyCount ?? 0,
+    lastReplyAt: message.lastReplyAt ?? null,
+    mentions: message.mentions ?? [],
+  };
+}
+
+/**
+ * Read a thread's replies (oldest first), each serialized to `MessageVM`. The parent is already held
+ * client-side (it came from server-rendered, already-authorized history), so only the replies are
+ * fetched here. Authorizes via `canSee` on the caller-supplied `conversationId` — a caller who cannot
+ * see the conversation gets `ok:false` rather than any reply content. Read-only; no revalidation.
+ */
+export async function listThreadAction(
+  parentId: string,
+  conversationId: string,
+): Promise<{ ok: boolean; replies?: MessageVM[]; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    const me = platform.owner;
+    const conversation = await platform.chat.getConversation(conversationId);
+    if (!conversation || !canSee(conversation, me)) {
+      return { ok: false, message: 'You cannot view this thread.' };
+    }
+    const replies = await platform.chat.listThread(parentId);
+    return { ok: true, replies: replies.map((r) => toMessageVM(r, me)) };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/**
+ * A modest list of threads the signed-in user participates in: parent messages (with at least one
+ * reply) in conversations the user can see, where the user authored the parent, replied under it, or
+ * was @-mentioned in it. Newest activity first, capped so the Threads view stays cheap. Read-only.
+ * Deliberately simple (§5 Phase 3) — a small linear scan over the user's visible conversations.
+ */
+export async function listUserThreadsAction(): Promise<{
+  ok: boolean;
+  threads?: ThreadSummaryVM[];
+  message?: string;
+}> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    const me = platform.owner;
+    const meNorm = normalizeEmail(me);
+    const conversations = await platform.chat.listConversations(me);
+    const summaries: ThreadSummaryVM[] = [];
+
+    for (const conversation of conversations) {
+      // Top-level messages that have replies are thread parents.
+      const parents = (
+        await platform.chat.listMessages(conversation.id, 200, { topLevelOnly: true })
+      ).filter((m) => (m.replyCount ?? 0) > 0 && !m.deletedAt);
+
+      for (const parent of parents) {
+        const authored = normalizeEmail(parent.senderEmail) === meNorm;
+        const mentioned = (parent.mentions ?? []).some((e) => normalizeEmail(e) === meNorm);
+        let replied = false;
+        if (!authored) {
+          const replies = await platform.chat.listThread(parent.id);
+          replied = replies.some((r) => normalizeEmail(r.senderEmail) === meNorm);
+        }
+        if (!authored && !replied && !mentioned) continue;
+
+        summaries.push({
+          parentId: parent.id,
+          conversationId: conversation.id,
+          conversationTitle: conversation.name?.trim() || conversation.kind,
+          conversationKind: conversation.kind,
+          senderName: displayName(parent.senderEmail),
+          snippet: parent.body.slice(0, 140),
+          replyCount: parent.replyCount ?? 0,
+          lastReplyAt: parent.lastReplyAt ?? parent.createdAt,
+        });
+      }
+    }
+
+    // Newest activity first, capped.
+    summaries.sort((a, b) => b.lastReplyAt.localeCompare(a.lastReplyAt));
+    return { ok: true, threads: summaries.slice(0, 50) };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+// ── Channel management ─────────────────────────────────────────────────────────────────────────
+
+/** Rename a channel (member/creator only in the service; publishes conversation.updated). */
+export async function renameChannel(
+  conversationId: string,
+  name: string,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.renameChannel(conversationId, name, platform.owner);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/** Set a channel's topic (member/creator only; publishes conversation.updated). */
+export async function setChannelTopic(
+  conversationId: string,
+  topic: string,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.setTopic(conversationId, topic, platform.owner);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/** Set a channel's description (member/creator only; publishes conversation.updated). */
+export async function setChannelDescription(
+  conversationId: string,
+  description: string,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.setDescription(conversationId, description, platform.owner);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/**
+ * Change a channel's visibility. Public→private snapshots the current viewers so nobody loses access;
+ * we pass the identity roster so a public channel's whole-workspace audience is preserved as members.
+ */
+export async function setChannelVisibility(
+  conversationId: string,
+  visibility: ChannelVisibility,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    const roster = (await loadRoster()).map((r) => r.email);
+    await platform.chat.setVisibility(conversationId, visibility, platform.owner, roster);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/** Archive a channel (member/creator only; publishes conversation.updated). */
+export async function archiveChannel(
+  conversationId: string,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.archiveChannel(conversationId, platform.owner);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+// ── Membership ─────────────────────────────────────────────────────────────────────────────────
+
+/** Join a public channel as the signed-in user (idempotent; publishes conversation.updated). */
+export async function joinChannel(
+  conversationId: string,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.joinChannel(conversationId, platform.owner);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/** Add coworkers to a channel by email (any member may add; publishes conversation.updated). */
+export async function addMembers(
+  conversationId: string,
+  emails: string[],
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.addMembers(conversationId, emails, platform.owner);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/** Remove a member from a channel by email (member/creator only; publishes conversation.updated). */
+export async function removeMember(
+  conversationId: string,
+  email: string,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.removeMember(conversationId, email, platform.owner);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/** Leave a channel as the signed-in user (idempotent; publishes conversation.updated). */
+export async function leaveChannel(
+  conversationId: string,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.leaveChannel(conversationId, platform.owner);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+// ── Per-user state ─────────────────────────────────────────────────────────────────────────────
+
+/** Star / unstar a conversation for the signed-in user (per-user state; no realtime fan-out). */
+export async function setStarred(
+  conversationId: string,
+  starred: boolean,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.setStarred(conversationId, platform.owner, starred);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/**
+ * Mute / unmute a conversation for the signed-in user (per-user state; no realtime fan-out). A muted
+ * conversation still tracks unread counts but the UI raises no badge/desktop notification (§3.4).
+ */
+export async function setChannelMuted(
+  conversationId: string,
+  muted: boolean,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.setMuted(conversationId, platform.owner, muted);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/**
+ * Set the per-conversation notification preference for the signed-in user: 'all' (every message),
+ * 'mentions' (only @-mentions), or 'none'. Per-user state; no realtime fan-out.
+ */
+export async function setChannelNotificationPref(
+  conversationId: string,
+  pref: NotificationPref,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.setNotificationPref(conversationId, platform.owner, pref);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+// ── Custom sidebar sections (Slack "Create section") ─────────────────────────────────────────────
+
+/** Create a custom sidebar section for the signed-in user (validated name; ordered after existing). */
+export async function createSectionAction(
+  name: string,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.createSidebarSection(platform.owner, name);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/** Rename one of the signed-in user's custom sections (validated name). */
+export async function renameSectionAction(
+  sectionId: string,
+  name: string,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.renameSidebarSection(platform.owner, sectionId, name);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/**
+ * Delete one of the signed-in user's custom sections; the service moves every conversation filed under
+ * it back to its default group (clearing each `sectionId`) so nothing is orphaned.
+ */
+export async function deleteSectionAction(
+  sectionId: string,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.deleteSidebarSection(platform.owner, sectionId);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/**
+ * File a conversation under a custom section for the signed-in user; `null` moves it back to the
+ * default group. A non-null section must belong to the user (enforced in the service).
+ */
+export async function moveConversationToSectionAction(
+  conversationId: string,
+  sectionId: string | null,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.moveConversationToSection(platform.owner, conversationId, sectionId);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/**
+ * Collapse / expand one of the signed-in user's custom sections (persisted per-user). Cheap, so it
+ * still revalidates the route to keep the server-rendered sidebar in sync.
+ */
+export async function setSectionCollapsedAction(
+  sectionId: string,
+  collapsed: boolean,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.setSidebarSectionCollapsed(platform.owner, sectionId, collapsed);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+// ── Read state (Phase 2) ─────────────────────────────────────────────────────────────────────────
+
+/**
+ * Advance the signed-in user's read cursor in a conversation to "now" (optionally recording the last
+ * read message id as a same-timestamp tiebreaker). Clears the conversation's unread/mention badge.
+ * Revalidates so the server-rendered sidebar re-derives its unread summary. The actor is ALWAYS the
+ * signed-in owner — never a client-supplied value.
+ */
+export async function markReadAction(
+  conversationId: string,
+  upToMessageId?: string,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.markRead(conversationId, platform.owner, upToMessageId);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+// ── Ephemeral signals (Phase 3 — typing / presence; NEVER persisted, NO revalidation) ────────────
+
+/**
+ * Publish a typing signal for the signed-in user in a conversation (§3.3). Debounced client-side;
+ * this is high-frequency and EPHEMERAL, so it intentionally does NOT `revalidateChats()`. The service
+ * authorizes via `canSee` and publishes a `typing` envelope the SSE route delivers to the other
+ * members. The typer is ALWAYS the signed-in owner — never a client-supplied value.
+ */
+export async function setTypingAction(
+  conversationId: string,
+  isTyping: boolean,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.setTyping(conversationId, platform.owner, isTyping);
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/**
+ * Record a presence heartbeat for the signed-in user (§3.3). Called on an interval by the client
+ * while the tab is open; EPHEMERAL, so it does NOT `revalidateChats()`. On an offline→online
+ * transition the service publishes a `presence` envelope the SSE route fans to users who share a
+ * conversation. The subject is ALWAYS the signed-in owner — never a client-supplied value.
+ */
+export async function heartbeatAction(): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.heartbeat(platform.owner);
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}

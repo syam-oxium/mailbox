@@ -7,7 +7,15 @@ export {
   type Rgb,
 } from './lib/contrast';
 export { sanitizeEmailHtml } from './lib/sanitize-html';
+export {
+  chatMarkdownToHtml,
+  chatHtmlToMarkdown,
+  hasChatMarkdown,
+  isSafeLinkUrl,
+  escapeHtml,
+} from './lib/chat-markdown';
 export { Logo, LogoMark } from './logo';
+export { RichTextEditor } from './components/rich-text-editor';
 export { Button, buttonVariants, type ButtonProps } from './components/ui/button';
 export { Input } from './components/ui/input';
 export { Label } from './components/ui/label';
@@ -50,3 +58,10 @@ export { Tabs, TabsList, TabsTrigger, TabsContent } from './components/ui/tabs';
 export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from './components/ui/tooltip';
 export { Avatar, AvatarImage, AvatarFallback } from './components/ui/avatar';
 export { Alert, AlertTitle, AlertDescription } from './components/ui/alert';
+export {
+  Popover,
+  PopoverTrigger,
+  PopoverContent,
+  PopoverAnchor,
+  PopoverClose,
+} from './components/ui/popover';

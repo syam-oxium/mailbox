@@ -25,11 +25,19 @@ import {
 } from '../domain/dns-records';
 import { assertCanBootstrap, type GenesisRequest } from '../domain/genesis';
 import { detectProviderFromNs, type DnsProviderInfo } from '../domain/dns-provider';
+import {
+  normalizeWebsite,
+  type OrgDocument,
+  type OrganizationProfile,
+} from '../domain/organization';
 import type {
   Clock,
   DkimKeyGeneratorPort,
   DnsVerifierPort,
   DomainRepository,
+  IdGenerator,
+  OrganizationRepository,
+  OrgDocumentBlobStore,
   OrgUnitRepository,
   UserRepository,
 } from '../ports/outbound/repositories';
@@ -46,6 +54,9 @@ export interface IdentityServiceDeps {
   domainConnect: DomainConnectSettingsPort;
   dkim: DkimKeyGeneratorPort;
   mailDns: MailDnsConfig;
+  organization: OrganizationRepository;
+  orgDocuments: OrgDocumentBlobStore;
+  ids: IdGenerator;
   clock: Clock;
 }
 
@@ -135,7 +146,13 @@ export class IdentityService {
 
   async createUser(
     actor: Actor,
-    input: { email: string; displayName: string; roles: Role[]; orgUnitId?: OrgUnitId },
+    input: {
+      email: string;
+      displayName: string;
+      roles: Role[];
+      orgUnitId?: OrgUnitId;
+      designation?: string;
+    },
   ): Promise<User> {
     assert(
       can(actor.roles, 'admin.users.manage'),
@@ -149,6 +166,7 @@ export class IdentityService {
     if (requiresPhishingResistant2sv(input.roles)) {
       // Admin roles created here start without 2SV and must enrol before first sign-in.
     }
+    const designation = input.designation?.trim();
     const user: User = {
       id: newId<'UserId'>(),
       email: email.value.toString(),
@@ -159,6 +177,8 @@ export class IdentityService {
       phishingResistant2sv: false,
       // Admin-provisioned accounts always start with a temporary password the user must replace.
       mustChangePassword: true,
+      // Omit the field entirely when blank so legacy/no-designation records stay identical.
+      ...(designation ? { designation } : {}),
       createdAt: this.deps.clock.now().toISOString(),
     };
     await this.deps.users.save(user);
@@ -208,6 +228,90 @@ export class IdentityService {
 
   async listUsers(): Promise<User[]> {
     return this.deps.users.list();
+  }
+
+  /** Open read (like listUsers): any authenticated caller may view the org profile. */
+  async getOrganization(): Promise<OrganizationProfile> {
+    return this.deps.organization.get();
+  }
+
+  /**
+   * Update the org name + website (guarded: mail-policy managers). Website is normalized. The
+   * signature template is optional: when omitted the existing value is left untouched (read-modify-
+   * write), so a name/website edit never wipes the template and vice-versa.
+   */
+  async updateOrganization(
+    actor: Actor,
+    input: { name: string; website?: string; signatureTemplate?: string },
+  ): Promise<OrganizationProfile> {
+    assert(
+      can(actor.roles, 'admin.mail_policy.manage'),
+      () => new PermissionDeniedError('Not permitted'),
+    );
+    if (input.name.trim() === '') throw new ValidationError('Organization name is required');
+    const current = await this.deps.organization.get();
+    const updated: OrganizationProfile = {
+      ...current,
+      name: input.name.trim(),
+      website: normalizeWebsite(input.website ?? ''),
+      signatureTemplate: input.signatureTemplate ?? current.signatureTemplate,
+    };
+    await this.deps.organization.save(updated);
+    return updated;
+  }
+
+  /** Store document bytes + append its metadata to the profile (guarded). */
+  async addOrgDocument(
+    actor: Actor,
+    input: { filename: string; contentType: string; bytes: Uint8Array },
+  ): Promise<OrgDocument> {
+    assert(
+      can(actor.roles, 'admin.mail_policy.manage'),
+      () => new PermissionDeniedError('Not permitted'),
+    );
+    const doc: OrgDocument = {
+      id: this.deps.ids.next('doc'),
+      filename: input.filename,
+      contentType: input.contentType,
+      sizeBytes: input.bytes.length,
+      uploadedAt: this.deps.clock.now().toISOString(),
+    };
+    await this.deps.orgDocuments.put(doc.id, input.bytes);
+    const current = await this.deps.organization.get();
+    const updated: OrganizationProfile = {
+      ...current,
+      documents: [...current.documents, doc],
+    };
+    await this.deps.organization.save(updated);
+    return doc;
+  }
+
+  /** Remove a document's bytes + metadata (guarded). No-op if the id is unknown. */
+  async removeOrgDocument(actor: Actor, id: string): Promise<void> {
+    assert(
+      can(actor.roles, 'admin.mail_policy.manage'),
+      () => new PermissionDeniedError('Not permitted'),
+    );
+    await this.deps.orgDocuments.delete(id);
+    const current = await this.deps.organization.get();
+    const updated: OrganizationProfile = {
+      ...current,
+      documents: current.documents.filter((d) => d.id !== id),
+    };
+    await this.deps.organization.save(updated);
+  }
+
+  /**
+   * Open read: fetch a document's metadata + bytes by id (webmail attaches by id). Returns null if
+   * either the metadata or the bytes are missing.
+   */
+  async getOrgDocument(id: string): Promise<{ meta: OrgDocument; bytes: Uint8Array } | null> {
+    const profile = await this.deps.organization.get();
+    const meta = profile.documents.find((d) => d.id === id);
+    if (!meta) return null;
+    const bytes = await this.deps.orgDocuments.get(id);
+    if (!bytes) return null;
+    return { meta, bytes };
   }
 
   async createOrgUnit(

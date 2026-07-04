@@ -27,6 +27,14 @@ describe('CreateUserForm (UI-ADM / SYS-IDN provisioning)', () => {
     expect(screen.getByRole('option', { name: 'oxium.org' })).toBeInTheDocument();
   });
 
+  it('offers an optional designation / job title field', () => {
+    render(<CreateUserForm domains={DOMAINS} />);
+    const designation = screen.getByLabelText('Designation / job title');
+    expect(designation).toHaveAttribute('name', 'designation');
+    // Optional — must not block submission when left blank.
+    expect(designation).not.toBeRequired();
+  });
+
   it('offers least-privilege roles in the role selector', () => {
     render(<CreateUserForm domains={DOMAINS} />);
     const role = screen.getByLabelText('Role');

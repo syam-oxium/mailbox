@@ -11,8 +11,8 @@ import {
   removeLabel,
   type Conversation,
 } from '@app/lib/view-model';
-import { TriageNav, AdvancedSearchForm } from '@app/components/triage-views';
-import { FolderManager } from '@app/components/folder-manager';
+import { TriageNav, AdvancedSearchForm } from '@app/app/mail/shared/triage-views';
+import { FolderManager } from '@app/app/mail/settings/folder-manager';
 import { expectNoA11yViolations } from './axe';
 
 const convos: Conversation[] = [

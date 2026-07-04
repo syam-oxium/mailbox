@@ -19,16 +19,22 @@ const MAX_ATTACHMENTS_COUNT = 50;
 const encodedSize = (rawBytes: number): number => Math.ceil(rawBytes / 3) * 4;
 
 /**
- * Persist uploaded files into the attachment blob store and return their metadata. Enforces the
- * file-count and total (base64-encoded) size caps. Empty entries (e.g. an untouched file input) are
- * skipped; a missing filename falls back so it never enters the domain blank. Throws a plain Error
- * the caller surfaces as an action message.
+ * Persist uploaded files AND any selected shared company documents into the attachment blob store,
+ * returning their metadata. Enforces the file-count and total (base64-encoded) size caps across both
+ * sources. Uploaded files come as `attachments` File entries; company documents come as a comma-
+ * joined `orgDocIds` list — each is fetched from the identity store (bytes + meta) and copied into
+ * the attachment blob store. Empty entries (e.g. an untouched file input) are skipped; a missing
+ * filename falls back so it never enters the domain blank. Throws a plain Error the caller surfaces.
  */
 async function persistAttachments(formData: FormData): Promise<AttachmentMeta[]> {
   const files = formData
     .getAll('attachments')
     .filter((f): f is File => f instanceof File && f.size > 0);
-  if (files.length > MAX_ATTACHMENTS_COUNT) {
+  const orgDocIds = String(formData.get('orgDocIds') ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (files.length + orgDocIds.length > MAX_ATTACHMENTS_COUNT) {
     throw new Error(`Too many attachments (max ${MAX_ATTACHMENTS_COUNT}).`);
   }
   let total = 0;
@@ -41,6 +47,24 @@ async function persistAttachments(formData: FormData): Promise<AttachmentMeta[]>
       const contentType = file.type || 'application/octet-stream';
       const filename = file.name.trim() || 'attachment';
       const { id, size, sha256 } = await platform.blobs.put(bytes, { contentType, filename });
+      metas.push({
+        id,
+        blobId: id,
+        filename,
+        contentType,
+        size,
+        sha256,
+        inline: contentType.startsWith('image/'),
+      });
+    }
+    for (const docId of orgDocIds) {
+      const doc = await platform.identity.service.getOrgDocument(docId);
+      if (!doc) continue; // document was removed since the composer loaded it — skip quietly
+      total += encodedSize(doc.bytes.length);
+      if (total > SEND_LIMIT_BYTES) throw new Error('Attachments exceed the 25 MB limit.');
+      const contentType = doc.meta.contentType || 'application/octet-stream';
+      const filename = doc.meta.filename.trim() || 'attachment';
+      const { id, size, sha256 } = await platform.blobs.put(doc.bytes, { contentType, filename });
       metas.push({
         id,
         blobId: id,

@@ -3,11 +3,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useFormState } from 'react-dom';
 import { useRouter } from 'next/navigation';
-import { cn } from '@email-platform/ui';
+import { RichTextEditor, cn } from '@email-platform/ui';
 import { Reply as ReplyIcon, Forward as ForwardIcon, X } from 'lucide-react';
 import { submitReply, undoReply, type ReplyResult } from '@app/lib/mail-actions';
 import { SubmitButton, FormStatus } from '@app/components/form';
-import { RichTextEditor } from '@app/components/rich-text-editor';
 import { AttachmentChips } from '@app/components/attachment-chips';
 import { useToast } from '@app/components/toast';
 import { displayName } from '@app/lib/ui-helpers';
@@ -171,6 +170,7 @@ export function InlineReply({
           placeholder="Write your reply…"
           minHeight="7rem"
           {...(initialBody ? { initialHtml: initialBody } : {})}
+          imageUploadUrl="/api/images"
           className="rounded-xl border-none shadow-none"
         />
       </div>

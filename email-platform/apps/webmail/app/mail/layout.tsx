@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react';
 import { redirect } from 'next/navigation';
 import { TooltipProvider } from '@email-platform/ui';
-import { SYSTEM_FOLDERS, resolveSignature } from '@email-platform/mailbox';
+import { SYSTEM_FOLDERS } from '@email-platform/mailbox';
+import { renderSignatureTemplate } from '@email-platform/identity-directory';
 import { getActor } from '@app/lib/session';
 import { platform, ensureSeeded } from '@app/lib/platform';
+import { resolveIdentity } from '@app/lib/identity';
 import { MailShell } from '@app/components/mail-shell';
 import { ToastProvider } from '@app/components/toast';
 
@@ -27,11 +29,26 @@ export default async function MailLayout({ children }: { children: ReactNode }) 
     }),
   );
 
-  // Resolve the user's default (or from-matched) signature once, server-side, so a NEW compose can
-  // seed it into the editor for WYSIWYG. It is already sanitized on save; sanitize-on-send is the
-  // canonical guarantee for the outgoing body.
+  // Load the user's personal signatures + default once, server-side, so a NEW compose can seed the
+  // selected one into the editor for WYSIWYG and offer the picker. Bodies are sanitized on save;
+  // sanitize-on-send is the canonical guarantee for the outgoing body.
   const settings = await platform.repo.getSettings();
-  const defaultSignatureHtml = resolveSignature(settings, platform.owner)?.html ?? '';
+
+  // Resolve the signed-in user's real profile (name, designation, org) + shared company documents
+  // from the identity store, so the sidebar shows who they are and the composer can attach org docs.
+  const identity = await resolveIdentity(platform.owner);
+
+  // Render the org-wide signature template for THIS user (name/email/designation/org/website), so the
+  // composer can offer it as a per-user "Company signature". Empty when no template is configured.
+  const companySignatureHtml = identity.orgSignatureTemplate
+    ? renderSignatureTemplate(identity.orgSignatureTemplate, {
+        name: identity.name,
+        email: identity.email,
+        designation: identity.designation,
+        organization: identity.orgName,
+        website: identity.orgWebsite,
+      })
+    : '';
 
   return (
     <TooltipProvider delayDuration={200}>
@@ -39,7 +56,10 @@ export default async function MailLayout({ children }: { children: ReactNode }) 
         <MailShell
           folders={folders}
           owner={platform.owner}
-          defaultSignatureHtml={defaultSignatureHtml}
+          identity={identity}
+          signatures={settings.signatures}
+          defaultSignatureId={settings.defaultSignatureId}
+          companySignatureHtml={companySignatureHtml}
         >
           {children}
         </MailShell>

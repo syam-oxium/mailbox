@@ -23,7 +23,15 @@ describe('AdminNav (UI-SHELL / UI-IA)', () => {
 
   it('exposes all admin sections as links', () => {
     render(<AdminNav />);
-    for (const label of ['Dashboard', 'Users', 'Domains', 'Security', 'Compliance', 'Audit log']) {
+    for (const label of [
+      'Dashboard',
+      'Users',
+      'Organisation',
+      'Domains',
+      'Security',
+      'Compliance',
+      'Audit log',
+    ]) {
       expect(screen.getByRole('link', { name: new RegExp(label) })).toBeInTheDocument();
     }
   });

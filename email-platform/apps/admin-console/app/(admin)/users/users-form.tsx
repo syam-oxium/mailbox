@@ -80,6 +80,10 @@ export function CreateUserForm({ domains }: CreateUserFormProps) {
         )}
       </div>
       <div className="space-y-2 sm:col-span-1">
+        <Label htmlFor="cu-designation">Designation / job title</Label>
+        <Input id="cu-designation" name="designation" placeholder="Head of Sales" />
+      </div>
+      <div className="space-y-2 sm:col-span-1">
         <Label htmlFor="cu-role">Role</Label>
         <select id="cu-role" name="role" className={SELECT_CLASS} defaultValue="user">
           <option value="user">User</option>

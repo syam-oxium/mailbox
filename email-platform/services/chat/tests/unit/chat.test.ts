@@ -1,0 +1,785 @@
+import { describe, it, expect, afterEach } from 'vitest';
+import { promises as fs } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  createChat,
+  dmId,
+  canSee,
+  isPublic,
+  isMember,
+  normalizeConversation,
+  normalizeMessage,
+  parseMentions,
+  normalizeSidebarSection,
+  validateSectionName,
+  MAX_SECTION_NAME_LEN,
+  FileChatRepo,
+  InProcessChatRealtime,
+  InMemoryPresenceStore,
+  type Clock,
+  type ChatEventEnvelope,
+  type Conversation,
+  type ChatMessage,
+  type SidebarSection,
+} from '../../src/index';
+
+/** A hand-advanced clock for deterministic time-based tests (presence TTL, read cursors). */
+class FakeClock implements Clock {
+  constructor(private ms: number) {}
+  now(): Date {
+    return new Date(this.ms);
+  }
+  advance(ms: number): void {
+    this.ms += ms;
+  }
+  set(ms: number): void {
+    this.ms = ms;
+  }
+}
+
+describe('chat / domain (SYS-CHT-001)', () => {
+  it('dmId is stable and order-independent (idempotent ensureDm key)', () => {
+    expect(dmId('a@acme.com', 'b@acme.com')).toBe(dmId('b@acme.com', 'a@acme.com'));
+    expect(dmId('A@ACME.com', 'b@acme.com')).toBe(dmId('a@acme.com', 'B@acme.com'));
+    expect(dmId('a@acme.com', 'b@acme.com')).not.toBe(dmId('a@acme.com', 'c@acme.com'));
+  });
+
+  it('canSee: public channel visible to all; DM only to its members', () => {
+    const chan: Conversation = {
+      id: 'channel:general',
+      kind: 'channel',
+      name: 'general',
+      memberEmails: [],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const dm: Conversation = {
+      id: dmId('a@acme.com', 'b@acme.com'),
+      kind: 'dm',
+      memberEmails: ['a@acme.com', 'b@acme.com'],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    expect(canSee(chan, 'anyone@acme.com')).toBe(true);
+    expect(canSee(dm, 'A@acme.com')).toBe(true);
+    expect(canSee(dm, 'c@acme.com')).toBe(false);
+  });
+});
+
+describe('chat / service (SYS-CHT-001)', () => {
+  it('creates a channel, sends and lists messages', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('random', 'me@acme.com');
+    expect(chan.kind).toBe('channel');
+    expect(chan.memberEmails).toEqual([]);
+
+    await service.sendMessage(chan.id, 'me@acme.com', '  hello  ');
+    await service.sendMessage(chan.id, 'you@acme.com', 'hi back');
+    const msgs = await service.listMessages(chan.id);
+    expect(msgs.map((m) => m.body)).toEqual(['hello', 'hi back']);
+    expect(msgs[0]?.senderEmail).toBe('me@acme.com');
+  });
+
+  it('rejects an empty message body and an empty channel name', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('general', 'me@acme.com');
+    await expect(service.sendMessage(chan.id, 'me@acme.com', '   ')).rejects.toThrow(/body/);
+    await expect(service.createChannel('  ', 'me@acme.com')).rejects.toThrow(/name/);
+  });
+
+  it('ensureDm is idempotent regardless of argument order', async () => {
+    const { service } = createChat();
+    const first = await service.ensureDm('a@acme.com', 'b@acme.com');
+    const second = await service.ensureDm('b@acme.com', 'a@acme.com');
+    expect(second.id).toBe(first.id);
+    const listed = await service.listConversations('a@acme.com');
+    expect(listed.filter((c) => c.kind === 'dm')).toHaveLength(1);
+  });
+
+  it('a non-member cannot post into a private DM (sender is authorized)', async () => {
+    const { service } = createChat();
+    const dm = await service.ensureDm('a@acme.com', 'b@acme.com');
+    // A member may post; an outsider (guessing the deterministic dm id) may not.
+    await expect(service.sendMessage(dm.id, 'a@acme.com', 'hi')).resolves.toBeTruthy();
+    await expect(service.sendMessage(dm.id, 'intruder@acme.com', 'sneaky')).rejects.toThrow();
+    const msgs = await service.listMessages(dm.id);
+    expect(msgs.map((m) => m.senderEmail)).toEqual(['a@acme.com']);
+  });
+
+  it('ensureDm rejects a self-DM', async () => {
+    const { service } = createChat();
+    await expect(service.ensureDm('me@acme.com', 'ME@acme.com')).rejects.toThrow(/yourself/);
+  });
+
+  it('listConversations scopes DMs to their members but shows public channels', async () => {
+    const { service } = createChat();
+    await service.createChannel('general', 'me@acme.com');
+    await service.ensureDm('a@acme.com', 'b@acme.com');
+    const forA = await service.listConversations('a@acme.com');
+    const forC = await service.listConversations('c@acme.com');
+    expect(forA.some((c) => c.kind === 'dm')).toBe(true);
+    expect(forC.some((c) => c.kind === 'dm')).toBe(false);
+    expect(forC.some((c) => c.kind === 'channel')).toBe(true);
+  });
+
+  it('ensureDefaultChannels seeds #general once (idempotent)', async () => {
+    const { service } = createChat();
+    await service.ensureDefaultChannels();
+    await service.ensureDefaultChannels();
+    const channels = (await service.listConversations('me@acme.com')).filter(
+      (c) => c.kind === 'channel',
+    );
+    expect(channels).toHaveLength(1);
+    expect(channels[0]?.name).toBe('general');
+  });
+});
+
+describe('chat / realtime (SYS-CHT-001)', () => {
+  it('sendMessage publishes a message.created envelope; unsubscribe stops delivery', async () => {
+    const { service, realtime } = createChat({ realtime: new InProcessChatRealtime() });
+    const received: ChatEventEnvelope[] = [];
+    const unsubscribe = service.subscribe((e) => received.push(e));
+
+    const chan = await service.createChannel('general', 'me@acme.com');
+    await service.sendMessage(chan.id, 'me@acme.com', 'live');
+    expect(received).toHaveLength(1);
+    const evt = received[0] as ChatEventEnvelope<{ message: ChatMessage }>;
+    expect(evt.v).toBe(1);
+    expect(evt.type).toBe('message.created');
+    expect(evt.conversationId).toBe(chan.id);
+    expect(evt.id).toBeTruthy();
+    expect(evt.ts).toBeTruthy();
+    expect(evt.payload.message.body).toBe('live');
+
+    unsubscribe();
+    await service.sendMessage(chan.id, 'me@acme.com', 'silent');
+    expect(received).toHaveLength(1);
+    // The shared realtime instance is the same one the service publishes through.
+    expect(realtime).toBeInstanceOf(InProcessChatRealtime);
+  });
+});
+
+describe('chat / domain back-compat + helpers (Phase 0)', () => {
+  it('normalizeConversation fills defaults for a legacy channel (no new keys)', () => {
+    const legacy: Conversation = {
+      id: 'channel:general',
+      kind: 'channel',
+      name: 'general',
+      memberEmails: [],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const n = normalizeConversation(legacy);
+    expect(n.visibility).toBe('public');
+    expect(n.archivedAt).toBeNull();
+    // Legacy #general stays visible to everyone.
+    expect(isPublic(n)).toBe(true);
+    expect(canSee(n, 'anyone@acme.com')).toBe(true);
+  });
+
+  it('normalizeMessage fills defaults and blanks a soft-deleted body on read', () => {
+    const legacy: ChatMessage = {
+      id: 'msg-1',
+      conversationId: 'c1',
+      senderEmail: 'me@acme.com',
+      body: 'hello',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const n = normalizeMessage(legacy);
+    expect(n.reactions).toEqual({});
+    expect(n.editedAt).toBeNull();
+    expect(n.deletedAt).toBeNull();
+    expect(n.threadParentId).toBeNull();
+    expect(n.replyCount).toBe(0);
+    expect(n.mentions).toEqual([]);
+    expect(n.attachments).toEqual([]);
+    // A legacy row has no `format` key; it deserializes as plain text.
+    expect(n.format).toBe('text');
+
+    const deleted = normalizeMessage({ ...legacy, deletedAt: '2026-01-02T00:00:00.000Z' });
+    expect(deleted.body).toBe('');
+  });
+
+  it('normalizeMessage preserves an explicit html format', () => {
+    const html: ChatMessage = {
+      id: 'msg-html',
+      conversationId: 'c1',
+      senderEmail: 'me@acme.com',
+      body: '<strong>hi</strong>',
+      format: 'html',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    expect(normalizeMessage(html).format).toBe('html');
+  });
+
+  it('sendMessage stores format:html spread-guarded (text sends store no key)', async () => {
+    const { service } = createChat();
+    await service.ensureDefaultChannels();
+    const plain = await service.sendMessage('channel:general', 'me@acme.com', 'hello');
+    expect(plain.format).toBeUndefined();
+    const rich = await service.sendMessage('channel:general', 'me@acme.com', '<em>hi</em>', {
+      format: 'html',
+    });
+    expect(rich.format).toBe('html');
+  });
+
+  it('isPublic/isMember/canSee matrix incl legacy public, explicit private', () => {
+    const legacyPublic: Conversation = {
+      id: 'c:leg',
+      kind: 'channel',
+      memberEmails: [],
+      createdAt: 't',
+    };
+    const priv: Conversation = {
+      id: 'c:priv',
+      kind: 'channel',
+      memberEmails: ['a@acme.com'],
+      visibility: 'private',
+      createdAt: 't',
+    };
+    expect(isPublic(legacyPublic)).toBe(true);
+    expect(canSee(legacyPublic, 'z@acme.com')).toBe(true);
+    expect(isPublic(priv)).toBe(false);
+    expect(isMember(priv, 'A@acme.com')).toBe(true);
+    expect(canSee(priv, 'b@acme.com')).toBe(false);
+  });
+
+  it('parseMentions resolves emails/handles + channel/here sentinels, de-duped', () => {
+    const roster = [
+      { email: 'Alice@acme.com', handle: 'alice' },
+      { email: 'bob@acme.com', handle: 'bob' },
+    ];
+    const out = parseMentions(
+      'hey @alice and @bob@acme.com and @channel @here @alice @ghost',
+      roster,
+    );
+    expect(out).toEqual(['alice@acme.com', 'bob@acme.com', 'channel', 'here']);
+  });
+});
+
+describe('chat / reactions (Phase 1)', () => {
+  it('toggles a reaction on/off and publishes reaction.updated', async () => {
+    const { service } = createChat();
+    const events: ChatEventEnvelope[] = [];
+    service.subscribe((e) => events.push(e));
+    const chan = await service.createChannel('general', 'me@acme.com');
+    const msg = await service.sendMessage(chan.id, 'me@acme.com', 'react to me');
+
+    const added = await service.addReaction(chan.id, msg.id, '👍', 'you@acme.com');
+    expect(added.reactions).toEqual({ '👍': ['you@acme.com'] });
+    // idempotent add
+    const again = await service.addReaction(chan.id, msg.id, '👍', 'you@acme.com');
+    expect(again.reactions).toEqual({ '👍': ['you@acme.com'] });
+    const removed = await service.removeReaction(chan.id, msg.id, '👍', 'you@acme.com');
+    expect(removed.reactions).toEqual({});
+
+    expect(events.some((e) => e.type === 'reaction.updated')).toBe(true);
+  });
+});
+
+describe('chat / channel management (Phase 1)', () => {
+  it('rename / topic / archive by a member, publishing conversation.updated', async () => {
+    const { service } = createChat();
+    const events: ChatEventEnvelope[] = [];
+    const chan = await service.createChannel('random', 'owner@acme.com', { visibility: 'private' });
+    service.subscribe((e) => events.push(e));
+
+    const renamed = await service.renameChannel(chan.id, 'renamed', 'owner@acme.com');
+    expect(renamed.name).toBe('renamed');
+    const topped = await service.setTopic(chan.id, 'the topic', 'owner@acme.com');
+    expect(topped.topic).toBe('the topic');
+    const archived = await service.archiveChannel(chan.id, 'owner@acme.com');
+    expect(archived.archivedAt).toBeTruthy();
+    const unarchived = await service.unarchiveChannel(chan.id, 'owner@acme.com');
+    expect(unarchived.archivedAt).toBeNull();
+
+    expect(events.filter((e) => e.type === 'conversation.updated').length).toBeGreaterThanOrEqual(
+      4,
+    );
+  });
+
+  it('setVisibility public→private snapshots current viewers into memberEmails', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('open', 'owner@acme.com'); // public, empty members
+    const now = await service.setVisibility(chan.id, 'private', 'owner@acme.com', [
+      'a@acme.com',
+      'b@acme.com',
+    ]);
+    expect(now.visibility).toBe('private');
+    expect(now.memberEmails).toEqual(['a@acme.com', 'b@acme.com', 'owner@acme.com']);
+    // now gated
+    expect(canSee(now, 'stranger@acme.com')).toBe(false);
+    expect(canSee(now, 'a@acme.com')).toBe(true);
+  });
+
+  it('join (public, idempotent) / addMembers / removeMember / leave', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('open', 'owner@acme.com'); // public
+    const joined = await service.joinChannel(chan.id, 'joiner@acme.com');
+    expect(joined.memberEmails).toContain('joiner@acme.com');
+    const joinedAgain = await service.joinChannel(chan.id, 'joiner@acme.com');
+    expect(joinedAgain.memberEmails.filter((m) => m === 'joiner@acme.com')).toHaveLength(1);
+
+    const added = await service.addMembers(
+      chan.id,
+      ['x@acme.com', 'y@acme.com'],
+      'joiner@acme.com',
+    );
+    expect(added.memberEmails).toEqual(expect.arrayContaining(['x@acme.com', 'y@acme.com']));
+    const removed = await service.removeMember(chan.id, 'x@acme.com', 'joiner@acme.com');
+    expect(removed.memberEmails).not.toContain('x@acme.com');
+    const left = await service.leaveChannel(chan.id, 'joiner@acme.com');
+    expect(left.memberEmails).not.toContain('joiner@acme.com');
+
+    // join denied on a private channel
+    const priv = await service.createChannel('secret', 'owner@acme.com', { visibility: 'private' });
+    await expect(service.joinChannel(priv.id, 'nope@acme.com')).rejects.toThrow();
+  });
+});
+
+describe('chat / edit + soft delete (Phase 1)', () => {
+  it('author can edit; non-author cannot; soft delete blanks body', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('general', 'me@acme.com');
+    const msg = await service.sendMessage(chan.id, 'me@acme.com', 'original');
+
+    await expect(service.editMessage(msg.id, 'other@acme.com', 'hax')).rejects.toThrow();
+    const edited = await service.editMessage(msg.id, 'me@acme.com', 'edited');
+    expect(edited.body).toBe('edited');
+    expect(edited.editedAt).toBeTruthy();
+
+    await expect(service.deleteMessage(msg.id, 'other@acme.com')).rejects.toThrow();
+    const deleted = await service.deleteMessage(msg.id, 'me@acme.com');
+    expect(deleted.deletedAt).toBeTruthy();
+    expect(deleted.body).toBe('');
+  });
+});
+
+describe('chat / threads (Phase 1)', () => {
+  it('replyInThread bumps parent counts; listThread + topLevelOnly filter', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('general', 'me@acme.com');
+    const parent = await service.sendMessage(chan.id, 'me@acme.com', 'parent');
+    await service.replyInThread(parent.id, 'you@acme.com', 'reply 1');
+    await service.replyInThread(parent.id, 'me@acme.com', 'reply 2');
+
+    const thread = await service.listThread(parent.id);
+    expect(thread.map((m) => m.body)).toEqual(['reply 1', 'reply 2']);
+
+    const topLevel = await service.listMessages(chan.id, undefined, { topLevelOnly: true });
+    expect(topLevel.map((m) => m.body)).toEqual(['parent']);
+
+    const bumped = (await service.listMessages(chan.id)).find((m) => m.id === parent.id);
+    expect(bumped?.replyCount).toBe(2);
+    expect(bumped?.lastReplyAt).toBeTruthy();
+  });
+});
+
+describe('chat / read state + unread summary (Phase 2)', () => {
+  it('unread counts messages from others after the read cursor; markRead zeroes it', async () => {
+    const clock = new FakeClock(Date.parse('2026-07-01T00:00:00.000Z'));
+    const { service } = createChat({ clock });
+    const chan = await service.createChannel('general', 'me@acme.com');
+
+    // Two messages from another sender, one from me (mine never counts as unread).
+    clock.advance(1000);
+    await service.sendMessage(chan.id, 'you@acme.com', 'hello 1');
+    clock.advance(1000);
+    await service.sendMessage(chan.id, 'you@acme.com', 'hello 2');
+    clock.advance(1000);
+    await service.sendMessage(chan.id, 'me@acme.com', 'my own line');
+
+    const before = await service.getUnreadSummary('me@acme.com');
+    const mine = before.find((s) => s.conversationId === chan.id);
+    expect(mine?.unread).toBe(2);
+    expect(mine?.mentions).toBe(0);
+    expect(mine?.lastMessageAt).toBe('2026-07-01T00:00:03.000Z');
+
+    clock.advance(1000);
+    await service.markRead(chan.id, 'me@acme.com');
+    const after = await service.getUnreadSummary('me@acme.com');
+    expect(after.find((s) => s.conversationId === chan.id)?.unread).toBe(0);
+  });
+
+  it('mentions are a subset of unread (direct @mention and the channel/here sentinels)', async () => {
+    const clock = new FakeClock(Date.parse('2026-07-01T00:00:00.000Z'));
+    const { service } = createChat({ clock });
+    const chan = await service.createChannel('general', 'boss@acme.com');
+
+    clock.advance(1000);
+    await service.sendMessage(chan.id, 'boss@acme.com', 'no mention here');
+    clock.advance(1000);
+    await service.sendMessage(chan.id, 'boss@acme.com', 'hey @me', {
+      mentions: ['me@acme.com'],
+    });
+    clock.advance(1000);
+    await service.sendMessage(chan.id, 'boss@acme.com', 'everyone @channel', {
+      mentions: ['channel'],
+    });
+
+    const summary = await service.getUnreadSummary('me@acme.com');
+    const mine = summary.find((s) => s.conversationId === chan.id);
+    expect(mine?.unread).toBe(3);
+    expect(mine?.mentions).toBe(2); // the @me and the @channel, not the plain line
+  });
+
+  it('markUnread from a message re-counts it and everything after as unread', async () => {
+    const clock = new FakeClock(Date.parse('2026-07-01T00:00:00.000Z'));
+    const { service } = createChat({ clock });
+    const chan = await service.createChannel('general', 'me@acme.com');
+    clock.advance(1000);
+    const m1 = await service.sendMessage(chan.id, 'you@acme.com', 'first');
+    clock.advance(1000);
+    await service.sendMessage(chan.id, 'you@acme.com', 'second');
+
+    clock.advance(1000);
+    await service.markRead(chan.id, 'me@acme.com');
+    expect((await service.getUnreadSummary('me@acme.com'))[0]?.unread).toBe(0);
+
+    await service.markUnread(chan.id, 'me@acme.com', m1.id);
+    expect(
+      (await service.getUnreadSummary('me@acme.com')).find((s) => s.conversationId === chan.id)
+        ?.unread,
+    ).toBe(2);
+  });
+
+  it('a muted conversation still reports unread/mention counts (UI decides the badge)', async () => {
+    const clock = new FakeClock(Date.parse('2026-07-01T00:00:00.000Z'));
+    const { service } = createChat({ clock });
+    const chan = await service.createChannel('general', 'me@acme.com');
+    await service.setMuted(chan.id, 'me@acme.com', true);
+    clock.advance(1000);
+    await service.sendMessage(chan.id, 'you@acme.com', 'ping', { mentions: ['me@acme.com'] });
+
+    const mine = (await service.getUnreadSummary('me@acme.com')).find(
+      (s) => s.conversationId === chan.id,
+    );
+    expect(mine?.unread).toBe(1);
+    expect(mine?.mentions).toBe(1);
+  });
+
+  it('markRead rejects a non-member of a private DM', async () => {
+    const { service } = createChat();
+    const dm = await service.ensureDm('a@acme.com', 'b@acme.com');
+    await expect(service.markRead(dm.id, 'intruder@acme.com')).rejects.toThrow();
+  });
+
+  it('a soft-deleted message is excluded from unread counts', async () => {
+    const clock = new FakeClock(Date.parse('2026-07-01T00:00:00.000Z'));
+    const { service } = createChat({ clock });
+    const chan = await service.createChannel('general', 'me@acme.com');
+    clock.advance(1000);
+    const m = await service.sendMessage(chan.id, 'you@acme.com', 'delete me');
+    await service.deleteMessage(m.id, 'you@acme.com');
+    const mine = (await service.getUnreadSummary('me@acme.com')).find(
+      (s) => s.conversationId === chan.id,
+    );
+    expect(mine?.unread).toBe(0);
+  });
+});
+
+describe('chat / typing (Phase 3, ephemeral)', () => {
+  it('setTyping publishes a typing envelope scoped to the conversation', async () => {
+    const { service } = createChat();
+    const events: ChatEventEnvelope[] = [];
+    service.subscribe((e) => events.push(e));
+    const chan = await service.createChannel('general', 'me@acme.com');
+
+    await service.setTyping(chan.id, 'me@acme.com', true);
+    const typing = events.find((e) => e.type === 'typing') as
+      | ChatEventEnvelope<{ conversationId: string; userEmail: string; isTyping: boolean }>
+      | undefined;
+    expect(typing).toBeTruthy();
+    expect(typing?.conversationId).toBe(chan.id);
+    expect(typing?.payload.userEmail).toBe('me@acme.com');
+    expect(typing?.payload.isTyping).toBe(true);
+  });
+
+  it('setTyping rejects a non-member of a private DM', async () => {
+    const { service } = createChat();
+    const dm = await service.ensureDm('a@acme.com', 'b@acme.com');
+    await expect(service.setTyping(dm.id, 'intruder@acme.com', true)).rejects.toThrow();
+  });
+});
+
+describe('chat / presence (Phase 3, ephemeral)', () => {
+  it('heartbeat marks the user online and publishes presence once on the offline→online edge', async () => {
+    const clock = new FakeClock(Date.parse('2026-07-01T00:00:00.000Z'));
+    const { service } = createChat({ clock, presence: new InMemoryPresenceStore(clock) });
+    const events: ChatEventEnvelope[] = [];
+    service.subscribe((e) => events.push(e));
+
+    expect(service.isOnline('me@acme.com')).toBe(false);
+    await service.heartbeat('me@acme.com');
+    expect(service.isOnline('me@acme.com')).toBe(true);
+    expect(service.onlineEmails()).toContain('me@acme.com');
+
+    const presence = events.filter((e) => e.type === 'presence');
+    expect(presence).toHaveLength(1);
+    expect(
+      (presence[0] as ChatEventEnvelope<{ userEmail: string; online: boolean }>).payload,
+    ).toEqual({ userEmail: 'me@acme.com', online: true });
+
+    // A second heartbeat while still online does NOT re-publish presence.
+    clock.advance(1000);
+    await service.heartbeat('me@acme.com');
+    expect(events.filter((e) => e.type === 'presence')).toHaveLength(1);
+  });
+
+  it('reports offline once the heartbeat is older than the TTL (fake clock)', async () => {
+    const clock = new FakeClock(Date.parse('2026-07-01T00:00:00.000Z'));
+    const presence = new InMemoryPresenceStore(clock, 45_000);
+    const { service } = createChat({ clock, presence });
+
+    await service.heartbeat('me@acme.com');
+    expect(service.isOnline('me@acme.com')).toBe(true);
+
+    clock.advance(44_999);
+    expect(service.isOnline('me@acme.com')).toBe(true); // still within TTL
+
+    clock.advance(2);
+    expect(service.isOnline('me@acme.com')).toBe(false); // past TTL
+    expect(service.onlineEmails()).not.toContain('me@acme.com');
+  });
+});
+
+let dirs: string[] = [];
+let seq = 0;
+function tmpDir(): string {
+  seq += 1;
+  const d = join(tmpdir(), `ep-cht-${process.pid}-${seq}`);
+  dirs.push(d);
+  return d;
+}
+afterEach(async () => {
+  for (const d of dirs) await fs.rm(d, { recursive: true, force: true });
+  dirs = [];
+});
+
+describe('chat / FileChatRepo round-trip', () => {
+  it('persists conversations and messages across instances (survives a restart)', async () => {
+    const dir = tmpDir();
+    const repo = new FileChatRepo(dir);
+    const chan: Conversation = {
+      id: 'channel:general',
+      kind: 'channel',
+      name: 'general',
+      memberEmails: [],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    await repo.saveConversation(chan);
+    await repo.saveMessage({
+      id: 'msg-1',
+      conversationId: 'channel:general',
+      senderEmail: 'me@acme.com',
+      body: 'persist me',
+      createdAt: '2026-01-01T00:00:01.000Z',
+    });
+
+    const reopened = new FileChatRepo(dir);
+    expect((await reopened.getConversation('channel:general'))?.name).toBe('general');
+    const msgs = await reopened.listMessages('channel:general');
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]?.body).toBe('persist me');
+  });
+
+  it('listMessages honours the limit (most recent N)', async () => {
+    const repo = new FileChatRepo(tmpDir());
+    for (let i = 1; i <= 3; i += 1) {
+      await repo.saveMessage({
+        id: `msg-${i}`,
+        conversationId: 'c1',
+        senderEmail: 'me@acme.com',
+        body: `m${i}`,
+        createdAt: `2026-01-01T00:00:0${i}.000Z`,
+      });
+    }
+    const last2 = await repo.listMessages('c1', 2);
+    expect(last2.map((m) => m.body)).toEqual(['m2', 'm3']);
+  });
+
+  it('starts empty when the files are absent', async () => {
+    const repo = new FileChatRepo(tmpDir());
+    expect(await repo.listConversations('me@acme.com')).toEqual([]);
+    expect(await repo.listMessages('c1')).toEqual([]);
+  });
+
+  it('loads a legacy JSON row (no new keys) with correct defaults via normalize*', async () => {
+    const dir = tmpDir();
+    await fs.mkdir(dir, { recursive: true });
+    // Hand-write a legacy-shaped conversations + messages file (none of the Phase-0 keys present).
+    await fs.writeFile(
+      join(dir, 'chat-conversations.json'),
+      JSON.stringify([
+        {
+          id: 'channel:general',
+          kind: 'channel',
+          name: 'general',
+          memberEmails: [],
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ]),
+    );
+    await fs.writeFile(
+      join(dir, 'chat-messages.json'),
+      JSON.stringify([
+        {
+          id: 'msg-1',
+          conversationId: 'channel:general',
+          senderEmail: 'me@acme.com',
+          body: 'legacy line',
+          createdAt: '2026-01-01T00:00:01.000Z',
+        },
+      ]),
+    );
+
+    const repo = new FileChatRepo(dir);
+    const conv = await repo.getConversation('channel:general');
+    expect(conv?.visibility).toBe('public');
+    expect(conv?.archivedAt).toBeNull();
+    expect(canSee(conv as Conversation, 'anyone@acme.com')).toBe(true);
+
+    const msg = await repo.getMessage('msg-1');
+    expect(msg?.reactions).toEqual({});
+    expect(msg?.threadParentId).toBeNull();
+    expect(msg?.replyCount).toBe(0);
+    expect((await repo.listMessages('channel:general'))[0]?.body).toBe('legacy line');
+  });
+
+  it('user-state store round-trips starring across instances + writes version sentinel', async () => {
+    const dir = tmpDir();
+    const repo = new FileChatRepo(dir);
+    await repo.saveUserState({
+      userEmail: 'Me@acme.com',
+      conversationId: 'channel:general',
+      starred: true,
+    });
+
+    const reopened = new FileChatRepo(dir);
+    const state = await reopened.getUserState('me@acme.com', 'channel:general');
+    expect(state?.starred).toBe(true);
+    expect(await reopened.listUserStates('me@acme.com')).toHaveLength(1);
+
+    const version = JSON.parse(await fs.readFile(join(dir, 'chat-store-version.json'), 'utf8'));
+    expect(version).toEqual({ version: 2 });
+  });
+
+  it('setStarred via the service persists to the user-state store', async () => {
+    const dir = tmpDir();
+    const { service } = createChat({ repo: new FileChatRepo(dir) });
+    await service.setStarred('channel:general', 'me@acme.com', true);
+    const reopened = new FileChatRepo(dir);
+    expect((await reopened.getUserState('me@acme.com', 'channel:general'))?.starred).toBe(true);
+  });
+});
+
+describe('chat / sidebar sections (custom, per-user)', () => {
+  it('validateSectionName trims, rejects empty, and caps length', () => {
+    expect(validateSectionName('  Team  ')).toBe('Team');
+    expect(validateSectionName('   ')).toBeNull();
+    expect(validateSectionName('')).toBeNull();
+    expect(validateSectionName('x'.repeat(80))).toHaveLength(MAX_SECTION_NAME_LEN);
+  });
+
+  it('normalizeSidebarSection defaults collapsed to false (legacy row loads unchanged)', () => {
+    const legacy: SidebarSection = { id: 's1', userEmail: 'me@acme.com', name: 'Team', order: 0 };
+    expect(normalizeSidebarSection(legacy).collapsed).toBe(false);
+    expect(normalizeSidebarSection({ ...legacy, collapsed: true }).collapsed).toBe(true);
+  });
+
+  it('creates sections with ascending order and lists them sorted by order', async () => {
+    const { service } = createChat();
+    const team = await service.createSidebarSection('me@acme.com', '  Team  ');
+    const projects = await service.createSidebarSection('me@acme.com', 'Projects');
+    expect(team.name).toBe('Team'); // trimmed
+    expect(team.order).toBe(0);
+    expect(projects.order).toBe(1);
+    expect(team.collapsed).toBe(false);
+    const listed = await service.listSidebarSections('me@acme.com');
+    expect(listed.map((s) => s.name)).toEqual(['Team', 'Projects']);
+  });
+
+  it('sections are per-user (another user sees none)', async () => {
+    const { service } = createChat();
+    await service.createSidebarSection('me@acme.com', 'Team');
+    expect(await service.listSidebarSections('other@acme.com')).toEqual([]);
+    // Casing of the owner email does not matter (normalized).
+    expect(await service.listSidebarSections('ME@acme.com')).toHaveLength(1);
+  });
+
+  it('rejects an empty section name on create and rename', async () => {
+    const { service } = createChat();
+    await expect(service.createSidebarSection('me@acme.com', '   ')).rejects.toThrow(/name/);
+    const s = await service.createSidebarSection('me@acme.com', 'Team');
+    await expect(service.renameSidebarSection('me@acme.com', s.id, ' ')).rejects.toThrow(/name/);
+  });
+
+  it('rename / collapse throw NotFound for an unknown section', async () => {
+    const { service } = createChat();
+    await expect(service.renameSidebarSection('me@acme.com', 'nope', 'X')).rejects.toThrow();
+    await expect(service.setSidebarSectionCollapsed('me@acme.com', 'nope', true)).rejects.toThrow();
+  });
+
+  it('renames and toggles collapse immutably', async () => {
+    const { service } = createChat();
+    const s = await service.createSidebarSection('me@acme.com', 'Team');
+    const renamed = await service.renameSidebarSection('me@acme.com', s.id, 'Squad');
+    expect(renamed.name).toBe('Squad');
+    const collapsed = await service.setSidebarSectionCollapsed('me@acme.com', s.id, true);
+    expect(collapsed.collapsed).toBe(true);
+    const listed = await service.listSidebarSections('me@acme.com');
+    expect(listed[0]).toMatchObject({ name: 'Squad', collapsed: true });
+  });
+
+  it('moveConversationToSection files a conversation and null moves it back', async () => {
+    const { service } = createChat();
+    const section = await service.createSidebarSection('me@acme.com', 'Team');
+    await service.moveConversationToSection('me@acme.com', 'channel:general', section.id);
+    expect((await service.getUserState('channel:general', 'me@acme.com'))?.sectionId).toBe(
+      section.id,
+    );
+    await service.moveConversationToSection('me@acme.com', 'channel:general', null);
+    expect((await service.getUserState('channel:general', 'me@acme.com'))?.sectionId).toBeNull();
+  });
+
+  it('moveConversationToSection rejects a non-existent section', async () => {
+    const { service } = createChat();
+    await expect(
+      service.moveConversationToSection('me@acme.com', 'channel:general', 'ghost'),
+    ).rejects.toThrow();
+    // A section owned by ANOTHER user is not valid for me either.
+    const other = await service.createSidebarSection('other@acme.com', 'Theirs');
+    await expect(
+      service.moveConversationToSection('me@acme.com', 'channel:general', other.id),
+    ).rejects.toThrow();
+  });
+
+  it('deleteSidebarSection clears membership on every conversation that pointed at it', async () => {
+    const { service } = createChat();
+    const section = await service.createSidebarSection('me@acme.com', 'Team');
+    await service.moveConversationToSection('me@acme.com', 'channel:general', section.id);
+    await service.moveConversationToSection('me@acme.com', 'channel:random', section.id);
+    await service.deleteSidebarSection('me@acme.com', section.id);
+    expect(await service.listSidebarSections('me@acme.com')).toEqual([]);
+    // Both conversations are moved back to their default group (sectionId cleared).
+    expect((await service.getUserState('channel:general', 'me@acme.com'))?.sectionId).toBeNull();
+    expect((await service.getUserState('channel:random', 'me@acme.com'))?.sectionId).toBeNull();
+  });
+
+  it('deleteSidebarSection is a no-op for an unknown section', async () => {
+    const { service } = createChat();
+    await service.createSidebarSection('me@acme.com', 'Team');
+    await expect(service.deleteSidebarSection('me@acme.com', 'ghost')).resolves.toBeUndefined();
+    expect(await service.listSidebarSections('me@acme.com')).toHaveLength(1);
+  });
+
+  it('FileChatRepo persists sections across instances (survives a restart)', async () => {
+    const dir = tmpDir();
+    const { service } = createChat({ repo: new FileChatRepo(dir) });
+    const section = await service.createSidebarSection('Me@acme.com', 'Team');
+    await service.setSidebarSectionCollapsed('me@acme.com', section.id, true);
+
+    const reopened = createChat({ repo: new FileChatRepo(dir) }).service;
+    const listed = await reopened.listSidebarSections('me@acme.com');
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({ name: 'Team', collapsed: true, userEmail: 'me@acme.com' });
+  });
+});

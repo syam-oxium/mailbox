@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os';
 import {
   createIdentityDirectory,
   NodeDnsVerifier,
@@ -7,6 +8,7 @@ import {
   FileUserRepository,
   FileOrgUnitRepository,
   FileDomainRepository,
+  fileOrganizationAdapters,
   type IdentityDirectory,
 } from '@email-platform/identity-directory';
 import { createAdminControlPlane, AdminControlPlane } from '@email-platform/admin-control-plane';
@@ -28,6 +30,7 @@ import {
   InMemoryCredentialStore,
   type CredentialStore,
 } from '@email-platform/authn';
+import { FileAttachmentBlobStore, type AttachmentBlobStore } from '@email-platform/mailbox';
 
 /**
  * In-process composition root for the admin console (the in-memory deployment profile). Held on
@@ -44,6 +47,7 @@ interface Platform {
   reputation: ReputationService;
   sessions: SessionStore;
   credentials: CredentialStore;
+  blobs: AttachmentBlobStore;
   seeded: boolean;
 }
 
@@ -58,6 +62,13 @@ function build(): Platform {
   // IDENTITY_STORE_DIR is set, so the admin login survives restarts instead of resetting to the
   // first-run /genesis setup on every boot.
   const identityDir = process.env.IDENTITY_STORE_DIR?.trim();
+  // Editor-image bytes for the company signature go to the SAME on-disk blob store webmail reads
+  // from, so an admin-authored /api/images/<id> resolves to a real blob the outbound cid-embedding
+  // path can inline on send. In prod (IDENTITY_STORE_DIR set) this MUST be /data/attachments to
+  // match webmail; locally it falls back to a temp dir so uploads work without shared appdata.
+  const attachmentDir =
+    process.env.ATTACHMENT_STORE_DIR?.trim() ||
+    (identityDir ? '/data/attachments' : `${tmpdir()}/threadmail-admin-images`);
   // Live resolver, shared by record grading (checkDnsRecords) and provider detection; Domain
   // Connect discovery (SYS-FND-001) rides the same resolver for its `_domainconnect` TXT probe.
   const dns = new NodeDnsVerifier();
@@ -72,6 +83,9 @@ function build(): Platform {
         ? {
             users: new FileUserRepository(`${identityDir}/users.json`),
             orgUnits: new FileOrgUnitRepository(`${identityDir}/org-units.json`),
+            // Org profile (name + website) and uploaded company documents persist under the same
+            // shared data dir, so admin (writer) and webmail (reader) see one org identity.
+            ...fileOrganizationAdapters(identityDir),
           }
         : {}),
     }),
@@ -90,6 +104,7 @@ function build(): Platform {
     credentials: identityDir
       ? new FileCredentialStore(`${identityDir}/credentials.json`)
       : new InMemoryCredentialStore(),
+    blobs: new FileAttachmentBlobStore(attachmentDir),
     seeded: false,
   };
 }

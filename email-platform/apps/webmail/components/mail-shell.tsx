@@ -1,12 +1,18 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { usePathname } from 'next/navigation';
+import { isSystemFolder } from '@app/lib/system-folders';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@email-platform/ui/sheet';
+import { AppRail } from '@app/components/app-rail';
 import { AppSidebar } from '@app/components/app-sidebar';
 import { AppTopbar } from '@app/components/app-topbar';
 import { ComposeWindow } from '@app/components/compose-window';
 import { SearchPalette } from '@app/components/search-palette';
 import { ComposeContext, type ComposeInitial } from '@app/components/compose-context';
+import type { WebmailIdentity } from '@app/lib/identity';
+import type { SignatureView } from '@app/components/signature-manager';
+import { buildSignatureOptions, defaultSignatureSelection } from '@app/lib/signature-options';
 
 /**
  * Responsive app shell (Doc-2 UI-RWD-001, UI-IA-003): persistent rail + mobile drawer + top bar, and
@@ -16,15 +22,35 @@ import { ComposeContext, type ComposeInitial } from '@app/components/compose-con
 export function MailShell({
   folders,
   owner,
-  defaultSignatureHtml = '',
+  identity,
+  signatures = [],
+  defaultSignatureId = null,
+  companySignatureHtml = '',
   children,
 }: {
   folders: { name: string; unread: number }[];
   owner: string;
-  /** Resolved signature HTML seeded into a NEW compose (SYS-MBX-007); empty when none configured. */
-  defaultSignatureHtml?: string;
+  /** The signed-in user's resolved profile + shared company documents (sidebar + composer). */
+  identity: WebmailIdentity;
+  /** The user's personal signatures, offered as switchable options in the composer picker. */
+  signatures?: SignatureView[];
+  /** The user's personal default signature id (if any). */
+  defaultSignatureId?: string | null;
+  /** Org signature template rendered for this user; empty when no company template is configured. */
+  companySignatureHtml?: string;
   children: ReactNode;
 }) {
+  const pathname = usePathname();
+
+  // The folder sidebar is Mail-only: it stays mounted on the mailbox folder/thread routes and hides
+  // on the other modules (shared/calendar/contacts/chats/tasks/settings/support) so their content
+  // gets full width next to the rail.
+  const isMailRoute = useMemo(() => {
+    const p = decodeURIComponent(pathname);
+    if (p === '/mail' || p.startsWith('/mail/thread')) return true;
+    return isSystemFolder(p.split('/')[2] ?? '');
+  }, [pathname]);
+
   const [navOpen, setNavOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
@@ -36,22 +62,25 @@ export function MailShell({
     setSearchOpen(true);
   }, []);
 
-  const openCompose = useCallback(
-    (initial?: ComposeInitial) => {
-      // For a fresh compose (no reply/forward body supplied) seed the default signature below an
-      // empty paragraph so the editor opens WYSIWYG with it. Reply/forward callers own their body
-      // (the signature is appended after the quoted block there), so we don't overwrite it.
-      const seeded: ComposeInitial | undefined =
-        initial?.body === undefined && defaultSignatureHtml
-          ? { ...(initial ?? {}), body: `<p><br></p>${defaultSignatureHtml}` }
-          : initial;
-      setComposeInitial(seeded);
-      setComposeSeq((s) => s + 1);
-      setNavOpen(false);
-      setComposeOpen(true);
-    },
-    [defaultSignatureHtml],
+  // The switchable signature options for the composer picker (Company / personal / None) and the id
+  // seeded into a NEW compose: personal default wins, else the company signature, else None.
+  const signatureOptions = useMemo(
+    () => buildSignatureOptions({ signatures, defaultSignatureId, companySignatureHtml }),
+    [signatures, defaultSignatureId, companySignatureHtml],
   );
+  const initialSignatureId = useMemo(
+    () => defaultSignatureSelection({ signatures, defaultSignatureId, companySignatureHtml }),
+    [signatures, defaultSignatureId, companySignatureHtml],
+  );
+
+  const openCompose = useCallback((initial?: ComposeInitial) => {
+    // The composer owns fresh-compose signature seeding + the picker (see ComposeWindow); a body
+    // supplied here (reply/forward) is caller-owned and passes through untouched.
+    setComposeInitial(initial);
+    setComposeSeq((s) => s + 1);
+    setNavOpen(false);
+    setComposeOpen(true);
+  }, []);
 
   const composeApi = useMemo(() => ({ open: openCompose }), [openCompose]);
 
@@ -78,29 +107,41 @@ export function MailShell({
   return (
     <ComposeContext.Provider value={composeApi}>
       <div className="flex h-screen overflow-hidden bg-background text-foreground">
-        {/* Desktop rail */}
-        <aside className="hidden w-[264px] shrink-0 border-r border-sidebar-border bg-sidebar md:block">
-          <AppSidebar
-            folders={folders}
-            owner={owner}
-            onCompose={() => openCompose()}
-            onOpenSearch={openSearch}
-          />
-        </aside>
+        {/* Desktop app-switcher rail (leftmost, always visible on desktop). */}
+        <div className="hidden md:block">
+          <AppRail />
+        </div>
 
-        {/* Mobile drawer */}
-        <Sheet open={navOpen} onOpenChange={setNavOpen}>
-          <SheetContent side="left" className="w-[284px] bg-sidebar p-0">
-            <SheetHeader className="sr-only">
-              <SheetTitle>Navigation</SheetTitle>
-            </SheetHeader>
+        {/* Desktop folder sidebar — Mail-only; hidden on the other modules for full-width content. */}
+        {isMailRoute && (
+          <aside className="hidden w-[264px] shrink-0 border-r border-sidebar-border bg-sidebar md:block">
             <AppSidebar
               folders={folders}
               owner={owner}
+              identity={identity}
               onCompose={() => openCompose()}
               onOpenSearch={openSearch}
-              onNavigate={() => setNavOpen(false)}
             />
+          </aside>
+        )}
+
+        {/* Mobile drawer: the module rail sits above the folder sidebar so every module stays reachable. */}
+        <Sheet open={navOpen} onOpenChange={setNavOpen}>
+          <SheetContent side="left" className="flex w-[340px] bg-sidebar p-0">
+            <SheetHeader className="sr-only">
+              <SheetTitle>Navigation</SheetTitle>
+            </SheetHeader>
+            <AppRail onNavigate={() => setNavOpen(false)} />
+            <div className="min-w-0 flex-1">
+              <AppSidebar
+                folders={folders}
+                owner={owner}
+                identity={identity}
+                onCompose={() => openCompose()}
+                onOpenSearch={openSearch}
+                onNavigate={() => setNavOpen(false)}
+              />
+            </div>
           </SheetContent>
         </Sheet>
 
@@ -116,7 +157,10 @@ export function MailShell({
           open={composeOpen}
           onOpenChange={setComposeOpen}
           from={owner}
+          orgDocuments={identity.documents}
           initial={composeInitial}
+          signatureOptions={signatureOptions}
+          initialSignatureId={initialSignatureId}
         />
 
         <SearchPalette open={searchOpen} onOpenChange={setSearchOpen} />

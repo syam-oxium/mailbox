@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { RichTextEditor } from '@app/components/rich-text-editor';
+import { RichTextEditor } from '@email-platform/ui';
 
 /**
  * Device image upload in the shared editor: the "Upload image" toolbar button triggers a hidden file
- * input, POSTs the chosen file to /api/images, and inserts the returned relative URL at the caret.
+ * input, POSTs the chosen file to the `imageUploadUrl` endpoint, and inserts the returned relative URL
+ * at the caret. Webmail passes imageUploadUrl="/api/images"; omitting it hides the upload button.
  */
 
 const png = () => new File([new Uint8Array([1, 2, 3])], 'pic.png', { type: 'image/png' });
@@ -19,9 +20,15 @@ afterEach(() => {
 
 describe('RichTextEditor upload-image control', () => {
   it('exposes an accessible Upload image button next to the URL-insert button', () => {
-    render(<RichTextEditor name="body" />);
+    render(<RichTextEditor name="body" imageUploadUrl="/api/images" />);
     expect(screen.getByRole('button', { name: 'Upload image' })).toBeInTheDocument();
     // URL-insert button is kept alongside it.
+    expect(screen.getByRole('button', { name: 'Insert image' })).toBeInTheDocument();
+  });
+
+  it('hides the Upload image button when no imageUploadUrl is supplied (URL-insert stays)', () => {
+    render(<RichTextEditor name="body" />);
+    expect(screen.queryByRole('button', { name: 'Upload image' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Insert image' })).toBeInTheDocument();
   });
 
@@ -32,7 +39,7 @@ describe('RichTextEditor upload-image control', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const { container } = render(<RichTextEditor name="body" />);
+    const { container } = render(<RichTextEditor name="body" imageUploadUrl="/api/images" />);
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [png()] } });
 
@@ -46,6 +53,10 @@ describe('RichTextEditor upload-image control', () => {
     expect(url).toBe('/api/images');
     expect(init.method).toBe('POST');
     expect(init.body).toBeInstanceOf(FormData);
+    // The client-side optimise pass falls back to the original file under jsdom (no canvas.toBlob),
+    // so the FormData still carries a File under the `file` field the upload route expects.
+    const sent = (init.body as FormData).get('file');
+    expect(sent).toBeInstanceOf(File);
 
     const hidden = container.querySelector('input[type="hidden"][name="body"]') as HTMLInputElement;
     expect(hidden.value).toContain('/api/images/att_up1');
@@ -58,7 +69,7 @@ describe('RichTextEditor upload-image control', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const { container } = render(<RichTextEditor name="body" />);
+    const { container } = render(<RichTextEditor name="body" imageUploadUrl="/api/images" />);
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [png()] } });
 

@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 import {
   createIdentityDirectory,
+  fileOrganizationAdapters,
   FileUserRepository,
   FileDomainRepository,
   type IdentityDirectory,
@@ -20,6 +21,7 @@ import {
   FileMailboxRepo,
   type MailboxRepo,
   type AttachmentBlobStore,
+  type AttachmentMeta,
   type OutboundPort,
   type DkimSignConfig,
 } from '@email-platform/mailbox';
@@ -28,8 +30,23 @@ import {
   SharedMailboxService,
   InProcessRealtime,
 } from '@email-platform/shared-mailbox';
-import { createCalendar, CalendarService } from '@email-platform/calendar';
+import {
+  createCalendar,
+  CalendarService,
+  FileCalendarRepo,
+  serializeICalendar,
+  type ImipPort,
+} from '@email-platform/calendar';
 import { createContacts, ContactsService, InMemoryDirectory } from '@email-platform/contacts';
+import { createTasks, TasksService, FileTaskRepo, type TaskRepo } from '@email-platform/tasks';
+import {
+  createChat,
+  ChatService,
+  FileChatRepo,
+  InProcessChatRealtime,
+  InMemoryPresenceStore,
+  type ChatRepo,
+} from '@email-platform/chat';
 import { S3AttachmentBlobStore } from './s3-blob-store';
 
 /**
@@ -59,10 +76,58 @@ interface Shared {
   calendar: CalendarService;
   contacts: ContactsService;
   directory: InMemoryDirectory;
+  tasks: TasksService;
+  chat: ChatService;
   mailboxes: Map<string, { service: MailboxService; repo: MailboxRepo }>;
   mailboxStoreDir: string | undefined;
   sharedMailboxId: string;
   seeded: boolean;
+}
+
+/** Short HTML body for an outgoing iMIP notification; the machine-readable part is the .ics. */
+function imipBody(method: string): string {
+  const note =
+    method === 'REPLY'
+      ? 'This message contains a calendar response.'
+      : 'This message contains a calendar invitation.';
+  return `<p>${note}</p>`;
+}
+
+/**
+ * Real iMIP transport for the calendar service: delivers iTIP messages (REQUEST / REPLY / CANCEL) as
+ * actual email from the signed-in user's mailbox, with the iCalendar payload attached as a
+ * `text/calendar` part. The sender is resolved per-call from the request session, so responding to
+ * an invite genuinely notifies the organizer. No-ops outside a request context (no authenticated
+ * sender to send as) so background calls degrade quietly instead of throwing.
+ */
+class MailboxImip implements ImipPort {
+  constructor(private readonly blobs: AttachmentBlobStore) {}
+
+  async send(to: string[], subject: string, icalendar: string, method: string): Promise<void> {
+    const email = currentEmail();
+    if (!email || to.length === 0) return;
+    const filename = method === 'REPLY' ? 'reply.ics' : 'invite.ics';
+    const contentType = `text/calendar; method=${method}; charset=utf-8`;
+    const put = await this.blobs.put(new TextEncoder().encode(icalendar), {
+      contentType,
+      filename,
+    });
+    const attachment: AttachmentMeta = {
+      id: `att_ical_${put.sha256.slice(0, 24)}`,
+      blobId: put.id,
+      filename,
+      contentType,
+      size: put.size,
+      sha256: put.sha256,
+      inline: false,
+    };
+    await mailboxFor(email).service.sendComposed({
+      to,
+      subject,
+      body: imipBody(method),
+      attachments: [attachment],
+    });
+  }
 }
 
 function buildShared(): Shared {
@@ -86,6 +151,10 @@ function buildShared(): Shared {
   const domainStorePath = process.env.DOMAIN_STORE_PATH?.trim();
   const identity = createIdentityDirectory({
     ...(identityDir ? { users: new FileUserRepository(`${identityDir}/users.json`) } : {}),
+    // Read access to the org profile + document bytes (written by the admin console) so the webmail
+    // chrome can show the signed-in user's real name/designation/org and the composer can attach
+    // shared company documents. Read-only use here; both apps share the same IDENTITY_STORE_DIR.
+    ...(identityDir ? fileOrganizationAdapters(identityDir) : {}),
     // Read access to the domains store (written by the admin console) so outbound can sign each
     // message with its From-domain's own DKIM key.
     ...(domainStorePath ? { domains: new FileDomainRepository(domainStorePath) } : {}),
@@ -106,8 +175,48 @@ function buildShared(): Shared {
     : new InMemoryCredentialStore();
 
   const smb = createSharedMailbox();
-  const cal = createCalendar();
+  // Durable calendar. Explicit CALENDAR_STORE_DIR wins; otherwise co-locate with the shared identity
+  // data dir (<IDENTITY_STORE_DIR>/calendar). With neither set (demo/local) fall back to the
+  // in-memory repo so events live only for the process lifetime.
+  const calendarStoreDir =
+    process.env.CALENDAR_STORE_DIR?.trim() || (identityDir ? `${identityDir}/calendar` : undefined);
+  const cal = createCalendar({
+    imip: new MailboxImip(blobs),
+    ...(calendarStoreDir ? { repo: new FileCalendarRepo(calendarStoreDir) } : {}),
+  });
   const con = createContacts();
+  // Durable per-user to-do list. Explicit TASKS_STORE_DIR wins; otherwise co-locate with the shared
+  // identity data dir (<IDENTITY_STORE_DIR>/tasks). With neither set (demo/local) fall back to an
+  // in-memory repo so the module still works without a data directory.
+  const tasksStoreDir =
+    process.env.TASKS_STORE_DIR?.trim() || (identityDir ? `${identityDir}/tasks` : undefined);
+  const taskRepo: TaskRepo | undefined = tasksStoreDir
+    ? new FileTaskRepo(tasksStoreDir)
+    : undefined;
+  const tsk = createTasks(taskRepo ? { repo: taskRepo } : {});
+  // Durable, real-time chat. Explicit CHAT_STORE_DIR wins; otherwise co-locate with the shared
+  // identity data dir (<IDENTITY_STORE_DIR>/chat). With neither set (demo/local) fall back to an
+  // in-memory repo. The realtime hub is ONE shared InProcessChatRealtime instance so the SSE stream
+  // route and the send server action publish/subscribe to the same in-process emitter.
+  const chatStoreDir =
+    process.env.CHAT_STORE_DIR?.trim() || (identityDir ? `${identityDir}/chat` : undefined);
+  // FileChatRepo persists conversations, messages AND the per-user state store (chat-user-state.json)
+  // under this dir, so starred/muted/read cursors survive restart alongside the message history.
+  const chatRepo: ChatRepo | undefined = chatStoreDir ? new FileChatRepo(chatStoreDir) : undefined;
+  const cht = createChat({
+    // ONE shared in-process realtime hub, typed to ChatEventEnvelope: the SSE stream route and the
+    // send/edit/react server actions publish/subscribe to the same in-process emitter so events go
+    // out live. Phase-11 swaps this line for a NatsChatRealtime (cross-instance fan-out); nothing
+    // else changes because both implement the same ChatRealtime port.
+    realtime: new InProcessChatRealtime(),
+    // ONE shared ephemeral presence store (§3.1: presence/typing are NEVER persisted). The heartbeat
+    // server action and the SSE route both go through platform.chat, which owns THIS same in-process
+    // store, so a user's online window and typing signals are consistent across every request handler.
+    // Constructed explicitly (rather than defaulted inside createChat) so it is the single instance
+    // memoized on globalThis alongside the realtime hub. Phase-11 swaps it for a Redis-TTL adapter.
+    presence: new InMemoryPresenceStore(),
+    ...(chatRepo ? { repo: chatRepo } : {}),
+  });
   return {
     identity,
     sessions: new SessionStore(),
@@ -119,6 +228,8 @@ function buildShared(): Shared {
     calendar: cal.service,
     contacts: con.service,
     directory: con.directory,
+    tasks: tsk.service,
+    chat: cht.service,
     mailboxes: new Map(),
     mailboxStoreDir,
     sharedMailboxId: '',
@@ -176,6 +287,8 @@ interface Platform {
   calendar: CalendarService;
   contacts: ContactsService;
   directory: InMemoryDirectory;
+  tasks: TasksService;
+  chat: ChatService;
   /** The signed-in user's mailbox (resolved per request from the session). */
   readonly mailbox: MailboxService;
   readonly repo: MailboxRepo;
@@ -195,6 +308,8 @@ export const platform: Platform = {
   calendar: shared.calendar,
   contacts: shared.contacts,
   directory: shared.directory,
+  tasks: shared.tasks,
+  chat: shared.chat,
   get mailbox() {
     return mailboxFor(requireEmail()).service;
   },
@@ -324,6 +439,48 @@ export async function ensureSeeded(): Promise<void> {
           filename: 'spec.pdf',
           contentType: 'application/pdf',
           bytes: new TextEncoder().encode(MINIMAL_PDF),
+          inline: false,
+        },
+      ],
+    });
+
+    // A Google-Calendar-style invitation (text/calendar REQUEST) so the in-mail invite card + RSVP is
+    // visible in the demo. Dated two days out so it is not yet expired and the RSVP controls show.
+    const at = (dayOffset: number, hour: number, minute = 0) => {
+      const d = new Date();
+      d.setDate(d.getDate() + dayOffset);
+      d.setHours(hour, minute, 0, 0);
+      return d;
+    };
+    const inviteIcs = serializeICalendar(
+      {
+        uid: 'demo-invite-jaispro@local',
+        summary: 'JaisPro & Oxium — Sync',
+        start: at(2, 11),
+        end: at(2, 11, 30),
+        organizer: 'aryan@jaispro.com',
+        organizerName: 'Aryan Kumar',
+        location: 'https://meet.google.com/puw-abft-xob',
+        description: 'Quarterly sync between JaisPro and Oxium. Join with Google Meet.',
+        attendees: [
+          { email: 'aryan@jaispro.com', partstat: 'ACCEPTED', cn: 'Aryan Kumar' },
+          { email: DEMO_OWNER, partstat: 'NEEDS-ACTION' },
+        ],
+        sequence: 0,
+      },
+      'REQUEST',
+    );
+    await demo.service.receive({
+      from: 'aryan@jaispro.com',
+      to: [DEMO_OWNER],
+      subject: 'Invitation: JaisPro & Oxium — Sync',
+      body: 'You have been invited to JaisPro & Oxium — Sync. RSVP below.',
+      messageIdHeader: 'seed-invite-1@local',
+      attachments: [
+        {
+          filename: 'invite.ics',
+          contentType: 'text/calendar; method=REQUEST',
+          bytes: new TextEncoder().encode(inviteIcs),
           inline: false,
         },
       ],

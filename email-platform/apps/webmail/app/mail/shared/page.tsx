@@ -1,6 +1,6 @@
 import { platform, ensureSeeded } from '@app/lib/platform';
-import { SharedConversationRow } from '@app/components/shared-conversation-row';
-import { TriageNav } from '@app/components/triage-views';
+import { SharedConversationRow } from './shared-conversation-row';
+import { TriageNav } from './triage-views';
 import { paramsToViewState } from '@app/lib/view-model';
 import { PageShell } from '@app/components/page-shell';
 

@@ -1,10 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import type { AttachmentMeta } from '@email-platform/mailbox';
-import { sanitizeEmailHtml } from '@email-platform/ui';
+import { sanitizeEmailHtml, RichTextEditor } from '@email-platform/ui';
 import { rewriteCidReferences } from '@app/lib/attachment-view';
 import { SafeHtml } from '@app/components/safe-html';
-import { RichTextEditor } from '@app/components/rich-text-editor';
 
 /**
  * Inline images (body + signature): received cid: references resolve to attachment-serving URLs,

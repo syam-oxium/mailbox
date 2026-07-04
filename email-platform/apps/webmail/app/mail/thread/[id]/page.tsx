@@ -4,6 +4,7 @@ import { platform } from '@app/lib/platform';
 import { ThreadView } from '@app/components/thread-view';
 import { formatFullTime } from '@app/lib/ui-helpers';
 import { toAttachmentView, rewriteCidReferences } from '@app/lib/attachment-view';
+import { invitesForAttachments } from '@app/lib/calendar-invite';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,6 +30,22 @@ export default async function ThreadPage({ params }: { params: { id: string } })
   const settings = await platform.repo.getSettings();
   const signatureHtml = resolveSignature(settings, platform.owner)?.html ?? '';
 
+  const viewer = platform.owner;
+  const now = new Date();
+  const messages = await Promise.all(
+    thread.messages.map(async (m) => ({
+      id: m.id,
+      from: m.from,
+      to: m.to,
+      receivedAt: m.receivedAt,
+      time: formatFullTime(m.receivedAt),
+      // Rewrite cid: inline-image references to attachment-serving URLs before render.
+      body: rewriteCidReferences(m.body, m.id, m.attachments),
+      attachments: (m.attachments ?? []).map((a) => toAttachmentView(m.id, a)),
+      invites: await invitesForAttachments(platform.blobs, m.attachments, viewer, now),
+    })),
+  );
+
   return (
     <div className="h-full">
       <ThreadView
@@ -36,16 +53,7 @@ export default async function ThreadPage({ params }: { params: { id: string } })
         thread={{
           threadId: thread.threadId,
           subject: thread.subject,
-          messages: thread.messages.map((m) => ({
-            id: m.id,
-            from: m.from,
-            to: m.to,
-            receivedAt: m.receivedAt,
-            time: formatFullTime(m.receivedAt),
-            // Rewrite cid: inline-image references to attachment-serving URLs before render.
-            body: rewriteCidReferences(m.body, m.id, m.attachments),
-            attachments: (m.attachments ?? []).map((a) => toAttachmentView(m.id, a)),
-          })),
+          messages,
         }}
         labels={labels}
         backHref="/mail/Inbox"

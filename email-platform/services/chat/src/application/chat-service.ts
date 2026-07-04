@@ -1,0 +1,845 @@
+import { NotFoundError, PermissionDeniedError, ValidationError } from '@email-platform/domain-core';
+import {
+  canSee,
+  dmId,
+  isMember,
+  isPublic,
+  normalizeEmail,
+  sanitizeBody,
+  type Attachment,
+  type ChannelVisibility,
+  type Conversation,
+  type ChatMessage,
+  type MessageFormat,
+  type NotificationPref,
+  type UserConversationState,
+} from '../domain/conversation';
+import {
+  normalizeSidebarSection,
+  validateSectionName,
+  type SidebarSection,
+} from '../domain/sidebar-section';
+import {
+  conversationUpdatedEvent,
+  messageCreatedEvent,
+  messageDeletedEvent,
+  messageUpdatedEvent,
+  presenceEvent,
+  reactionUpdatedEvent,
+  typingEvent,
+  type EnvelopeMeta,
+} from '../domain/events';
+import type {
+  ChatRepo,
+  ChatRealtime,
+  Clock,
+  IdGenerator,
+  PresenceStore,
+} from '../ports/outbound/repositories';
+
+export interface ChatDeps {
+  repo: ChatRepo;
+  realtime: ChatRealtime;
+  clock: Clock;
+  ids: IdGenerator;
+  /** Ephemeral presence tracking (§3.1). Optional; `createChat` defaults an in-memory store. */
+  presence: PresenceStore;
+}
+
+/**
+ * Derived (never stored) unread rollup for one conversation the user can see (§3.1/§3.4). `unread`
+ * counts messages after the user's read cursor from other senders; `mentions` is the subset that
+ * @-mentions the user (or uses the `channel`/`here` sentinels). Muted conversations still report
+ * counts — the UI decides whether to raise a badge.
+ */
+export interface UnreadSummary {
+  conversationId: string;
+  unread: number;
+  mentions: number;
+  /** ISO time of the most recent (non-deleted) message in the conversation, if any. */
+  lastMessageAt?: string;
+}
+
+/** Optional creation knobs for a channel; absent => a legacy-style public channel with no topic. */
+export interface CreateChannelOptions {
+  visibility?: ChannelVisibility;
+  topic?: string;
+}
+
+/** Optional per-send knobs. `mentions` is computed by the caller via `parseMentions` (domain pure). */
+export interface SendMessageOptions {
+  attachments?: Attachment[];
+  mentions?: string[];
+  /**
+   * Body discriminant (§ chat-composer-rich-content-plan D1/D2). Omit (or 'text') for plain text;
+   * pass 'html' when `body` is ALREADY-sanitized HTML (the action layer sanitizes at the boundary).
+   * Persisted spread-guarded so a text message stores no `format` key and stays legacy-shaped.
+   */
+  format?: MessageFormat;
+}
+
+/** The default workspace channel, seeded lazily so a fresh install always has somewhere to talk. */
+const DEFAULT_CHANNEL_ID = 'channel:general';
+const DEFAULT_CHANNEL_NAME = 'general';
+
+export class ChatService {
+  constructor(private readonly deps: ChatDeps) {}
+
+  /** A fresh envelope id + server timestamp for a realtime event. */
+  private eventMeta(): EnvelopeMeta {
+    return { id: this.deps.ids.next('evt'), ts: this.deps.clock.now().toISOString() };
+  }
+
+  /** Load a conversation or throw NotFound; the single lookup used by every mutating channel op. */
+  private async requireConversation(conversationId: string): Promise<Conversation> {
+    const conversation = await this.deps.repo.getConversation(conversationId);
+    if (!conversation) throw new NotFoundError(`conversation ${conversationId} not found`);
+    return conversation;
+  }
+
+  /**
+   * MVP channel-management authorization (§3.2): the creator OR any current member may mutate the
+   * channel (rename/topic/visibility/archive/removeMember). Tightened to createdBy/org-admin later.
+   * A legacy channel with no createdBy and an empty member list (e.g. #general) is treated as
+   * open to any signed-in user so the workspace default stays editable.
+   */
+  private assertCanManage(conversation: Conversation, actorEmail: string): void {
+    const actor = normalizeEmail(actorEmail);
+    if (conversation.createdBy && normalizeEmail(conversation.createdBy) === actor) return;
+    if (isMember(conversation, actor)) return;
+    if (!conversation.createdBy && conversation.memberEmails.length === 0) return;
+    throw new PermissionDeniedError('not allowed to manage this channel');
+  }
+
+  // SYS-CHT-001 — channels the user can see + DMs they belong to, newest conversation first.
+  async listConversations(userEmail: string): Promise<Conversation[]> {
+    const all = await this.deps.repo.listConversations(userEmail);
+    return [...all].sort(
+      (a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id),
+    );
+  }
+
+  /**
+   * SYS-CHT-001 — create a workspace channel. Back-compatible: with no `opts` this behaves exactly
+   * like before (public, empty members). `opts.visibility === 'private'` seeds the creator as the
+   * sole member so `canSee` gates it immediately. `createdBy` records the (normalized) creator.
+   */
+  async createChannel(
+    name: string,
+    creatorEmail: string,
+    opts?: CreateChannelOptions,
+  ): Promise<Conversation> {
+    const trimmed = name?.trim() ?? '';
+    if (!trimmed) throw new ValidationError('a channel needs a name');
+    const creator = normalizeEmail(creatorEmail);
+    if (!creator) throw new ValidationError('a channel needs a creator');
+    const visibility: ChannelVisibility = opts?.visibility ?? 'public';
+    const channel: Conversation = {
+      id: this.deps.ids.next('channel'),
+      kind: 'channel',
+      name: trimmed,
+      // Private channels start with the creator as sole member; public start empty (= workspace).
+      memberEmails: visibility === 'private' ? [creator] : [],
+      createdAt: this.deps.clock.now().toISOString(),
+      visibility,
+      createdBy: creator,
+      ...(opts?.topic ? { topic: opts.topic.trim() } : {}),
+      archivedAt: null,
+    };
+    await this.deps.repo.saveConversation(channel);
+    return channel;
+  }
+
+  /**
+   * Find-or-create the 1:1 DM between two users. Idempotent: the id is derived from both emails via
+   * `dmId`, so repeated calls (in either argument order) resolve to the same conversation.
+   */
+  async ensureDm(userA: string, userB: string): Promise<Conversation> {
+    const a = normalizeEmail(userA);
+    const b = normalizeEmail(userB);
+    if (!a || !b) throw new ValidationError('a DM needs two participants');
+    if (a === b) throw new ValidationError('cannot start a DM with yourself');
+    const id = dmId(a, b);
+    const existing = await this.deps.repo.getConversation(id);
+    if (existing) return existing;
+    const dm: Conversation = {
+      id,
+      kind: 'dm',
+      memberEmails: [a, b].sort(),
+      createdAt: this.deps.clock.now().toISOString(),
+    };
+    await this.deps.repo.saveConversation(dm);
+    return dm;
+  }
+
+  /**
+   * Validate a non-empty body, persist the message, publish a `message.created` envelope to the
+   * realtime port (so live subscribers receive it), and return the stored ChatMessage. Mentions are
+   * computed by the caller via the pure `parseMentions` (keeps the domain free of the roster IO) and
+   * passed through `opts.mentions`; attachments ride in `opts.attachments`.
+   */
+  async sendMessage(
+    conversationId: string,
+    senderEmail: string,
+    body: string,
+    opts?: SendMessageOptions,
+  ): Promise<ChatMessage> {
+    const clean = sanitizeBody(body ?? '');
+    if (!clean) throw new ValidationError('a message needs a body');
+    // Authorize the SENDER: a client supplies the conversationId, and DM ids are guessable
+    // (`dm:<a>|<b>`), so without this check any signed-in user could inject a message into a private
+    // DM they are not part of. Reads are already gated; gate writes the same way.
+    const conversation = await this.requireConversation(conversationId);
+    if (!canSee(conversation, senderEmail)) {
+      throw new PermissionDeniedError('not a member of this conversation');
+    }
+    if (conversation.archivedAt) throw new ValidationError('this channel is archived');
+    const message: ChatMessage = {
+      id: this.deps.ids.next('msg'),
+      conversationId,
+      senderEmail: normalizeEmail(senderEmail),
+      body: clean,
+      createdAt: this.deps.clock.now().toISOString(),
+      // Spread-guarded so a plain-text send stores no `format` key and stays legacy-shaped.
+      ...(opts?.format === 'html' ? { format: 'html' as const } : {}),
+      ...(opts?.mentions && opts.mentions.length > 0 ? { mentions: opts.mentions } : {}),
+      ...(opts?.attachments && opts.attachments.length > 0
+        ? { attachments: opts.attachments }
+        : {}),
+    };
+    await this.deps.repo.saveMessage(message);
+    this.deps.realtime.publish(messageCreatedEvent(this.eventMeta(), message));
+    return message;
+  }
+
+  // SYS-CHT-001 — a conversation's history, oldest first (limit keeps the most recent N).
+  async listMessages(
+    conversationId: string,
+    limit?: number,
+    opts?: { topLevelOnly?: boolean },
+  ): Promise<ChatMessage[]> {
+    return this.deps.repo.listMessages(conversationId, limit, opts);
+  }
+
+  async getConversation(id: string): Promise<Conversation | null> {
+    return this.deps.repo.getConversation(id);
+  }
+
+  /** Subscribe to live event envelopes; returns an unsubscribe function. Delegates to the port. */
+  subscribe(listener: (event: import('../domain/events').ChatEventEnvelope) => void): () => void {
+    return this.deps.realtime.subscribe(listener);
+  }
+
+  // ── Reactions ──────────────────────────────────────────────────────────────────────────────
+
+  /** Toggle-on a reaction: add `userEmail` to `emoji`'s set (idempotent), publish reaction.updated. */
+  async addReaction(
+    conversationId: string,
+    messageId: string,
+    emoji: string,
+    userEmail: string,
+  ): Promise<ChatMessage> {
+    return this.toggleReaction(conversationId, messageId, emoji, userEmail, true);
+  }
+
+  /** Toggle-off a reaction: remove `userEmail` from `emoji`'s set, publish reaction.updated. */
+  async removeReaction(
+    conversationId: string,
+    messageId: string,
+    emoji: string,
+    userEmail: string,
+  ): Promise<ChatMessage> {
+    return this.toggleReaction(conversationId, messageId, emoji, userEmail, false);
+  }
+
+  private async toggleReaction(
+    conversationId: string,
+    messageId: string,
+    emoji: string,
+    userEmail: string,
+    on: boolean,
+  ): Promise<ChatMessage> {
+    const clean = emoji?.trim() ?? '';
+    if (!clean) throw new ValidationError('a reaction needs an emoji');
+    const conversation = await this.requireConversation(conversationId);
+    const me = normalizeEmail(userEmail);
+    if (!canSee(conversation, me)) {
+      throw new PermissionDeniedError('not a member of this conversation');
+    }
+    const message = await this.deps.repo.getMessage(messageId);
+    if (!message || message.conversationId !== conversationId) {
+      throw new NotFoundError(`message ${messageId} not found`);
+    }
+    const current = message.reactions ?? {};
+    const existing = current[clean] ?? [];
+    const withoutMe = existing.filter((e) => e !== me);
+    const nextForEmoji = on ? [...withoutMe, me] : withoutMe;
+    // Immutable rebuild: drop the emoji key entirely when its set becomes empty.
+    const nextReactions: Record<string, string[]> = {};
+    for (const [key, emails] of Object.entries(current)) {
+      if (key !== clean && emails.length > 0) nextReactions[key] = emails;
+    }
+    if (nextForEmoji.length > 0) nextReactions[clean] = nextForEmoji;
+    const updated: ChatMessage = { ...message, reactions: nextReactions };
+    await this.deps.repo.saveMessage(updated);
+    this.deps.realtime.publish(reactionUpdatedEvent(this.eventMeta(), updated));
+    return updated;
+  }
+
+  // ── Channel management ───────────────────────────────────────────────────────────────────────
+
+  private async updateChannel(
+    conversationId: string,
+    actorEmail: string,
+    patch: (c: Conversation) => Conversation,
+  ): Promise<Conversation> {
+    const conversation = await this.requireConversation(conversationId);
+    if (conversation.kind !== 'channel') {
+      throw new ValidationError('only channels can be managed');
+    }
+    this.assertCanManage(conversation, actorEmail);
+    const updated = patch(conversation);
+    await this.deps.repo.saveConversation(updated);
+    this.deps.realtime.publish(conversationUpdatedEvent(this.eventMeta(), updated));
+    return updated;
+  }
+
+  async setTopic(conversationId: string, topic: string, actorEmail: string): Promise<Conversation> {
+    return this.updateChannel(conversationId, actorEmail, (c) => ({
+      ...c,
+      topic: topic?.trim() ?? '',
+    }));
+  }
+
+  async setDescription(
+    conversationId: string,
+    description: string,
+    actorEmail: string,
+  ): Promise<Conversation> {
+    return this.updateChannel(conversationId, actorEmail, (c) => ({
+      ...c,
+      description: description?.trim() ?? '',
+    }));
+  }
+
+  async renameChannel(
+    conversationId: string,
+    name: string,
+    actorEmail: string,
+  ): Promise<Conversation> {
+    const trimmed = name?.trim() ?? '';
+    if (!trimmed) throw new ValidationError('a channel needs a name');
+    return this.updateChannel(conversationId, actorEmail, (c) => ({ ...c, name: trimmed }));
+  }
+
+  /**
+   * Change a channel's visibility. Public→private SNAPSHOTS the current viewers into `memberEmails`
+   * so nobody who could see it silently loses access: for a public channel every workspace user is a
+   * viewer, so we union the roster (supplied by the caller) with existing members. When no roster is
+   * supplied we fall back to the existing members plus the actor. Private→public leaves members as
+   * join-tracking (they stay listed but the channel is now visible to all).
+   */
+  async setVisibility(
+    conversationId: string,
+    visibility: ChannelVisibility,
+    actorEmail: string,
+    rosterEmails?: string[],
+  ): Promise<Conversation> {
+    return this.updateChannel(conversationId, actorEmail, (c) => {
+      if (visibility === 'private' && isPublic(c)) {
+        const snapshot = new Set<string>(c.memberEmails.map(normalizeEmail));
+        snapshot.add(normalizeEmail(actorEmail));
+        for (const e of rosterEmails ?? []) snapshot.add(normalizeEmail(e));
+        return { ...c, visibility, memberEmails: [...snapshot].sort() };
+      }
+      return { ...c, visibility };
+    });
+  }
+
+  async archiveChannel(conversationId: string, actorEmail: string): Promise<Conversation> {
+    return this.updateChannel(conversationId, actorEmail, (c) => ({
+      ...c,
+      archivedAt: this.deps.clock.now().toISOString(),
+    }));
+  }
+
+  async unarchiveChannel(conversationId: string, actorEmail: string): Promise<Conversation> {
+    return this.updateChannel(conversationId, actorEmail, (c) => ({ ...c, archivedAt: null }));
+  }
+
+  // ── Membership ───────────────────────────────────────────────────────────────────────────────
+
+  /** Join a PUBLIC channel; idempotent. Denied for private channels and DMs. */
+  async joinChannel(conversationId: string, userEmail: string): Promise<Conversation> {
+    const conversation = await this.requireConversation(conversationId);
+    if (conversation.kind !== 'channel' || !isPublic(conversation)) {
+      throw new PermissionDeniedError('can only join a public channel');
+    }
+    const me = normalizeEmail(userEmail);
+    if (isMember(conversation, me)) return conversation; // idempotent
+    const updated: Conversation = {
+      ...conversation,
+      memberEmails: [...conversation.memberEmails, me].sort(),
+    };
+    await this.deps.repo.saveConversation(updated);
+    this.deps.realtime.publish(conversationUpdatedEvent(this.eventMeta(), updated));
+    return updated;
+  }
+
+  /** Add coworkers to a channel (Slack default: any member may add). Idempotent per email. */
+  async addMembers(
+    conversationId: string,
+    emails: string[],
+    actorEmail: string,
+  ): Promise<Conversation> {
+    return this.updateChannel(conversationId, actorEmail, (c) => {
+      const next = new Set(c.memberEmails.map(normalizeEmail));
+      for (const e of emails) {
+        const n = normalizeEmail(e);
+        if (n) next.add(n);
+      }
+      return { ...c, memberEmails: [...next].sort() };
+    });
+  }
+
+  async removeMember(
+    conversationId: string,
+    email: string,
+    actorEmail: string,
+  ): Promise<Conversation> {
+    const target = normalizeEmail(email);
+    return this.updateChannel(conversationId, actorEmail, (c) => ({
+      ...c,
+      memberEmails: c.memberEmails.filter((m) => normalizeEmail(m) !== target),
+    }));
+  }
+
+  /** Leave a channel: remove self from members. Any member may leave (no manage check). Idempotent. */
+  async leaveChannel(conversationId: string, userEmail: string): Promise<Conversation> {
+    const conversation = await this.requireConversation(conversationId);
+    if (conversation.kind !== 'channel') throw new ValidationError('can only leave a channel');
+    const me = normalizeEmail(userEmail);
+    if (!isMember(conversation, me)) return conversation; // idempotent
+    const updated: Conversation = {
+      ...conversation,
+      memberEmails: conversation.memberEmails.filter((m) => normalizeEmail(m) !== me),
+    };
+    await this.deps.repo.saveConversation(updated);
+    this.deps.realtime.publish(conversationUpdatedEvent(this.eventMeta(), updated));
+    return updated;
+  }
+
+  // ── Starring / mute / notification prefs (per-user state) ─────────────────────────────────────
+
+  private async patchUserState(
+    conversationId: string,
+    userEmail: string,
+    patch: Partial<UserConversationState>,
+  ): Promise<UserConversationState> {
+    const me = normalizeEmail(userEmail);
+    const existing = await this.deps.repo.getUserState(me, conversationId);
+    const next: UserConversationState = {
+      ...(existing ?? { userEmail: me, conversationId }),
+      ...patch,
+      userEmail: me,
+      conversationId,
+    };
+    await this.deps.repo.saveUserState(next);
+    return next;
+  }
+
+  async setStarred(
+    conversationId: string,
+    userEmail: string,
+    starred: boolean,
+  ): Promise<UserConversationState> {
+    return this.patchUserState(conversationId, userEmail, { starred });
+  }
+
+  async setMuted(
+    conversationId: string,
+    userEmail: string,
+    muted: boolean,
+  ): Promise<UserConversationState> {
+    return this.patchUserState(conversationId, userEmail, { muted });
+  }
+
+  async setNotificationPref(
+    conversationId: string,
+    userEmail: string,
+    pref: NotificationPref,
+  ): Promise<UserConversationState> {
+    return this.patchUserState(conversationId, userEmail, { notificationPref: pref });
+  }
+
+  async getUserState(
+    conversationId: string,
+    userEmail: string,
+  ): Promise<UserConversationState | null> {
+    return this.deps.repo.getUserState(normalizeEmail(userEmail), conversationId);
+  }
+
+  async listUserStates(userEmail: string): Promise<UserConversationState[]> {
+    return this.deps.repo.listUserStates(normalizeEmail(userEmail));
+  }
+
+  // ── Custom sidebar sections (per-user, Slack "Create section") ────────────────────────────────
+
+  /** The user's custom sections, normalized and sorted by `order` (ascending), then id (stable). */
+  async listSidebarSections(userEmail: string): Promise<SidebarSection[]> {
+    const me = normalizeEmail(userEmail);
+    const sections = await this.deps.repo.listSidebarSections(me);
+    return sections
+      .map(normalizeSidebarSection)
+      .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+  }
+
+  /**
+   * Create a custom section for the user. Validates/trims the name (non-empty, capped) and appends it
+   * after the current sections (`order = max + 1`). The id is injected via `deps.ids` so the domain
+   * stays pure. Persists the whole per-user list immutably and returns the new section.
+   */
+  async createSidebarSection(userEmail: string, name: string): Promise<SidebarSection> {
+    const me = normalizeEmail(userEmail);
+    const clean = validateSectionName(name);
+    if (!clean) throw new ValidationError('a section needs a name');
+    const existing = await this.deps.repo.listSidebarSections(me);
+    const nextOrder = existing.reduce((max, s) => Math.max(max, s.order), -1) + 1;
+    const section: SidebarSection = {
+      id: this.deps.ids.next('section'),
+      userEmail: me,
+      name: clean,
+      order: nextOrder,
+      collapsed: false,
+    };
+    await this.deps.repo.saveSidebarSections(me, [...existing, section]);
+    return section;
+  }
+
+  /** Rename an existing section (validates the new name). Throws NotFound if the section is unknown. */
+  async renameSidebarSection(
+    userEmail: string,
+    sectionId: string,
+    name: string,
+  ): Promise<SidebarSection> {
+    const clean = validateSectionName(name);
+    if (!clean) throw new ValidationError('a section needs a name');
+    return this.patchSidebarSection(userEmail, sectionId, (s) => ({ ...s, name: clean }));
+  }
+
+  /**
+   * Delete a section and move every conversation filed under it (for this user) back to its default
+   * group — clearing `sectionId` on each affected UserConversationState row so a dangling reference can
+   * never orphan a conversation out of the sidebar. Idempotent: a no-op when the section is unknown.
+   */
+  async deleteSidebarSection(userEmail: string, sectionId: string): Promise<void> {
+    const me = normalizeEmail(userEmail);
+    const existing = await this.deps.repo.listSidebarSections(me);
+    const next = existing.filter((s) => s.id !== sectionId);
+    if (next.length === existing.length) return; // nothing to delete
+    await this.deps.repo.saveSidebarSections(me, next);
+    // Sweep the user's per-conversation state: any row pointing at the deleted section is cleared.
+    const states = await this.deps.repo.listUserStates(me);
+    for (const state of states) {
+      if (state.sectionId === sectionId) {
+        await this.deps.repo.saveUserState({ ...state, sectionId: null });
+      }
+    }
+  }
+
+  /**
+   * File a conversation under a custom section for the user (upsert its `sectionId`). `null` moves it
+   * back to the default group. A non-null `sectionId` MUST reference one of the user's own sections,
+   * else a ValidationError is thrown (we never create a dangling membership).
+   */
+  async moveConversationToSection(
+    userEmail: string,
+    conversationId: string,
+    sectionId: string | null,
+  ): Promise<void> {
+    const me = normalizeEmail(userEmail);
+    if (sectionId) {
+      const sections = await this.deps.repo.listSidebarSections(me);
+      if (!sections.some((s) => s.id === sectionId)) {
+        throw new ValidationError('section not found');
+      }
+    }
+    await this.patchUserState(conversationId, me, { sectionId });
+  }
+
+  /** Set a section's collapsed flag (persisted). Throws NotFound if the section is unknown. */
+  async setSidebarSectionCollapsed(
+    userEmail: string,
+    sectionId: string,
+    collapsed: boolean,
+  ): Promise<SidebarSection> {
+    return this.patchSidebarSection(userEmail, sectionId, (s) => ({ ...s, collapsed }));
+  }
+
+  /** Immutably patch a single section in the user's list, persist the whole list, return the patched one. */
+  private async patchSidebarSection(
+    userEmail: string,
+    sectionId: string,
+    patch: (s: SidebarSection) => SidebarSection,
+  ): Promise<SidebarSection> {
+    const me = normalizeEmail(userEmail);
+    const existing = await this.deps.repo.listSidebarSections(me);
+    const target = existing.find((s) => s.id === sectionId);
+    if (!target) throw new NotFoundError(`section ${sectionId} not found`);
+    const updated = normalizeSidebarSection(patch(target));
+    const next = existing.map((s) => (s.id === sectionId ? updated : s));
+    await this.deps.repo.saveSidebarSections(me, next);
+    return updated;
+  }
+
+  // ── Read state / mentions (unread is DERIVED, never stored) ───────────────────────────────────
+
+  /**
+   * Advance the read cursor to "now" for `userEmail` in `conversationId`, optionally recording the
+   * last-read message id (a tiebreaker for same-timestamp messages). Idempotent — re-marking just
+   * moves the cursor forward to the current instant. The sender must be able to see the conversation.
+   */
+  async markRead(
+    conversationId: string,
+    userEmail: string,
+    upToMessageId?: string,
+  ): Promise<UserConversationState> {
+    const conversation = await this.requireConversation(conversationId);
+    if (!canSee(conversation, userEmail)) {
+      throw new PermissionDeniedError('not a member of this conversation');
+    }
+    const now = this.deps.clock.now().toISOString();
+    return this.patchUserState(conversationId, userEmail, {
+      lastReadAt: now,
+      ...(upToMessageId ? { lastReadMessageId: upToMessageId } : {}),
+    });
+  }
+
+  /**
+   * Mark a conversation unread FROM a given message: set the read cursor to just BEFORE that message's
+   * timestamp so it (and everything after it) counts as unread again. The referenced message must
+   * exist in the conversation and the actor must be able to see it.
+   */
+  async markUnread(
+    conversationId: string,
+    userEmail: string,
+    fromMessageId: string,
+  ): Promise<UserConversationState> {
+    const conversation = await this.requireConversation(conversationId);
+    if (!canSee(conversation, userEmail)) {
+      throw new PermissionDeniedError('not a member of this conversation');
+    }
+    const message = await this.deps.repo.getMessage(fromMessageId);
+    if (!message || message.conversationId !== conversationId) {
+      throw new NotFoundError(`message ${fromMessageId} not found`);
+    }
+    // Set the cursor 1ms before the target so `createdAt > lastReadAt` holds for it and later ones.
+    const justBefore = new Date(new Date(message.createdAt).getTime() - 1).toISOString();
+    return this.patchUserState(conversationId, userEmail, {
+      lastReadAt: justBefore,
+      lastReadMessageId: undefined,
+    });
+  }
+
+  /**
+   * Derived unread/mention rollup across every conversation the user can see (§3.4). For each, unread
+   * = messages (top-level or reply) created after the user's `lastReadAt`, from another sender, not
+   * soft-deleted; mentions = the subset that names the user or uses the `channel`/`here` sentinels.
+   * Muted conversations are still counted (the UI decides the badge). Nothing here is persisted.
+   */
+  async getUnreadSummary(userEmail: string): Promise<UnreadSummary[]> {
+    const me = normalizeEmail(userEmail);
+    const conversations = await this.deps.repo.listConversations(me);
+    const summaries: UnreadSummary[] = [];
+    for (const conversation of conversations) {
+      const state = await this.deps.repo.getUserState(me, conversation.id);
+      const lastReadAt = state?.lastReadAt;
+      const messages = await this.deps.repo.listMessages(conversation.id);
+      let unread = 0;
+      let mentions = 0;
+      let lastMessageAt: string | undefined;
+      for (const message of messages) {
+        if (message.deletedAt) continue;
+        if (!lastMessageAt || message.createdAt > lastMessageAt) {
+          lastMessageAt = message.createdAt;
+        }
+        if (normalizeEmail(message.senderEmail) === me) continue;
+        if (lastReadAt && message.createdAt <= lastReadAt) continue;
+        unread += 1;
+        if (this.isMentioned(message.mentions, me)) mentions += 1;
+      }
+      summaries.push({
+        conversationId: conversation.id,
+        unread,
+        mentions,
+        ...(lastMessageAt ? { lastMessageAt } : {}),
+      });
+    }
+    return summaries;
+  }
+
+  /** Whether `me` is targeted by a message's mentions: a direct @mention or a `channel`/`here` sentinel. */
+  private isMentioned(mentions: string[] | undefined, me: string): boolean {
+    if (!mentions || mentions.length === 0) return false;
+    return mentions.some((m) => m === me || m === 'channel' || m === 'here');
+  }
+
+  // ── Presence / typing (EPHEMERAL — published, never persisted) ────────────────────────────────
+
+  /**
+   * Publish a typing signal for `userEmail` in `conversationId`. Authorizes via `canSee` (a stranger
+   * cannot leak typing into a DM/private channel they are not in) and publishes a `typing` envelope
+   * scoped to the conversation so delivery is filtered exactly like a message. Nothing is persisted.
+   */
+  async setTyping(conversationId: string, userEmail: string, isTyping: boolean): Promise<void> {
+    const conversation = await this.requireConversation(conversationId);
+    const me = normalizeEmail(userEmail);
+    if (!canSee(conversation, me)) {
+      throw new PermissionDeniedError('not a member of this conversation');
+    }
+    this.deps.realtime.publish(typingEvent(this.eventMeta(), conversationId, me, isTyping));
+  }
+
+  /**
+   * Record a presence heartbeat for `userEmail` and, if this transitions them from offline→online,
+   * publish a `presence` envelope so others learn they came online. Ephemeral: only the in-memory
+   * `PresenceStore` is touched — nothing is persisted. TTL expiry (offline) is inferred by clients
+   * from the absence of heartbeats; a dedicated sweep can publish `online:false` later if needed.
+   */
+  async heartbeat(userEmail: string): Promise<void> {
+    const me = normalizeEmail(userEmail);
+    const wasOnline = this.deps.presence.isOnline(me);
+    this.deps.presence.heartbeat(me);
+    if (!wasOnline) {
+      this.deps.realtime.publish(presenceEvent(this.eventMeta(), me, true));
+    }
+  }
+
+  /** Whether `userEmail` is currently online (heartbeat within the presence TTL). */
+  isOnline(userEmail: string): boolean {
+    return this.deps.presence.isOnline(normalizeEmail(userEmail));
+  }
+
+  /** The emails currently online (heartbeat within the presence TTL). */
+  onlineEmails(): string[] {
+    return this.deps.presence.onlineEmails();
+  }
+
+  // ── Threads ──────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Post a reply under `parentId`. Creates a message with `threadParentId` set, then transactionally
+   * bumps the parent's `replyCount`/`lastReplyAt` via an immutable copy (read parent → write new
+   * copy). Publishes a `message.created` envelope for the reply. Sender must be able to see the conv.
+   */
+  async replyInThread(
+    parentId: string,
+    senderEmail: string,
+    body: string,
+    opts?: { format?: MessageFormat },
+  ): Promise<ChatMessage> {
+    const clean = sanitizeBody(body ?? '');
+    if (!clean) throw new ValidationError('a reply needs a body');
+    const parent = await this.deps.repo.getMessage(parentId);
+    if (!parent) throw new NotFoundError(`message ${parentId} not found`);
+    // Refuse replying under a soft-deleted parent — bumping it would re-persist the read-blanked body
+    // and clobber the retained-for-audit original.
+    if (parent.deletedAt) throw new ValidationError('cannot reply to a deleted message');
+    const conversation = await this.requireConversation(parent.conversationId);
+    if (!canSee(conversation, senderEmail)) {
+      throw new PermissionDeniedError('not a member of this conversation');
+    }
+    if (conversation.archivedAt) throw new ValidationError('this channel is archived');
+    const now = this.deps.clock.now().toISOString();
+    const reply: ChatMessage = {
+      id: this.deps.ids.next('msg'),
+      conversationId: parent.conversationId,
+      senderEmail: normalizeEmail(senderEmail),
+      body: clean,
+      createdAt: now,
+      ...(opts?.format === 'html' ? { format: 'html' as const } : {}),
+      threadParentId: parentId,
+    };
+    await this.deps.repo.saveMessage(reply);
+    const bumpedParent: ChatMessage = {
+      ...parent,
+      replyCount: (parent.replyCount ?? 0) + 1,
+      lastReplyAt: now,
+    };
+    await this.deps.repo.saveMessage(bumpedParent);
+    this.deps.realtime.publish(messageCreatedEvent(this.eventMeta(), reply));
+    return reply;
+  }
+
+  /** Replies under a parent message, oldest first (limit keeps the most recent N). */
+  async listThread(parentId: string, limit?: number): Promise<ChatMessage[]> {
+    return this.deps.repo.listThread(parentId, limit);
+  }
+
+  // ── Edit / delete ──────────────────────────────────────────────────────────────────────────
+
+  /** Edit a message body. Author only. Sets `editedAt`, publishes message.updated. */
+  async editMessage(
+    messageId: string,
+    senderEmail: string,
+    body: string,
+    opts?: { format?: MessageFormat },
+  ): Promise<ChatMessage> {
+    const clean = sanitizeBody(body ?? '');
+    if (!clean) throw new ValidationError('a message needs a body');
+    const message = await this.deps.repo.getMessage(messageId);
+    if (!message) throw new NotFoundError(`message ${messageId} not found`);
+    if (normalizeEmail(message.senderEmail) !== normalizeEmail(senderEmail)) {
+      throw new PermissionDeniedError('only the author can edit this message');
+    }
+    const updated: ChatMessage = {
+      ...message,
+      body: clean,
+      // An edit may change the format (e.g. plain → formatted). Spread-guarded: a text edit clears
+      // any prior 'html' flag back to the legacy shape.
+      ...(opts?.format === 'html' ? { format: 'html' as const } : { format: undefined }),
+      editedAt: this.deps.clock.now().toISOString(),
+    };
+    await this.deps.repo.saveMessage(updated);
+    this.deps.realtime.publish(messageUpdatedEvent(this.eventMeta(), updated));
+    return updated;
+  }
+
+  /**
+   * Soft-delete a message: set `deletedAt` (the repo blanks the body on read but keeps the row for
+   * audit) and publish message.deleted. Author may delete their own; deleting someone else's is an
+   * admin action — TODO: gate on an org/channel admin role once identity exposes it.
+   */
+  async deleteMessage(messageId: string, actorEmail: string): Promise<ChatMessage> {
+    const message = await this.deps.repo.getMessage(messageId);
+    if (!message) throw new NotFoundError(`message ${messageId} not found`);
+    const isAuthor = normalizeEmail(message.senderEmail) === normalizeEmail(actorEmail);
+    if (!isAuthor) {
+      // TODO(admin): allow channel/org admins to delete others' messages once roles exist.
+      throw new PermissionDeniedError('only the author can delete this message');
+    }
+    const deleted: ChatMessage = {
+      ...message,
+      deletedAt: this.deps.clock.now().toISOString(),
+    };
+    await this.deps.repo.saveMessage(deleted);
+    // Read back through the repo so the published copy has the body blanked (normalizeMessage).
+    const forDelivery = (await this.deps.repo.getMessage(messageId)) ?? deleted;
+    this.deps.realtime.publish(messageDeletedEvent(this.eventMeta(), forDelivery));
+    return forDelivery;
+  }
+
+  /** Seed the default '#general' channel if the workspace has none. Idempotent (fixed id). */
+  async ensureDefaultChannels(): Promise<void> {
+    const existing = await this.deps.repo.getConversation(DEFAULT_CHANNEL_ID);
+    if (existing) return;
+    const channel: Conversation = {
+      id: DEFAULT_CHANNEL_ID,
+      kind: 'channel',
+      name: DEFAULT_CHANNEL_NAME,
+      memberEmails: [],
+      createdAt: this.deps.clock.now().toISOString(),
+    };
+    await this.deps.repo.saveConversation(channel);
+  }
+}

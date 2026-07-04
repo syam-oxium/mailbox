@@ -1,8 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { Avatar, AvatarFallback, cn, Logo } from '@email-platform/ui';
+import { Avatar, AvatarFallback } from '@email-platform/ui';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -11,56 +10,41 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@email-platform/ui/dropdown-menu';
-import {
-  Users,
-  CalendarDays,
-  Contact,
-  Settings,
-  ChevronDown,
-  LogOut,
-  PenSquare,
-  Search,
-  LifeBuoy,
-  Download,
-} from 'lucide-react';
+import { Settings, ChevronDown, LogOut, PenSquare, Search } from 'lucide-react';
 import { logout } from '@app/lib/actions';
 import { MailNav } from '@app/components/mail-nav';
-
-const MODULES = [
-  { href: '/mail/shared', label: 'Team inbox', icon: Users },
-  { href: '/mail/calendar', label: 'Calendar', icon: CalendarDays },
-  { href: '/mail/contacts', label: 'Contacts', icon: Contact },
-] as const;
+import type { WebmailIdentity } from '@app/lib/identity';
 
 /**
- * Notion-Mail-style left rail: account + compose at top, a search row, the Views/Mail groups,
- * workspace modules, and a quiet footer. Shared by the desktop rail and the mobile drawer.
+ * Notion-Mail-style folder sidebar (Mail-only): account + compose at top, a search row, and the
+ * Views/Mail folder groups. Workspace modules and footer links now live in the far-left AppRail.
+ * Shared by the desktop shell and the mobile drawer.
  */
 export function AppSidebar({
   folders,
   owner,
+  identity,
   onCompose,
   onNavigate,
   onOpenSearch,
 }: {
   folders: { name: string; unread: number }[];
   owner: string;
+  /** Signed-in user's resolved profile (real name, designation, org). */
+  identity: WebmailIdentity;
   onCompose?: () => void;
   onNavigate?: () => void;
   onOpenSearch?: () => void;
 }) {
-  const pathname = usePathname();
-
-  const footItem =
-    'flex items-center gap-2.5 rounded-md px-2 py-1.5 text-[13px] text-sidebar-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+  // `name` is already resolved server-side (real display name or the email's local-part). The
+  // secondary line is designation and/or org, e.g. "Head of Sales · Oxium" — shown only when set.
+  const displayName = identity.name;
+  const avatarInitial = (displayName || owner).slice(0, 1).toUpperCase();
+  const subtitle = [identity.designation, identity.orgName].filter(Boolean).join(' · ');
 
   return (
     <div className="flex h-full flex-col gap-0.5 p-2 text-sm">
-      {/* Brand */}
-      <div className="flex items-center px-2 pb-1 pt-1">
-        <Logo className="h-4 w-auto text-foreground" />
-      </div>
-      {/* Account + compose */}
+      {/* Account + compose (brand mark now lives top-right in the app top bar). */}
       <div className="flex items-center gap-1">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -70,16 +54,28 @@ export function AppSidebar({
             >
               <Avatar className="size-6">
                 <AvatarFallback className="bg-chart-4/80 text-[10px] font-semibold text-foreground">
-                  {owner.slice(0, 1).toUpperCase()}
+                  {avatarInitial}
                 </AvatarFallback>
               </Avatar>
-              <span className="truncate text-[13px] font-semibold">Demo User</span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-[13px] font-semibold leading-tight">
+                  {displayName}
+                </span>
+                {subtitle && (
+                  <span className="truncate text-[11px] leading-tight text-muted-foreground">
+                    {subtitle}
+                  </span>
+                )}
+              </span>
               <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-56">
             <DropdownMenuLabel className="font-normal">
-              <span className="block text-sm font-semibold">Demo User</span>
+              <span className="block text-sm font-semibold">{displayName}</span>
+              {subtitle && (
+                <span className="block truncate text-xs text-muted-foreground">{subtitle}</span>
+              )}
               <span className="block truncate text-xs text-muted-foreground">{owner}</span>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
@@ -128,49 +124,9 @@ export function AppSidebar({
         </kbd>
       </button>
 
-      {/* Views + Mail + Workspace */}
+      {/* Views + Mail */}
       <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-1 py-1 scrollbar-soft">
         <MailNav folders={folders} onNavigate={onNavigate} />
-
-        <nav aria-label="Workspace" className="space-y-0.5">
-          <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">Workspace</p>
-          {MODULES.map(({ href, label, icon: Icon }) => {
-            const active = pathname === href || pathname.startsWith(`${href}/`);
-            return (
-              <Link
-                key={href}
-                href={href}
-                onClick={onNavigate}
-                aria-current={active ? 'page' : undefined}
-                className={cn(
-                  'flex min-h-[32px] items-center gap-2.5 rounded-md px-2 py-1.5 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  active
-                    ? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground'
-                    : 'text-sidebar-foreground hover:bg-accent hover:text-accent-foreground',
-                )}
-              >
-                <Icon className="size-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
-                {label}
-              </Link>
-            );
-          })}
-        </nav>
-      </div>
-
-      {/* Footer */}
-      <div className="mt-auto border-t border-sidebar-border pt-1">
-        <Link href="/mail/settings" onClick={onNavigate} className={footItem}>
-          <Settings className="size-[18px] text-muted-foreground" aria-hidden="true" />
-          Settings
-        </Link>
-        <Link href="/mail/settings" onClick={onNavigate} className={footItem}>
-          <LifeBuoy className="size-[18px] text-muted-foreground" aria-hidden="true" />
-          Support &amp; feedback
-        </Link>
-        <span className={cn(footItem, 'cursor-default opacity-60 hover:bg-transparent')}>
-          <Download className="size-[18px] text-muted-foreground" aria-hidden="true" />
-          Get the desktop app
-        </span>
       </div>
     </div>
   );

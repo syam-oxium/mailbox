@@ -10,6 +10,12 @@ export interface User {
   roles: Role[];
   orgUnitId: OrgUnitId | null;
   status: UserStatus;
+  /**
+   * Optional job title / designation shown on the profile (e.g. "Head of Support"). Set at
+   * provisioning time; the genesis admin leaves it undefined. Legacy records predate this field
+   * (undefined) and are treated as "no designation" everywhere.
+   */
+  designation?: string;
   /** Whether the account has a phishing-resistant 2SV factor enrolled (Doc-1 SYS-SEC-001). */
   phishingResistant2sv: boolean;
   /**

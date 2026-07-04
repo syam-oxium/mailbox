@@ -1,7 +1,7 @@
 import './globals.css';
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
-import { Inter, JetBrains_Mono } from 'next/font/google';
+import { Inter, JetBrains_Mono, Instrument_Serif } from 'next/font/google';
 import { cn } from '@email-platform/ui';
 import { PwaRegister } from '@app/components/pwa-register';
 
@@ -14,6 +14,14 @@ const fontSans = Inter({
 const fontMono = JetBrains_Mono({
   subsets: ['latin'],
   variable: '--font-mono',
+  display: 'swap',
+});
+
+// Instrument Serif — an elegant display serif (single 400 weight) used for the primary headings.
+const fontSerif = Instrument_Serif({
+  subsets: ['latin'],
+  weight: '400',
+  variable: '--font-serif',
   display: 'swap',
 });
 
@@ -31,7 +39,11 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning className={cn(fontSans.variable, fontMono.variable)}>
+    <html
+      lang="en"
+      suppressHydrationWarning
+      className={cn(fontSans.variable, fontMono.variable, fontSerif.variable)}
+    >
       <body className="min-h-screen bg-background font-sans text-foreground antialiased">
         <script
           // No-flash theme: apply the saved theme/density before first paint (Doc-2 UI-A11Y-081).

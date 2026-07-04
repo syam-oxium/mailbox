@@ -1,0 +1,122 @@
+/**
+ * Serializable view-models passed from the Chats server page to the client shell. Everything here is
+ * plain JSON (ISO strings, primitives) so it crosses the server→client boundary cleanly and never
+ * re-computes locale/timezone on the client. Kept in a standalone module so both the server page and
+ * the client components can import the types without pulling client code into the server bundle.
+ */
+
+/** The signed-in user, resolved on the server. */
+export interface ChatsMe {
+  name: string;
+  email: string;
+}
+
+/** A conversation row (channel or DM) with the sidebar/header metadata it needs to render. */
+export interface ConversationVM {
+  id: string;
+  kind: 'channel' | 'dm';
+  /** Display label: channel name (no leading '#'), or the DM peer's name. */
+  title: string;
+  /** Public/private for a channel; DMs are always 'private'. */
+  visibility: 'public' | 'private';
+  /** Channel topic (may be empty). */
+  topic: string;
+  /** Channel description (may be empty). */
+  description: string;
+  /** The other participant's email for a DM; '' for a channel. */
+  peerEmail: string;
+  /** Members of the channel (empty = whole workspace); the two peers for a DM. */
+  memberEmails: string[];
+  /** Number of explicit members (drives the header member count). */
+  memberCount: number;
+  /** Whether the signed-in user is an explicit member (drives Join affordance on public channels). */
+  isMember: boolean;
+  /** Normalized creator email; '' for the legacy #general seed. */
+  createdBy: string;
+  /** Whether the signed-in user has starred this conversation. */
+  starred: boolean;
+  /** Whether the signed-in user has muted this conversation (muted rows show no unread badge). */
+  muted: boolean;
+  /** Per-conversation notification preference for the signed-in user (defaults to 'all'). */
+  notificationPref: 'all' | 'mentions' | 'none';
+  /**
+   * Count of messages after the signed-in user's read cursor from other senders (§3.4). Derived on
+   * the server, maintained incrementally client-side from realtime events. 0 = fully read.
+   */
+  unread: number;
+  /** Subset of `unread` that @-mentions the signed-in user (drives the accent count pill). */
+  mentions: number;
+  createdAt: string;
+  /**
+   * The custom sidebar section this conversation is filed under FOR THIS USER (Slack "Create
+   * section"), or undefined for the default built-in group. A sectioned conversation renders ONLY
+   * under its section, not in the default Channels/DMs group.
+   */
+  sectionId?: string;
+}
+
+/**
+ * A custom, per-user sidebar section (Slack "Create section"), serialized for the client. Rendered as
+ * a collapsible group after the built-in Channels/DMs; `collapsed` is persisted per-user.
+ */
+export interface SidebarSectionVM {
+  id: string;
+  name: string;
+  collapsed: boolean;
+  order: number;
+}
+
+/** One message in the active thread, serialized (ISO timestamp) from the server. */
+export interface MessageVM {
+  id: string;
+  conversationId: string;
+  senderEmail: string;
+  senderName: string;
+  /** Plain text OR already-sanitized HTML, per {@link format}. */
+  body: string;
+  createdAt: string;
+  /**
+   * How `body` renders. `undefined`/`'text'` => the legacy soft-renderer; `'html'` => re-sanitized
+   * HTML. Legacy rows carry no `format` and render exactly as before.
+   */
+  format?: 'text' | 'html';
+  /** Whether the signed-in user sent this message. */
+  mine: boolean;
+  /** Aggregated reactions: emoji, total count, and whether the signed-in user is among the reactors. */
+  reactions: { emoji: string; count: number; mine: boolean }[];
+  editedAt?: string | null;
+  deletedAt?: string | null;
+  threadParentId?: string | null;
+  replyCount?: number;
+  lastReplyAt?: string | null;
+  mentions?: string[];
+}
+
+/** An org user offered in the people-pickers (start a DM, add coworkers). */
+export interface OrgUserVM {
+  email: string;
+  name: string;
+}
+
+/**
+ * One row in the Threads view (§5 Phase 3): a thread parent the signed-in user participates in —
+ * authored, replied to, or was @-mentioned in — with just enough to render a snippet + reply count
+ * and open the thread panel. Serialized (ISO `lastReplyAt`) so the client never re-computes locale.
+ */
+export interface ThreadSummaryVM {
+  /** The parent message id — opening this row opens the thread panel for it. */
+  parentId: string;
+  /** The conversation the thread lives in (needed to authorize + scope the panel + route). */
+  conversationId: string;
+  /** Display label for the host conversation (channel name, or the DM/channel kind fallback). */
+  conversationTitle: string;
+  conversationKind: 'channel' | 'dm';
+  /** Friendly name of the parent message's author. */
+  senderName: string;
+  /** A short, plain-text preview of the parent message body. */
+  snippet: string;
+  /** Number of replies under the parent. */
+  replyCount: number;
+  /** ISO timestamp of the last reply (or the parent's own createdAt when not yet bumped). */
+  lastReplyAt: string;
+}

@@ -57,7 +57,13 @@ export function parseRRule(line: string): RecurrenceRule {
     interval: parts.has('INTERVAL') ? Math.max(1, Number(parts.get('INTERVAL'))) : 1,
   };
   if (parts.has('COUNT')) rule.count = Number(parts.get('COUNT'));
-  if (parts.has('UNTIL')) rule.until = parseICalDate(parts.get('UNTIL')!);
+  if (parts.has('UNTIL')) {
+    const raw = parts.get('UNTIL')!;
+    const at = parseICalDate(raw);
+    // A date-only UNTIL (YYYYMMDD, no time) is inclusive of the whole day per RFC 5545 — extend it to
+    // end-of-day so the final day's occurrences are retained (a bare date would otherwise cut at 00:00Z).
+    rule.until = raw.includes('T') ? at : new Date(at.getTime() + 86_400_000 - 1_000);
+  }
   if (parts.has('BYDAY')) {
     rule.byDay = parts
       .get('BYDAY')!
