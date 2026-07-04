@@ -53,6 +53,30 @@ export interface ConversationVM {
    * under its section, not in the default Channels/DMs group.
    */
   sectionId?: string;
+  /**
+   * Ids of messages pinned to this conversation (§4.1); drives the header pin count. Optional/absent =
+   * none (the server page always supplies it; older callers/tests default to empty).
+   */
+  pinnedMessageIds?: string[];
+  /** Conversation-scoped bookmark chips shown in the header bar (§4.3). Optional/absent = none. */
+  bookmarks?: BookmarkVM[];
+}
+
+/** A conversation-scoped bookmark chip, serialized for the header bar (§4.3). */
+export interface BookmarkVM {
+  id: string;
+  url: string;
+  /** Display label; resolved to the URL/host fallback server-side so it is always present. */
+  label: string;
+}
+
+/** A "forwarded from" attribution on a message (§4.2), serialized for the row's quote card. */
+export interface ForwardedFromVM {
+  messageId: string;
+  conversationId: string;
+  senderEmail: string;
+  /** Friendly display name of the original sender, resolved server-side. */
+  senderName: string;
 }
 
 /**
@@ -90,6 +114,10 @@ export interface MessageVM {
   replyCount?: number;
   lastReplyAt?: string | null;
   mentions?: string[];
+  /** Whether this message is pinned to its conversation (§4.1); drives the Pin/Unpin toggle + label. */
+  pinned?: boolean;
+  /** Present when this message was created by forwarding another (§4.2); renders the quote card. */
+  forwardedFrom?: ForwardedFromVM | null;
 }
 
 /** An org user offered in the people-pickers (start a DM, add coworkers). */

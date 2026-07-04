@@ -13,6 +13,7 @@ import {
   parseMentions,
   normalizeSidebarSection,
   validateSectionName,
+  sanitizeBookmarkUrl,
   MAX_SECTION_NAME_LEN,
   FileChatRepo,
   InProcessChatRealtime,
@@ -781,5 +782,231 @@ describe('chat / sidebar sections (custom, per-user)', () => {
     const listed = await reopened.listSidebarSections('me@acme.com');
     expect(listed).toHaveLength(1);
     expect(listed[0]).toMatchObject({ name: 'Team', collapsed: true, userEmail: 'me@acme.com' });
+  });
+});
+
+describe('chat / pins (conversation-shared, §4.1)', () => {
+  it('normalizeConversation defaults pinnedMessageIds to [] (legacy row loads unchanged)', () => {
+    const legacy: Conversation = {
+      id: 'channel:general',
+      kind: 'channel',
+      name: 'general',
+      memberEmails: [],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    expect(normalizeConversation(legacy).pinnedMessageIds).toEqual([]);
+  });
+
+  it('pins a message (any member, not author-only) and lists it; re-pin is idempotent', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('general', 'author@acme.com');
+    const m = await service.sendMessage(chan.id, 'author@acme.com', 'pin me');
+    // A DIFFERENT member (not the author) may pin — canSee, not author-gated.
+    const updated = await service.pinMessage(chan.id, m.id, 'reader@acme.com');
+    expect(updated.pinnedMessageIds).toEqual([m.id]);
+    // Re-pinning the same id is a dedup no-op.
+    const again = await service.pinMessage(chan.id, m.id, 'reader@acme.com');
+    expect(again.pinnedMessageIds).toEqual([m.id]);
+    const pinned = await service.listPinnedMessages(chan.id);
+    expect(pinned.map((p) => p.id)).toEqual([m.id]);
+  });
+
+  it('unpin removes the id and is idempotent for an already-unpinned message', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('general', 'me@acme.com');
+    const m = await service.sendMessage(chan.id, 'me@acme.com', 'x');
+    await service.pinMessage(chan.id, m.id, 'me@acme.com');
+    const unpinned = await service.unpinMessage(chan.id, m.id, 'me@acme.com');
+    expect(unpinned.pinnedMessageIds).toEqual([]);
+    // Unpinning again is a no-op.
+    expect((await service.unpinMessage(chan.id, m.id, 'me@acme.com')).pinnedMessageIds).toEqual([]);
+  });
+
+  it('a non-member cannot pin into a private DM (canSee gate)', async () => {
+    const { service } = createChat();
+    const dm = await service.ensureDm('a@acme.com', 'b@acme.com');
+    const m = await service.sendMessage(dm.id, 'a@acme.com', 'private');
+    await expect(service.pinMessage(dm.id, m.id, 'intruder@acme.com')).rejects.toThrow();
+  });
+
+  it('pinMessage throws NotFound for an unknown message and refuses a deleted one', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('general', 'me@acme.com');
+    await expect(service.pinMessage(chan.id, 'ghost', 'me@acme.com')).rejects.toThrow();
+    const m = await service.sendMessage(chan.id, 'me@acme.com', 'bye');
+    await service.deleteMessage(m.id, 'me@acme.com');
+    await expect(service.pinMessage(chan.id, m.id, 'me@acme.com')).rejects.toThrow(/deleted/);
+  });
+
+  it('pinMessage publishes conversation.updated', async () => {
+    const { service } = createChat();
+    const events: ChatEventEnvelope[] = [];
+    const chan = await service.createChannel('general', 'me@acme.com');
+    const m = await service.sendMessage(chan.id, 'me@acme.com', 'x');
+    service.subscribe((e) => events.push(e));
+    await service.pinMessage(chan.id, m.id, 'me@acme.com');
+    expect(events.some((e) => e.type === 'conversation.updated')).toBe(true);
+  });
+});
+
+describe('chat / forwarding (§4.2)', () => {
+  it('normalizeMessage leaves forwardedFrom undefined for a legacy row', () => {
+    const legacy: ChatMessage = {
+      id: 'm1',
+      conversationId: 'c1',
+      senderEmail: 'me@acme.com',
+      body: 'hi',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    expect(normalizeMessage(legacy).forwardedFrom).toBeUndefined();
+  });
+
+  it('forwards a message into another conversation with a snapshot + optional note', async () => {
+    const { service } = createChat();
+    const src = await service.createChannel('general', 'author@acme.com');
+    const dst = await service.createChannel('random', 'author@acme.com');
+    const original = await service.sendMessage(src.id, 'author@acme.com', 'original body');
+
+    const forwarded = await service.forwardMessage(original.id, dst.id, 'me@acme.com', 'fyi');
+    expect(forwarded.conversationId).toBe(dst.id);
+    expect(forwarded.senderEmail).toBe('me@acme.com');
+    expect(forwarded.body).toBe('fyi');
+    expect(forwarded.forwardedFrom).toEqual({
+      messageId: original.id,
+      conversationId: src.id,
+      senderEmail: 'author@acme.com',
+    });
+  });
+
+  it('allows an empty note (the card is the payload)', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('general', 'me@acme.com');
+    const original = await service.sendMessage(chan.id, 'me@acme.com', 'body');
+    const forwarded = await service.forwardMessage(original.id, chan.id, 'me@acme.com');
+    expect(forwarded.body).toBe('');
+    expect(forwarded.forwardedFrom?.messageId).toBe(original.id);
+  });
+
+  it('rejects when the forwarder cannot see the SOURCE (private DM)', async () => {
+    const { service } = createChat();
+    const dm = await service.ensureDm('a@acme.com', 'b@acme.com');
+    const dst = await service.createChannel('general', 'a@acme.com');
+    const secret = await service.sendMessage(dm.id, 'a@acme.com', 'secret');
+    await expect(
+      service.forwardMessage(secret.id, dst.id, 'intruder@acme.com', 'peek'),
+    ).rejects.toThrow();
+  });
+
+  it('rejects when the forwarder cannot see the DESTINATION (private channel)', async () => {
+    const { service } = createChat();
+    const src = await service.createChannel('general', 'me@acme.com');
+    const original = await service.sendMessage(src.id, 'me@acme.com', 'hi');
+    const secret = await service.createChannel('secret', 'owner@acme.com', {
+      visibility: 'private',
+    });
+    await expect(service.forwardMessage(original.id, secret.id, 'me@acme.com')).rejects.toThrow();
+  });
+
+  it('refuses forwarding a deleted message', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('general', 'me@acme.com');
+    const m = await service.sendMessage(chan.id, 'me@acme.com', 'bye');
+    await service.deleteMessage(m.id, 'me@acme.com');
+    await expect(service.forwardMessage(m.id, chan.id, 'me@acme.com')).rejects.toThrow(/deleted/);
+  });
+
+  it('publishes message.created to the destination', async () => {
+    const { service } = createChat();
+    const src = await service.createChannel('general', 'me@acme.com');
+    const dst = await service.createChannel('random', 'me@acme.com');
+    const original = await service.sendMessage(src.id, 'me@acme.com', 'x');
+    const events: ChatEventEnvelope[] = [];
+    service.subscribe((e) => events.push(e));
+    await service.forwardMessage(original.id, dst.id, 'me@acme.com', 'note');
+    const created = events.find((e) => e.type === 'message.created');
+    expect(created?.conversationId).toBe(dst.id);
+  });
+});
+
+describe('chat / bookmarks (conversation-shared, §4.3)', () => {
+  it('sanitizeBookmarkUrl trims, https-prefixes a bare host, and rejects empty', () => {
+    expect(sanitizeBookmarkUrl('  https://a.com ')).toBe('https://a.com');
+    expect(sanitizeBookmarkUrl('acme.com/docs')).toBe('https://acme.com/docs');
+    expect(sanitizeBookmarkUrl('http://a.com')).toBe('http://a.com');
+    expect(sanitizeBookmarkUrl('   ')).toBeNull();
+    // A scheme already present is left as-is (the UI scheme guard rejects dangerous ones separately).
+    expect(sanitizeBookmarkUrl('mailto:a@b.com')).toBe('mailto:a@b.com');
+  });
+
+  it('normalizeConversation defaults bookmarks to [] (legacy row loads unchanged)', () => {
+    const legacy: Conversation = {
+      id: 'c1',
+      kind: 'channel',
+      name: 'general',
+      memberEmails: [],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    expect(normalizeConversation(legacy).bookmarks).toEqual([]);
+  });
+
+  it('adds a bookmark chip (label + normalized url) and lists it', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('general', 'me@acme.com');
+    const updated = await service.addBookmark(chan.id, '  Docs  ', 'acme.com/docs', 'me@acme.com');
+    expect(updated.bookmarks).toHaveLength(1);
+    expect(updated.bookmarks?.[0]).toMatchObject({ label: 'Docs', url: 'https://acme.com/docs' });
+    const listed = await service.listBookmarks(chan.id);
+    expect(listed.map((b) => b.label)).toEqual(['Docs']);
+  });
+
+  it('rejects an empty label or an empty url', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('general', 'me@acme.com');
+    await expect(
+      service.addBookmark(chan.id, '  ', 'https://a.com', 'me@acme.com'),
+    ).rejects.toThrow(/label/);
+    await expect(service.addBookmark(chan.id, 'Docs', '   ', 'me@acme.com')).rejects.toThrow(/url/);
+  });
+
+  it('removes a bookmark by id and is idempotent for an unknown id', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('general', 'me@acme.com');
+    const added = await service.addBookmark(chan.id, 'Docs', 'https://a.com', 'me@acme.com');
+    const id = added.bookmarks![0]!.id;
+    const removed = await service.removeBookmark(chan.id, id, 'me@acme.com');
+    expect(removed.bookmarks).toEqual([]);
+    // Removing again is a no-op.
+    expect((await service.removeBookmark(chan.id, id, 'me@acme.com')).bookmarks).toEqual([]);
+  });
+
+  it('a non-member cannot add a bookmark to a private DM (canSee gate)', async () => {
+    const { service } = createChat();
+    const dm = await service.ensureDm('a@acme.com', 'b@acme.com');
+    await expect(
+      service.addBookmark(dm.id, 'Docs', 'https://a.com', 'intruder@acme.com'),
+    ).rejects.toThrow();
+  });
+
+  it('addBookmark publishes conversation.updated', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('general', 'me@acme.com');
+    const events: ChatEventEnvelope[] = [];
+    service.subscribe((e) => events.push(e));
+    await service.addBookmark(chan.id, 'Docs', 'https://a.com', 'me@acme.com');
+    expect(events.some((e) => e.type === 'conversation.updated')).toBe(true);
+  });
+
+  it('bookmarks + pins survive a FileChatRepo restart (persisted on the conversation record)', async () => {
+    const dir = tmpDir();
+    const { service } = createChat({ repo: new FileChatRepo(dir) });
+    const chan = await service.createChannel('general', 'me@acme.com');
+    const m = await service.sendMessage(chan.id, 'me@acme.com', 'pin me');
+    await service.pinMessage(chan.id, m.id, 'me@acme.com');
+    await service.addBookmark(chan.id, 'Docs', 'https://a.com', 'me@acme.com');
+
+    const reopened = createChat({ repo: new FileChatRepo(dir) }).service;
+    const conv = await reopened.getConversation(chan.id);
+    expect(conv?.pinnedMessageIds).toEqual([m.id]);
+    expect(conv?.bookmarks?.[0]).toMatchObject({ label: 'Docs', url: 'https://a.com' });
   });
 });

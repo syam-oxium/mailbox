@@ -6,7 +6,9 @@ import {
   isPublic,
   normalizeEmail,
   sanitizeBody,
+  sanitizeBookmarkUrl,
   type Attachment,
+  type Bookmark,
   type ChannelVisibility,
   type Conversation,
   type ChatMessage,
@@ -827,6 +829,177 @@ export class ChatService {
     const forDelivery = (await this.deps.repo.getMessage(messageId)) ?? deleted;
     this.deps.realtime.publish(messageDeletedEvent(this.eventMeta(), forDelivery));
     return forDelivery;
+  }
+
+  // ── Pins (conversation-shared) ────────────────────────────────────────────────────────────────
+
+  /**
+   * Immutably patch a conversation's SHARED state (pins/bookmarks) and publish conversation.updated.
+   * Unlike `updateChannel`, this authorizes with `canSee` (any member) instead of `assertCanManage`
+   * and does NOT reject DMs — the pinned panel and the bookmarks bar both appear on DMs, whose two
+   * members are exactly the people who may mutate this shared state.
+   */
+  private async updateSharedConversation(
+    conversationId: string,
+    actorEmail: string,
+    patch: (c: Conversation) => Conversation,
+  ): Promise<Conversation> {
+    const conversation = await this.requireConversation(conversationId);
+    if (!canSee(conversation, actorEmail)) {
+      throw new PermissionDeniedError('not a member of this conversation');
+    }
+    const updated = patch(conversation);
+    await this.deps.repo.saveConversation(updated);
+    this.deps.realtime.publish(conversationUpdatedEvent(this.eventMeta(), updated));
+    return updated;
+  }
+
+  /**
+   * Pin a message to its conversation (§4.1). Channel-shared: the id is appended to the conversation's
+   * `pinnedMessageIds` (deduped), so a second client's header count updates via the published
+   * conversation.updated. Any member (`canSee`) may pin — not author-only. Refuses a deleted message.
+   */
+  async pinMessage(
+    conversationId: string,
+    messageId: string,
+    actorEmail: string,
+  ): Promise<Conversation> {
+    const message = await this.deps.repo.getMessage(messageId);
+    if (!message || message.conversationId !== conversationId) {
+      throw new NotFoundError(`message ${messageId} not found`);
+    }
+    if (message.deletedAt) throw new ValidationError('cannot pin a deleted message');
+    return this.updateSharedConversation(conversationId, actorEmail, (c) => {
+      const current = c.pinnedMessageIds ?? [];
+      if (current.includes(messageId)) return c; // idempotent — already pinned
+      return { ...c, pinnedMessageIds: [...current, messageId] };
+    });
+  }
+
+  /** Unpin a message from its conversation (§4.1). Idempotent; any member may unpin. */
+  async unpinMessage(
+    conversationId: string,
+    messageId: string,
+    actorEmail: string,
+  ): Promise<Conversation> {
+    return this.updateSharedConversation(conversationId, actorEmail, (c) => {
+      const current = c.pinnedMessageIds ?? [];
+      if (!current.includes(messageId)) return c; // idempotent — not pinned
+      return { ...c, pinnedMessageIds: current.filter((id) => id !== messageId) };
+    });
+  }
+
+  /**
+   * The pinned messages of a conversation (§4.1), oldest first, with any that no longer resolve (e.g.
+   * hard-removed) skipped. Deleted messages are excluded so the panel never lists a tombstone.
+   */
+  async listPinnedMessages(conversationId: string): Promise<ChatMessage[]> {
+    const conversation = await this.requireConversation(conversationId);
+    const ids = conversation.pinnedMessageIds ?? [];
+    const out: ChatMessage[] = [];
+    for (const id of ids) {
+      const message = await this.deps.repo.getMessage(id);
+      if (message && message.conversationId === conversationId && !message.deletedAt) {
+        out.push(message);
+      }
+    }
+    return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  }
+
+  // ── Forwarding ────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Forward a message into another conversation (§4.2). Mirrors `sendMessage` but: (1) reads the source
+   * and requires the forwarder to `canSee` the SOURCE conversation (can't reshare out of a DM/private
+   * channel they aren't in — the same guessable-id risk `sendMessage` guards); (2) authorizes the
+   * DESTINATION with `canSee` and rejects an archived one; (3) allows an EMPTY body — the forwarded
+   * card is the payload, so the optional `note` may be blank. Publishes message.created to the
+   * destination. Refuses forwarding a deleted message.
+   */
+  async forwardMessage(
+    messageId: string,
+    targetConversationId: string,
+    actorEmail: string,
+    note?: string,
+  ): Promise<ChatMessage> {
+    const source = await this.deps.repo.getMessage(messageId);
+    if (!source) throw new NotFoundError(`message ${messageId} not found`);
+    if (source.deletedAt) throw new ValidationError('cannot forward a deleted message');
+    const sourceConversation = await this.requireConversation(source.conversationId);
+    if (!canSee(sourceConversation, actorEmail)) {
+      throw new PermissionDeniedError('not a member of the source conversation');
+    }
+    const target = await this.requireConversation(targetConversationId);
+    if (!canSee(target, actorEmail)) {
+      throw new PermissionDeniedError('not a member of the destination conversation');
+    }
+    if (target.archivedAt) throw new ValidationError('this channel is archived');
+    const forwarded: ChatMessage = {
+      id: this.deps.ids.next('msg'),
+      conversationId: targetConversationId,
+      senderEmail: normalizeEmail(actorEmail),
+      // Empty body is valid for a forward (the card is the payload); no ValidationError here.
+      body: sanitizeBody(note ?? ''),
+      createdAt: this.deps.clock.now().toISOString(),
+      forwardedFrom: {
+        // Snapshot the IMMEDIATE source (render one level; do not deep-chain re-forwards).
+        messageId: source.id,
+        conversationId: source.conversationId,
+        senderEmail: normalizeEmail(source.senderEmail),
+      },
+    };
+    await this.deps.repo.saveMessage(forwarded);
+    this.deps.realtime.publish(messageCreatedEvent(this.eventMeta(), forwarded));
+    return forwarded;
+  }
+
+  // ── Bookmarks (conversation-shared) ───────────────────────────────────────────────────────────
+
+  /**
+   * Add a bookmark chip to a conversation (§4.3). Validates a non-empty label and a usable URL
+   * (`sanitizeBookmarkUrl`); the dangerous-scheme guard is applied by the caller (action layer) via
+   * the UI `isSafeLinkUrl`, which the domain does not depend on. Rejects an archived channel. Any
+   * member may add. Publishes conversation.updated so other members' bars refresh live.
+   */
+  async addBookmark(
+    conversationId: string,
+    label: string,
+    url: string,
+    actorEmail: string,
+  ): Promise<Conversation> {
+    const cleanLabel = (label ?? '').trim();
+    if (!cleanLabel) throw new ValidationError('a bookmark needs a label');
+    const cleanUrl = sanitizeBookmarkUrl(url);
+    if (!cleanUrl) throw new ValidationError('a bookmark needs a url');
+    const conversation = await this.requireConversation(conversationId);
+    if (conversation.archivedAt) throw new ValidationError('this channel is archived');
+    const bookmark: Bookmark = {
+      id: this.deps.ids.next('bookmark'),
+      url: cleanUrl,
+      label: cleanLabel,
+    };
+    return this.updateSharedConversation(conversationId, actorEmail, (c) => ({
+      ...c,
+      bookmarks: [...(c.bookmarks ?? []), bookmark],
+    }));
+  }
+
+  /** Remove a bookmark by id (§4.3). Idempotent no-op on an unknown id; any member may remove. */
+  async removeBookmark(
+    conversationId: string,
+    bookmarkId: string,
+    actorEmail: string,
+  ): Promise<Conversation> {
+    return this.updateSharedConversation(conversationId, actorEmail, (c) => ({
+      ...c,
+      bookmarks: (c.bookmarks ?? []).filter((b) => b.id !== bookmarkId),
+    }));
+  }
+
+  /** The conversation's bookmark chips (§4.3), in insertion order. */
+  async listBookmarks(conversationId: string): Promise<Bookmark[]> {
+    const conversation = await this.requireConversation(conversationId);
+    return conversation.bookmarks ?? [];
   }
 
   /** Seed the default '#general' channel if the workspace has none. Idempotent (fixed id). */

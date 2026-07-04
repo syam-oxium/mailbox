@@ -32,6 +32,12 @@ export interface StreamMessage {
   replyCount?: number;
   lastReplyAt?: string | null;
   mentions?: string[];
+  /** Snapshot of a forwarded message's source (§4.2), so a live inbound forward renders its card. */
+  forwardedFrom?: {
+    messageId: string;
+    conversationId: string;
+    senderEmail: string;
+  } | null;
 }
 
 /** A raw conversation as it rides inside a `conversation.updated` envelope payload. */

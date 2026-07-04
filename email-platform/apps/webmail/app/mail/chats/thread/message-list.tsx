@@ -27,6 +27,9 @@ export function MessageList({
   onEdit,
   onDelete,
   onOpenThread,
+  onPin,
+  onUnpin,
+  onForward,
 }: MessageListProps) {
   const endRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -59,6 +62,9 @@ export function MessageList({
                 onEdit={(body, opts) => onEdit(message.id, body, opts)}
                 onDelete={() => onDelete(message.id)}
                 onOpenThread={() => onOpenThread(message.id)}
+                onPin={() => onPin?.(message.id)}
+                onUnpin={() => onUnpin?.(message.id)}
+                onForward={() => onForward?.(message)}
               />
             </li>
           );

@@ -59,9 +59,26 @@ function toConversationVM(
     unread: summary?.unread ?? 0,
     mentions: summary?.mentions ?? 0,
     createdAt: conversation.createdAt,
+    // Fold the channel-shared pinned ids + bookmark chips onto the VM (§4.1/§4.3). Bookmark labels
+    // fall back to the URL/host server-side so the client always has something to render.
+    pinnedMessageIds: conversation.pinnedMessageIds ?? [],
+    bookmarks: (conversation.bookmarks ?? []).map((b) => ({
+      id: b.id,
+      url: b.url,
+      label: b.label?.trim() || bookmarkLabelFallback(b.url),
+    })),
     // Fold the per-user custom-section membership onto the VM (undefined = default group).
     ...(state?.sectionId ? { sectionId: state.sectionId } : {}),
   };
+}
+
+/** A display label for a bookmark with no explicit name: its host, else the raw URL. */
+function bookmarkLabelFallback(url: string): string {
+  try {
+    return new URL(url).host || url;
+  } catch {
+    return url;
+  }
 }
 
 /** Aggregate a message's `reactions` map into `{ emoji, count, mine }[]` for the client. */
@@ -76,7 +93,7 @@ function toReactions(message: ChatMessage, me: string): MessageVM['reactions'] {
     .filter((r) => r.count > 0);
 }
 
-function toMessageVM(message: ChatMessage, me: string): MessageVM {
+function toMessageVM(message: ChatMessage, me: string, pinnedIds: Set<string>): MessageVM {
   return {
     id: message.id,
     conversationId: message.conversationId,
@@ -95,6 +112,16 @@ function toMessageVM(message: ChatMessage, me: string): MessageVM {
     replyCount: message.replyCount ?? 0,
     lastReplyAt: message.lastReplyAt ?? null,
     mentions: message.mentions ?? [],
+    // Fold the channel-shared pin state (§4.1) + forward attribution (§4.2) onto the row.
+    pinned: pinnedIds.has(message.id),
+    forwardedFrom: message.forwardedFrom
+      ? {
+          messageId: message.forwardedFrom.messageId,
+          conversationId: message.forwardedFrom.conversationId,
+          senderEmail: message.forwardedFrom.senderEmail,
+          senderName: displayName(message.forwardedFrom.senderEmail),
+        }
+      : null,
   };
 }
 
@@ -175,9 +202,11 @@ export default async function ChatsPage({ searchParams }: { searchParams?: { c?:
   // Default to the first channel (e.g. #general); fall back to the first conversation of any kind.
   const active = (activeId ? vms.find((c) => c.id === activeId) : undefined) ?? null;
 
+  // The active conversation's pinned set (§4.1) marks each row's Pin/Unpin toggle server-side.
+  const activePinnedIds = new Set(active?.pinnedMessageIds ?? []);
   const messages: MessageVM[] = active
     ? (await platform.chat.listMessages(active.id, THREAD_LIMIT, { topLevelOnly: true })).map((m) =>
-        toMessageVM(m, me),
+        toMessageVM(m, me, activePinnedIds),
       )
     : [];
 

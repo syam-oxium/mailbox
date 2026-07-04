@@ -2,24 +2,42 @@
 
 import { forwardRef, useState } from 'react';
 import { cn, Popover, PopoverTrigger, PopoverContent } from '@email-platform/ui';
-import { SmilePlus, MessageSquare, Pencil, Trash2 } from 'lucide-react';
+import { SmilePlus, MessageSquare, Pencil, Trash2, Pin, PinOff, Forward } from 'lucide-react';
 import { EmojiPicker } from './emoji-picker';
 
 export interface MessageActionsProps {
   /** Whether the signed-in user authored this message (gates edit/delete). */
   mine: boolean;
+  /** Whether this message is pinned to its conversation (§4.1); flips Pin ⇄ Unpin. Any viewer may toggle. */
+  pinned: boolean;
   onReact: (emoji: string) => void;
   onReply: () => void;
   onEdit: () => void;
   onDelete: () => void;
+  /** Pin to / unpin from the channel (§4.1); NOT author-gated — any viewer who can see it may toggle. */
+  onPin: () => void;
+  onUnpin: () => void;
+  /** Open the forward dialog for this message (§4.2). */
+  onForward: () => void;
 }
 
 /**
  * The floating action bar shown on message hover (top-right). React opens the shared
- * {@link EmojiPicker}; reply opens the thread panel; edit/delete are only rendered for the author.
- * Delete requires a two-step confirm so an irreversible action never fires on a single click.
+ * {@link EmojiPicker}; reply opens the thread panel; Pin/Unpin (any viewer) and Forward are new
+ * (§4.1/§4.2); edit/delete are only rendered for the author. Delete requires a two-step confirm so an
+ * irreversible action never fires on a single click.
  */
-export function MessageActions({ mine, onReact, onReply, onEdit, onDelete }: MessageActionsProps) {
+export function MessageActions({
+  mine,
+  pinned,
+  onReact,
+  onReply,
+  onEdit,
+  onDelete,
+  onPin,
+  onUnpin,
+  onForward,
+}: MessageActionsProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
 
@@ -59,6 +77,21 @@ export function MessageActions({ mine, onReact, onReply, onEdit, onDelete }: Mes
 
       <ActionButton label="Reply in thread" onClick={onReply}>
         <MessageSquare className="size-4" aria-hidden="true" />
+      </ActionButton>
+
+      {/* Pin/Unpin is available to ANY viewer who can see the conversation — not author-gated. */}
+      {pinned ? (
+        <ActionButton label="Unpin from channel" onClick={onUnpin}>
+          <PinOff className="size-4" aria-hidden="true" />
+        </ActionButton>
+      ) : (
+        <ActionButton label="Pin to channel" onClick={onPin}>
+          <Pin className="size-4" aria-hidden="true" />
+        </ActionButton>
+      )}
+
+      <ActionButton label="Forward message" onClick={onForward}>
+        <Forward className="size-4" aria-hidden="true" />
       </ActionButton>
 
       {mine && (

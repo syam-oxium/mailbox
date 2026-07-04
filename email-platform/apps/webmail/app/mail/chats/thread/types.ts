@@ -16,6 +16,18 @@ export interface ReactionVM {
 }
 
 /**
+ * A "forwarded from" attribution on a message (§4.2). A SNAPSHOT of the original's source so the quote
+ * card renders even when the original is later edited/deleted, or the viewer cannot see the source.
+ */
+export interface ForwardedFromVM {
+  messageId: string;
+  conversationId: string;
+  senderEmail: string;
+  /** Friendly display name of the original sender, resolved server-side. */
+  senderName: string;
+}
+
+/**
  * One message in the active thread, serialized (ISO timestamps) from the server. A superset of the
  * shell's original inline `MessageVM` — reactions, edit/delete tombstones, and thread metadata are
  * optional so a plain channel message (no reactions, not edited) is still a valid value.
@@ -50,6 +62,10 @@ export interface MessageVM {
   lastReplyAt?: string | null;
   /** Emails @-mentioned in the body, used to emphasise mentions when rendering. */
   mentions?: string[];
+  /** Whether this message is pinned to its conversation (§4.1); toggles the Pin/Unpin control. */
+  pinned?: boolean;
+  /** Present when this message was forwarded from another (§4.2); renders the quote card + attribution. */
+  forwardedFrom?: ForwardedFromVM | null;
 }
 
 /** The signed-in user, passed down so rows can label/align "my" messages. */
@@ -69,6 +85,19 @@ export interface MessageListProps {
   onEdit: (messageId: string, body: string, opts?: { format?: ComposerFormat }) => void;
   onDelete: (messageId: string) => void;
   onOpenThread: (messageId: string) => void;
+  /** Pin/unpin a message to its conversation (§4.1); the row toggles on the message's `pinned` flag. */
+  onPin?: (messageId: string) => void;
+  onUnpin?: (messageId: string) => void;
+  /** Bubble a message up so the shell can open the forward dialog (§4.2). */
+  onForward?: (message: MessageVM) => void;
+}
+
+/** A destination offered in the forward dialog (§4.2): a channel or DM the signed-in user can post to. */
+export interface ForwardTargetVM {
+  id: string;
+  kind: 'channel' | 'dm';
+  /** Display label (channel name without '#', or the DM peer's name). */
+  title: string;
 }
 
 /**

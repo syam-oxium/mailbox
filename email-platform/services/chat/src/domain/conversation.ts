@@ -20,6 +20,18 @@ export type ChannelVisibility = 'public' | 'private';
  */
 export type MessageFormat = 'text' | 'html';
 
+/**
+ * A conversation-scoped link shortcut ("bookmark") rendered as a chip in the header's bookmarks bar
+ * (§4.3). Shared state — every member who can see the conversation sees the same chips. `url` is
+ * validated through the same scheme guard as message links (`isSafeLinkUrl`, reused from the UI
+ * package by the action layer). `label` falls back to the URL/host for display when omitted.
+ */
+export interface Bookmark {
+  id: string;
+  url: string;
+  label?: string;
+}
+
 export interface Conversation {
   id: string;
   kind: ConversationKind;
@@ -39,6 +51,14 @@ export interface Conversation {
   createdBy?: string;
   /** ISO time the channel was archived; `null`/absent = active. */
   archivedAt?: string | null;
+  /**
+   * Ids of messages pinned to THIS conversation (§4.1). Pinning is channel-shared (not per-message,
+   * not per-user), so the header can surface a count + a panel listing them; the pinned message still
+   * lives in the timeline. `undefined`/absent = nothing pinned (defaulted to `[]` on read).
+   */
+  pinnedMessageIds?: string[];
+  /** Conversation-scoped bookmark chips (§4.3). `undefined`/absent = none (defaulted to `[]` on read). */
+  bookmarks?: Bookmark[];
 }
 
 /**
@@ -84,6 +104,20 @@ export interface ChatMessage {
   /** Normalized emails plus the 'channel'/'here' sentinels. */
   mentions?: string[];
   attachments?: Attachment[];
+  /**
+   * Set when this message was created by forwarding another message (§4.2). A SNAPSHOT of the source
+   * (id/conversation/sender) so the "Forwarded from" attribution renders even if the original is later
+   * edited/deleted and without leaking a source the destination viewer cannot `canSee`. `undefined`/
+   * absent = an ordinary message (defaulted to `undefined` on read).
+   */
+  forwardedFrom?: ForwardedFrom;
+}
+
+/** A snapshot of the source of a forwarded message (§4.2). */
+export interface ForwardedFrom {
+  messageId: string;
+  conversationId: string;
+  senderEmail: string;
 }
 
 /** Per-user notification preference for a single conversation. */
@@ -132,6 +166,23 @@ export function sanitizeBody(body: string): string {
 }
 
 /**
+ * Validate/normalize a bookmark URL (§4.3) at the domain boundary. Trims, prefixes `https://` when a
+ * scheme is omitted (so "acme.com" becomes a real link), and rejects an empty value. The dangerous-
+ * scheme guard (`javascript:`/`vbscript:`/`data:`) lives in the UI package's `isSafeLinkUrl` and is
+ * applied by the caller (the action layer, which already imports it for message links) — the domain
+ * stays free of that dependency. Returns the cleaned URL, or `null` when there is nothing usable.
+ */
+export function sanitizeBookmarkUrl(url: string): string | null {
+  const trimmed = (url ?? '').trim();
+  if (!trimmed) return null;
+  // A bare host/path with no scheme is upgraded to https so the chip links out cleanly.
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !trimmed.startsWith('//')) {
+    return `https://${trimmed}`;
+  }
+  return trimmed;
+}
+
+/**
  * Whether `conversation` is a public channel. A channel with `visibility === undefined` is treated
  * as public, which preserves the legacy "empty members = whole workspace" semantics: a legacy
  * #general row (no visibility key) stays visible to everyone. DMs are never public.
@@ -170,6 +221,8 @@ export function normalizeConversation(raw: Conversation): Conversation {
     ...raw,
     visibility: raw.visibility ?? (raw.kind === 'channel' ? 'public' : 'private'),
     archivedAt: raw.archivedAt ?? null,
+    pinnedMessageIds: raw.pinnedMessageIds ?? [],
+    bookmarks: raw.bookmarks ?? [],
   };
 }
 

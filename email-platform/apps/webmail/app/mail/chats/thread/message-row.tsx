@@ -10,7 +10,7 @@ import {
   sanitizeEmailHtml,
   chatHtmlToMarkdown,
 } from '@email-platform/ui';
-import { MessageSquare } from 'lucide-react';
+import { MessageSquare, Pin, Forward } from 'lucide-react';
 import { avatarClass, formatListTime } from '@app/lib/ui-helpers';
 import { PresenceDot } from '../presence-dot';
 import { MessageActions } from './message-actions';
@@ -28,6 +28,11 @@ export interface MessageRowProps {
   onEdit: (body: string, opts?: { format?: ComposerFormat }) => void;
   onDelete: () => void;
   onOpenThread: () => void;
+  /** Pin/unpin this message to its conversation (§4.1); the action bar toggles on `message.pinned`. */
+  onPin?: () => void;
+  onUnpin?: () => void;
+  /** Open the forward dialog for this message (§4.2). */
+  onForward?: () => void;
 }
 
 /** 1–2 letter initials for an avatar fallback from a name or email. */
@@ -106,6 +111,9 @@ export function MessageRow({
   onEdit,
   onDelete,
   onOpenThread,
+  onPin,
+  onUnpin,
+  onForward,
 }: MessageRowProps) {
   // The inline-edit textarea works in the composer's MARKDOWN, so a formatted (html) message seeds its
   // draft from the reverse-converted source — editing then round-trips back through the send transform
@@ -128,7 +136,10 @@ export function MessageRow({
   };
 
   return (
-    <div className="group relative flex items-start gap-3 rounded-md px-2 py-1 hover:bg-sidebar-accent/40">
+    <div
+      id={`msg-${message.id}`}
+      className="group relative flex items-start gap-3 rounded-md px-2 py-1 hover:bg-sidebar-accent/40"
+    >
       <div className="w-8 shrink-0">
         {showHeader ? (
           <span className="relative inline-block">
@@ -158,11 +169,30 @@ export function MessageRow({
       </div>
 
       <div className="min-w-0 flex-1">
+        {/* Pinned label above the header (§4.1): renders for everyone once the message is pinned. */}
+        {message.pinned && !deleted && (
+          <p className="mb-0.5 flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+            <Pin className="size-3" aria-hidden="true" />
+            Pinned to this conversation
+          </p>
+        )}
+
         {showHeader && (
           <p className="flex items-baseline gap-2">
             <span className="text-sm font-semibold">{senderLabel}</span>
             <span className="text-xs text-muted-foreground">
               {formatListTime(message.createdAt)}
+            </span>
+          </p>
+        )}
+
+        {/* Forwarded-from attribution (§4.2): a quote card rendered from the snapshot, above the note. */}
+        {message.forwardedFrom && !deleted && (
+          <p className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
+            <Forward className="size-3" aria-hidden="true" />
+            Forwarded from{' '}
+            <span className="font-medium text-foreground">
+              {message.forwardedFrom.senderName || message.forwardedFrom.senderEmail}
             </span>
           </p>
         )}
@@ -244,6 +274,7 @@ export function MessageRow({
         <div className="absolute right-2 top-0 -translate-y-1/2 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
           <MessageActions
             mine={message.mine}
+            pinned={Boolean(message.pinned)}
             onReact={onReact}
             onReply={onOpenThread}
             onEdit={() => {
@@ -251,6 +282,9 @@ export function MessageRow({
               setEditing(true);
             }}
             onDelete={onDelete}
+            onPin={() => onPin?.()}
+            onUnpin={() => onUnpin?.()}
+            onForward={() => onForward?.()}
           />
         </div>
       )}

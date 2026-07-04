@@ -13,7 +13,7 @@ import {
   type NotificationPref,
   type RosterEntry,
 } from '@email-platform/chat';
-import { sanitizeEmailHtml, chatMarkdownToHtml } from '@email-platform/ui';
+import { sanitizeEmailHtml, chatMarkdownToHtml, isSafeLinkUrl } from '@email-platform/ui';
 import { displayName } from '@app/lib/ui-helpers';
 import type { MessageVM, ThreadSummaryVM } from './view-models';
 
@@ -188,6 +188,126 @@ export async function deleteMessage(messageId: string): Promise<{ ok: boolean; m
   }
 }
 
+// ── Pins (§4.1 — conversation-shared) ──────────────────────────────────────────────────────────
+
+/** Pin a message to its conversation for everyone who can see it (any member; publishes updated). */
+export async function pinMessageAction(
+  conversationId: string,
+  messageId: string,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.pinMessage(conversationId, messageId, platform.owner);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/** Unpin a message from its conversation (any member; idempotent; publishes conversation.updated). */
+export async function unpinMessageAction(
+  conversationId: string,
+  messageId: string,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.unpinMessage(conversationId, messageId, platform.owner);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/**
+ * Read a conversation's pinned messages for the pinned-items panel (§4.1). Authorizes via `canSee` on
+ * the conversation — a caller who cannot see it gets `ok:false` rather than any pinned content.
+ * Read-only; no revalidation. Each message is serialized to `MessageVM` (all marked `pinned: true`).
+ */
+export async function listPinnedAction(
+  conversationId: string,
+): Promise<{ ok: boolean; pinned?: MessageVM[]; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    const me = platform.owner;
+    const conversation = await platform.chat.getConversation(conversationId);
+    if (!conversation || !canSee(conversation, me)) {
+      return { ok: false, message: 'You cannot view these pins.' };
+    }
+    const pinnedIds = new Set(conversation.pinnedMessageIds ?? []);
+    const pinned = await platform.chat.listPinnedMessages(conversationId);
+    return { ok: true, pinned: pinned.map((m) => toMessageVM(m, me, pinnedIds)) };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+// ── Forwarding (§4.2) ────────────────────────────────────────────────────────────────────────
+
+/**
+ * Forward a message into another conversation as the signed-in user, with an optional note as the new
+ * message's body (empty is allowed — the quote card is the payload). The forwarder must be able to see
+ * BOTH the source and the destination (enforced in the service). Returns the new message id.
+ */
+export async function forwardMessageAction(
+  messageId: string,
+  targetConversationId: string,
+  note?: string,
+): Promise<{ ok: boolean; id?: string; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    const forwarded = await platform.chat.forwardMessage(
+      messageId,
+      targetConversationId,
+      platform.owner,
+      note,
+    );
+    revalidateChats();
+    return { ok: true, id: forwarded.id };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+// ── Bookmarks (§4.3 — conversation-shared) ─────────────────────────────────────────────────────
+
+/**
+ * Add a bookmark chip to a conversation. The URL is guarded at THIS trust boundary against dangerous
+ * schemes (`javascript:`/`vbscript:`/`data:`) via the shared `isSafeLinkUrl` — the same guard message
+ * links use — before the service normalizes/persists it. Any member may add; publishes updated.
+ */
+export async function addBookmarkAction(
+  conversationId: string,
+  label: string,
+  url: string,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    if (!isSafeLinkUrl(url)) return { ok: false, message: 'That link is not allowed.' };
+    await platform.chat.addBookmark(conversationId, label, url, platform.owner);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/** Remove a bookmark from a conversation by id (any member; idempotent; publishes updated). */
+export async function removeBookmarkAction(
+  conversationId: string,
+  bookmarkId: string,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.removeBookmark(conversationId, bookmarkId, platform.owner);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
 // ── Threads ──────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -225,8 +345,13 @@ function reactionsFor(message: ChatMessage, me: string): MessageVM['reactions'] 
     .filter((r) => r.count > 0);
 }
 
-/** Serialize a domain `ChatMessage` into the client `MessageVM` for the signed-in user. */
-function toMessageVM(message: ChatMessage, me: string): MessageVM {
+/**
+ * Serialize a domain `ChatMessage` into the client `MessageVM` for the signed-in user. `pinnedIds` (a
+ * conversation's `pinnedMessageIds`) sets the row's pin flag; when omitted the message reads as
+ * unpinned (thread replies aren't surfaced in the pin panel). `forwardedFrom` carries a resolved
+ * original-sender name for the quote card.
+ */
+function toMessageVM(message: ChatMessage, me: string, pinnedIds?: Set<string>): MessageVM {
   const meNorm = normalizeEmail(me);
   return {
     id: message.id,
@@ -244,6 +369,15 @@ function toMessageVM(message: ChatMessage, me: string): MessageVM {
     replyCount: message.replyCount ?? 0,
     lastReplyAt: message.lastReplyAt ?? null,
     mentions: message.mentions ?? [],
+    pinned: pinnedIds?.has(message.id) ?? false,
+    forwardedFrom: message.forwardedFrom
+      ? {
+          messageId: message.forwardedFrom.messageId,
+          conversationId: message.forwardedFrom.conversationId,
+          senderEmail: message.forwardedFrom.senderEmail,
+          senderName: displayName(message.forwardedFrom.senderEmail),
+        }
+      : null,
   };
 }
 
@@ -264,8 +398,9 @@ export async function listThreadAction(
     if (!conversation || !canSee(conversation, me)) {
       return { ok: false, message: 'You cannot view this thread.' };
     }
+    const pinnedIds = new Set(conversation.pinnedMessageIds ?? []);
     const replies = await platform.chat.listThread(parentId);
-    return { ok: true, replies: replies.map((r) => toMessageVM(r, me)) };
+    return { ok: true, replies: replies.map((r) => toMessageVM(r, me, pinnedIds)) };
   } catch (error: unknown) {
     return { ok: false, message: getErrorMessage(error) };
   }

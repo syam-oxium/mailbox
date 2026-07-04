@@ -12,6 +12,7 @@ import { PresenceDot } from '../presence-dot';
 import { ChannelSettingsModal } from './channel-settings-modal';
 import { AddCoworkersModal } from './add-coworkers-modal';
 import { NotificationMenu } from './notification-menu';
+import { PinnedPanel } from './pinned-panel';
 
 /** 1–2 letter initials for an avatar fallback from a name or email. */
 function initialsOf(seed: string): string {
@@ -37,6 +38,8 @@ export interface ChannelHeaderProps {
    * label under the DM name; undefined = unknown (no dot). Ignored for channels.
    */
   peerOnline?: boolean;
+  /** Jump to a pinned message in the timeline (§4.1); the shell scrolls its row into view. */
+  onJumpToMessage?: (messageId: string) => void;
 }
 
 /**
@@ -52,6 +55,7 @@ export function ChannelHeader({
   canRequestNotifyPermission = false,
   onRequestNotifyPermission = () => {},
   peerOnline,
+  onJumpToMessage = () => {},
 }: ChannelHeaderProps) {
   const router = useRouter();
   const isChannel = conversation.kind === 'channel';
@@ -194,6 +198,14 @@ export function ChannelHeader({
         >
           {joining ? 'Joining…' : 'Join'}
         </Button>
+      )}
+
+      {(conversation.pinnedMessageIds?.length ?? 0) > 0 && (
+        <PinnedPanel
+          conversationId={conversation.id}
+          count={conversation.pinnedMessageIds?.length ?? 0}
+          onJumpToMessage={onJumpToMessage}
+        />
       )}
 
       <NotificationMenu

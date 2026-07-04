@@ -4,11 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { WorkspaceSidebar } from './sidebar/workspace-sidebar';
 import { ChannelHeader } from './header/channel-header';
+import { BookmarksBar } from './header/bookmarks-bar';
 import { MessageList } from './thread/message-list';
 import { ChannelIntro } from './thread/channel-intro';
 import { Composer } from './thread/composer';
 import { ThreadPanel } from './thread/thread-panel';
 import { ThreadsView } from './thread/threads-view';
+import { ForwardMessageModal } from './thread/forward-message-modal';
+import type { ForwardTargetVM } from './thread/types';
 import {
   useChatSocket,
   type StreamMessage,
@@ -30,6 +33,9 @@ import {
   heartbeatAction,
   moveConversationToSectionAction,
   setSectionCollapsedAction,
+  pinMessageAction,
+  unpinMessageAction,
+  forwardMessageAction,
 } from './actions';
 import type {
   ChatsMe,
@@ -256,6 +262,18 @@ export function ChatsView({
       threadParentId: msg.threadParentId ?? null,
       replyCount: msg.replyCount ?? 0,
       mentions: msg.mentions ?? [],
+      // A live inbound forward carries its snapshot in the stream payload; resolve the sender name so
+      // the "Forwarded from" card renders without a refresh. A freshly created message is never pinned.
+      forwardedFrom: msg.forwardedFrom
+        ? {
+            messageId: msg.forwardedFrom.messageId,
+            conversationId: msg.forwardedFrom.conversationId,
+            senderEmail: msg.forwardedFrom.senderEmail,
+            senderName:
+              nameByEmail.get(msg.forwardedFrom.senderEmail.toLowerCase()) ??
+              msg.forwardedFrom.senderEmail,
+          }
+        : null,
     }),
     [me.email, nameByEmail],
   );
@@ -462,6 +480,60 @@ export function ChatsView({
     [router],
   );
 
+  // Pin/unpin a message to its conversation (§4.1). Optimistically flip the row's `pinned` flag, then
+  // persist; a failure refreshes to reconcile. The header pin count re-renders after `router.refresh`
+  // (server-rendered from the conversation VM) on the conversation.updated event / revalidation.
+  const onPin = useCallback(
+    async (messageId: string) => {
+      if (!activeId) return;
+      setThread((prev) => prev.map((m) => (m.id === messageId ? { ...m, pinned: true } : m)));
+      const result = await pinMessageAction(activeId, messageId);
+      if (result.ok) router.refresh();
+      else setThread((prev) => prev.map((m) => (m.id === messageId ? { ...m, pinned: false } : m)));
+    },
+    [activeId, router],
+  );
+
+  const onUnpin = useCallback(
+    async (messageId: string) => {
+      if (!activeId) return;
+      setThread((prev) => prev.map((m) => (m.id === messageId ? { ...m, pinned: false } : m)));
+      const result = await unpinMessageAction(activeId, messageId);
+      if (result.ok) router.refresh();
+      else setThread((prev) => prev.map((m) => (m.id === messageId ? { ...m, pinned: true } : m)));
+    },
+    [activeId, router],
+  );
+
+  // The message pending forwarding (§4.2); non-null opens the forward dialog.
+  const [forwardTarget, setForwardTarget] = useState<MessageVM | null>(null);
+  const onForward = useCallback((message: MessageVM) => setForwardTarget(message), []);
+
+  // Destinations offered in the forward dialog: every channel/DM the signed-in user can see.
+  const forwardTargets = useMemo<ForwardTargetVM[]>(
+    () => conversations.map((c) => ({ id: c.id, kind: c.kind, title: c.title })),
+    [conversations],
+  );
+
+  const doForward = useCallback(
+    async (messageId: string, targetConversationId: string, note: string) => {
+      const result = await forwardMessageAction(messageId, targetConversationId, note || undefined);
+      if (result.ok) {
+        // Navigate to the destination so the forwarder sees the new card (Slack behaviour).
+        router.push(`/mail/chats?c=${encodeURIComponent(targetConversationId)}`);
+      }
+      return result;
+    },
+    [router],
+  );
+
+  // Jump to a pinned message: scroll its row (id `msg-<id>`) into view. The row is already server-
+  // rendered in the active timeline, so this is a pure DOM scroll — no fetch.
+  const onJumpToMessage = useCallback((messageId: string) => {
+    const el = document.getElementById(`msg-${messageId}`);
+    el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, []);
+
   // Open the right-docked thread panel for a message in the CURRENT conversation. Resolves the full
   // parent VM from the loaded thread; the panel fetches the replies itself.
   const onOpenThread = useCallback(
@@ -571,7 +643,9 @@ export function ChatsView({
                 peerOnline={
                   active.kind === 'dm' && active.peerEmail ? isOnline(active.peerEmail) : undefined
                 }
+                onJumpToMessage={onJumpToMessage}
               />
+              <BookmarksBar conversationId={active.id} bookmarks={active.bookmarks ?? []} />
               <div className="min-h-0 flex-1 overflow-auto px-4 py-5 md:px-6 scrollbar-soft">
                 <ChannelIntro
                   conversation={active}
@@ -586,6 +660,9 @@ export function ChatsView({
                     onEdit={(id, body, opts) => void onEdit(id, body, opts)}
                     onDelete={(id) => void onDelete(id)}
                     onOpenThread={onOpenThread}
+                    onPin={(id) => void onPin(id)}
+                    onUnpin={(id) => void onUnpin(id)}
+                    onForward={onForward}
                   />
                 )}
               </div>
@@ -622,6 +699,16 @@ export function ChatsView({
           )}
         </div>
       </div>
+
+      <ForwardMessageModal
+        open={forwardTarget !== null}
+        onOpenChange={(next) => {
+          if (!next) setForwardTarget(null);
+        }}
+        message={forwardTarget}
+        targets={forwardTargets}
+        onForward={doForward}
+      />
     </div>
   );
 }
