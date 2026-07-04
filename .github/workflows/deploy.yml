@@ -1,15 +1,10 @@
 name: deploy
 
-# CD: rsync the source to the Hostinger VPS and rebuild the compose stack on the box — the same flow
-# used manually, now automated on push to main.
+# CD via a self-hosted runner ON the Hostinger VPS (registered as a systemd service). GitHub's hosted
+# runners can't reach the box (Hostinger's upstream firewall drops cloud IPs), so the runner lives on
+# the box and deploys locally — no inbound SSH, no firewall changes.
 #
-# Required repo secrets (Settings → Secrets and variables → Actions):
-#   VPS_HOST      - VPS IP / hostname (e.g. 187.127.189.84)
-#   VPS_USER      - SSH user (root)
-#   VPS_SSH_KEY   - private SSH key (PEM) whose public half is in the VPS ~/.ssh/authorized_keys
-#   VPS_SSH_PORT  - optional, defaults to 22
-# Optional repo variable:
-#   HEALTHCHECK_URL - external URL to curl after deploy (e.g. https://threadmail.space/login)
+# Flow: checkout → local rsync into /opt/email-platform (excludes prod .env) → docker compose up -d --build.
 #
 # HAZARD: the rsync MUST exclude deploy/compose/.env — the box holds the real production config
 # (threadmail.space domains, ACME email, INBOUND_SECRET); clobbering it breaks TLS + mail.
@@ -25,31 +20,14 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, hostinger]
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up SSH
-        env:
-          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+      - name: Rsync source into /opt/email-platform (excludes prod .env + build artifacts)
         run: |
           set -euo pipefail
-          mkdir -p ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          # Best-effort known_hosts; the ssh/rsync steps use accept-new so this must never fail the job.
-          ssh-keyscan -T 10 -p "${VPS_SSH_PORT:-22}" "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || echo "keyscan skipped (non-fatal)"
-
-      - name: Rsync source to VPS (excludes prod .env + build artifacts)
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
-        run: |
-          set -euo pipefail
-          rsync -az --delete \
+          rsync -a --delete \
             --exclude 'node_modules/' \
             --exclude '.next/' \
             --exclude '.turbo/' \
@@ -59,26 +37,19 @@ jobs:
             --exclude 'coverage/' \
             --exclude 'test-results/' \
             --exclude 'deploy/compose/.env' \
-            -e "ssh -p ${VPS_SSH_PORT:-22} -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30" \
-            email-platform/ "$VPS_USER@$VPS_HOST:/opt/email-platform/"
+            "$GITHUB_WORKSPACE/email-platform/" /opt/email-platform/
 
       - name: Rebuild + roll the compose stack forward
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
         run: |
           set -euo pipefail
-          ssh -p "${VPS_SSH_PORT:-22}" -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30 "$VPS_USER@$VPS_HOST" bash -euo pipefail <<'REMOTE'
-            cd /opt/email-platform/deploy/compose
-            if [ ! -f .env ]; then
-              echo "ERROR: /opt/email-platform/deploy/compose/.env missing on the VPS — aborting." >&2
-              exit 1
-            fi
-            docker compose up -d --build
-            docker image prune -f
-            docker compose ps
-          REMOTE
+          cd /opt/email-platform/deploy/compose
+          if [ ! -f .env ]; then
+            echo "ERROR: /opt/email-platform/deploy/compose/.env missing on the VPS — aborting." >&2
+            exit 1
+          fi
+          docker compose up -d --build
+          docker image prune -f
+          docker compose ps
 
       - name: External health check (non-blocking)
         env:

@@ -2,49 +2,58 @@
 
 Workflows live in `.github/workflows/` at the **repo root** (the Mailbox folder):
 
-- **`ci.yml`** — on every PR + push to `main`: `pnpm verify` (format/lint/typecheck/depcruise/unit+integration
-  tests/build/traceability) + gitleaks secret scan. `pnpm audit` runs as **advisory** (non-blocking).
-- **`deploy.yml`** — on push to `main` (or manual "Run workflow"): **rsyncs the source to the VPS and
-  rebuilds the compose stack on the box** — the same flow that was done manually, now automated.
+- **`ci.yml`** — on every PR + push to `main`, on GitHub-hosted runners: `pnpm verify`
+  (format/lint/typecheck/depcruise/unit+integration tests/build/traceability) + gitleaks secret scan.
+  `pnpm audit` runs as **advisory** (non-blocking).
+- **`deploy.yml`** — on push to `main` (or manual "Run workflow"), on a **self-hosted runner on the VPS**:
+  local rsync into `/opt/email-platform` + `docker compose up -d --build`.
+
+## Why a self-hosted runner
+
+GitHub's hosted runners can't reach the box — Hostinger's upstream network firewall drops cloud/Azure
+IPs (the box's own ufw/iptables are fully open). So a self-hosted runner lives **on the VPS** and deploys
+locally: no inbound SSH from GitHub, no firewall changes.
+
+- Installed at `/opt/actions-runner`, registered as systemd service
+  `actions.runner.syam-oxium-mailbox.hostinger-vps.service` (runs as root; `RUNNER_ALLOW_RUNASROOT=1`
+  via a drop-in). Labels: `self-hosted, linux, x64, hostinger`.
+- Manage it: `systemctl status|restart actions.runner.syam-oxium-mailbox.hostinger-vps.service`.
+- Re-register (token expired / re-image): get a token with
+  `gh api -X POST repos/syam-oxium/mailbox/actions/runners/registration-token --jq .token`, then
+  `cd /opt/actions-runner && RUNNER_ALLOW_RUNASROOT=1 ./config.sh --url https://github.com/syam-oxium/mailbox --token <T> --unattended --replace`.
 
 ## How deploy works
 
-1. Checkout, then rsync `email-platform/` → `root@<VPS>:/opt/email-platform/` with `--delete` and these
-   excludes: `node_modules`, `.next`, `.turbo`, `.git`, `**/.dart_tool`, `apps/mobile/build`, `coverage`,
+1. `actions/checkout` on the runner.
+2. **Local** rsync `$GITHUB_WORKSPACE/email-platform/` → `/opt/email-platform/` with `--delete` and excludes:
+   `node_modules`, `.next`, `.turbo`, `.git`, `**/.dart_tool`, `apps/mobile/build`, `coverage`,
    `test-results`, and **`deploy/compose/.env`** (⚠️ the box holds the real production config — never clobber it).
-2. SSH in and run `cd /opt/email-platform/deploy/compose && docker compose up -d --build`.
-3. Optional external health check against `HEALTHCHECK_URL` (non-blocking).
-
-## Required repo secrets (Settings → Secrets and variables → Actions)
-
-| Secret | Value |
-|--------|-------|
-| `VPS_HOST` | `187.127.189.84` |
-| `VPS_USER` | `root` |
-| `VPS_SSH_KEY` | Private SSH key (PEM); its public half is in the VPS `~/.ssh/authorized_keys` |
-| `VPS_SSH_PORT` | `22` |
-
-Repo **variable**: `HEALTHCHECK_URL` = `https://threadmail.space/login`.
+3. `cd /opt/email-platform/deploy/compose && docker compose up -d --build`.
+4. Non-blocking external health check against the `HEALTHCHECK_URL` repo variable
+   (`https://threadmail.space/login`).
 
 ## One-time VPS prep (already done on 187.127.189.84)
 
-- Docker + compose plugin installed.
-- `/opt/email-platform/deploy/compose/.env` holds the real production config (threadmail.space domains,
-  ACME email, `INBOUND_SECRET`, etc.). This file is **excluded from rsync** and must never be overwritten.
-- The CI deploy key's public half is in `root@<VPS>:~/.ssh/authorized_keys`.
+- Docker + compose plugin installed; `git`, `rsync` present.
+- `/opt/email-platform/deploy/compose/.env` holds the real production config (excluded from rsync).
+- Self-hosted runner installed + online.
+
+## Secrets / variables
+
+The self-hosted flow needs **no SSH secrets**. `VPS_HOST/USER/SSH_KEY/SSH_PORT` secrets remain set but are
+unused by the current deploy (kept for reference / a possible hosted-runner fallback). Repo variable
+`HEALTHCHECK_URL = https://threadmail.space/login`.
 
 ## Trigger a deploy
 
-- Push to `main`, **or** Actions tab → **deploy** → "Run workflow".
+Push to `main`, or Actions tab → **deploy** → "Run workflow".
 
 ## Rollback
-
-SSH to the box and roll back the source (e.g. `git`-less: re-rsync a previous commit) or rebuild:
 
 ```bash
 cd /opt/email-platform/deploy/compose
 docker compose up -d --build   # rebuilds from whatever source is currently on the box
 ```
 
-> Alternative image-registry flow (`docker-compose.prod.yml` + GHCR) is kept in this folder but is **not**
-> the active path; the active CD uses rsync + `docker compose up -d --build`.
+> The image-registry flow (`docker-compose.prod.yml` + GHCR) is kept in this folder but is **not** the
+> active path; active CD uses local rsync + `docker compose up -d --build` on the self-hosted runner.
