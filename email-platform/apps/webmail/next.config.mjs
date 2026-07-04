@@ -22,6 +22,7 @@ const nextConfig = {
     '@email-platform/shared-mailbox',
     '@email-platform/calendar',
     '@email-platform/chat',
+    '@email-platform/huddle',
     '@email-platform/contacts',
     '@email-platform/tasks',
   ],

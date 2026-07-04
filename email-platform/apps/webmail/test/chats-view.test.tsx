@@ -48,6 +48,14 @@ vi.mock('@app/app/mail/chats/actions', () => ({
   setChannelMuted: vi.fn(async () => ({ ok: true })),
 }));
 
+// Huddle server actions are `'use server'` (server-only deps) — stub them so the client shell imports
+// cleanly under jsdom. The dock/media engine is exercised by its own test (chats-huddle.test.tsx).
+const mintHuddleTicket = vi.fn(async () => ({ ok: true, ticket: null }));
+vi.mock('@app/app/mail/chats/huddle/actions', () => ({
+  mintHuddleTicket: (...a: unknown[]) => mintHuddleTicket(...(a as [])),
+  getActiveHuddle: vi.fn(async () => ({ ok: true, huddle: null })),
+}));
+
 // Stub the sibling-owned thread components with a minimal harness that exercises the shell callbacks.
 vi.mock('@app/app/mail/chats/thread/message-list', () => ({
   MessageList: ({ messages }: { messages: MessageVM[] }) => (

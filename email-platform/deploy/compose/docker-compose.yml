@@ -78,6 +78,12 @@ services:
       PORT: '3000'
       OTEL_SERVICE_NAME: webmail
       WEBMAIL_INBOUND_URL: http://webmail:3000/api/inbound
+      # Huddles (chat audio) — webmail mints the short-lived WS ticket and builds the ICE config the
+      # browser uses. Ticket + chat-bridge secrets are shared with the huddle-sfu container; the STUN
+      # host is the coturn instance (runs on the host, reachable at WEBMAIL_DOMAIN:3478). See §5.7.
+      HUDDLE_TICKET_SECRET: ${HUDDLE_TICKET_SECRET:?set in .env}
+      HUDDLE_CHAT_BRIDGE_SECRET: ${HUDDLE_CHAT_BRIDGE_SECRET:?set in .env}
+      HUDDLE_STUN_HOST: ${WEBMAIL_DOMAIN:?set WEBMAIL_DOMAIN in .env}
     volumes:
       - appdata:/data
     expose:
@@ -126,6 +132,50 @@ services:
       MAIL_HOSTNAME: ${MAIL_HOSTNAME:-mail.${PLATFORM_DOMAIN:-localhost}}
     expose:
       - '587'
+
+  # Huddle signaling gateway (chat audio). Standalone Node WS process on :4100, mirrors the inbound
+  # daemon pattern (Dockerfile.huddle → tsx src/gateway.ts). M0 is signaling-only (P2P audio); mediasoup
+  # lands here in M1. Sits behind Caddy at /huddle/ws — no host port. See §5.7.
+  huddle-sfu:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.huddle
+    <<: *public-dns
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      HUDDLE_WS_PORT: '4100'
+      HUDDLE_TICKET_SECRET: ${HUDDLE_TICKET_SECRET:?set in .env}
+      HUDDLE_CHAT_BRIDGE_SECRET: ${HUDDLE_CHAT_BRIDGE_SECRET:?set in .env}
+      WEBMAIL_INTERNAL_URL: http://webmail:3000
+      HUDDLE_STORE_DIR: /data/huddle
+    volumes:
+      - appdata:/data # shares the durable volume for /data/huddle
+    expose:
+      - '4100' # WS behind Caddy; no host port
+    depends_on:
+      - webmail
+
+  # NAT traversal for huddle media. M0 uses STUN only (:3478) so browsers discover direct P2P paths;
+  # TURN relay range + TURNS(5349) are added in M1. Runs on the host network because the relay needs the
+  # real host ports/IP, and advertises the VPS public IP (external-ip — the #1 self-hosting bug). See §5.7.
+  coturn:
+    image: coturn/coturn:latest
+    <<: *public-dns
+    restart: unless-stopped
+    network_mode: host # TURN relay needs the real host ports/IP
+    environment:
+      TURN_SECRET: ${TURN_SECRET:?set in .env}
+    command:
+      - -n
+      - --no-cli
+      - --listening-port=3478
+      - --fingerprint
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SECRET:?set in .env}
+      - --realm=${WEBMAIL_DOMAIN:?set WEBMAIL_DOMAIN in .env}
+      - --external-ip=${HUDDLE_EXTERNAL_IP:?set the VPS public IP in .env} # #1 self-hosting bug (master §4.10)
+      # M0: STUN is enough (3478). TURN relay range + TURNS(5349) added in M1.
 
   # ---------- optional infra (future AI / search / scale) — `--profile infra` ----------
   postgres:

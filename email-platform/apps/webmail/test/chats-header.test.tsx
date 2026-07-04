@@ -76,11 +76,40 @@ beforeEach(() => {
 });
 
 describe('ChannelHeader', () => {
-  it('shows the channel name, member count and a disabled Huddle button', () => {
-    renderHeader(channel());
+  it('shows the channel name, member count and an enabled Huddle button that starts a huddle', () => {
+    const onStartHuddle = vi.fn();
+    render(
+      <TooltipProvider>
+        <ChannelHeader conversation={channel()} orgUsers={orgUsers} onStartHuddle={onStartHuddle} />
+      </TooltipProvider>,
+    );
     expect(screen.getByText('#general')).toBeInTheDocument();
     expect(screen.getByLabelText('1 members')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Huddle/ })).toBeDisabled();
+    const huddle = screen.getByRole('button', { name: /^Huddle$/ });
+    expect(huddle).toBeEnabled();
+    fireEvent.click(huddle);
+    expect(onStartHuddle).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders a green "Join huddle · N" button when a huddle is already active', () => {
+    const onStartHuddle = vi.fn();
+    render(
+      <TooltipProvider>
+        <ChannelHeader
+          conversation={channel()}
+          orgUsers={orgUsers}
+          huddleActive
+          huddleParticipantCount={3}
+          onStartHuddle={onStartHuddle}
+        />
+      </TooltipProvider>,
+    );
+    const join = screen.getByRole('button', { name: /Join huddle · 3/ });
+    expect(join).toBeEnabled();
+    fireEvent.click(join);
+    expect(onStartHuddle).toHaveBeenCalledTimes(1);
+    // The idle "Huddle" start button is replaced by the active-join button.
+    expect(screen.queryByRole('button', { name: /^Huddle$/ })).toBeNull();
   });
 
   it('opens channel settings and renames via renameChannel', async () => {

@@ -1,0 +1,19 @@
+# syntax=docker/dockerfile:1.7
+# Huddle signaling gateway (services/huddle-sfu/src/gateway.ts). Runs the WS signaling server on
+# HUDDLE_WS_PORT at path /huddle/ws (fronted by Caddy at wss://<host>/huddle/ws). M0 is a dumb P2P
+# relay: verify the webmail-minted ticket, maintain per-huddle rosters, relay signal.* verbatim, and
+# post the "🎧 Huddle started"/"Huddle ended" system messages back into webmail via a signed HTTP call.
+# Mirrors Dockerfile.daemon: pnpm workspace build context, run the entrypoint with `pnpm exec tsx`.
+ARG NODE_VERSION=20-alpine
+
+FROM node:${NODE_VERSION} AS base
+RUN apk add --no-cache libc6-compat
+RUN corepack enable
+WORKDIR /repo
+COPY . .
+RUN pnpm install --frozen-lockfile
+
+ENV NODE_ENV=production
+ENV HUDDLE_WS_PORT=4100
+EXPOSE 4100
+CMD ["pnpm", "exec", "tsx", "services/huddle-sfu/src/gateway.ts"]

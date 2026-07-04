@@ -47,6 +47,12 @@ import {
   InMemoryPresenceStore,
   type ChatRepo,
 } from '@email-platform/chat';
+import {
+  createHuddle,
+  HuddleService,
+  FileHuddleRepo,
+  type HuddleRepo,
+} from '@email-platform/huddle';
 import { S3AttachmentBlobStore } from './s3-blob-store';
 
 /**
@@ -78,6 +84,7 @@ interface Shared {
   directory: InMemoryDirectory;
   tasks: TasksService;
   chat: ChatService;
+  huddle: HuddleService;
   mailboxes: Map<string, { service: MailboxService; repo: MailboxRepo }>;
   mailboxStoreDir: string | undefined;
   sharedMailboxId: string;
@@ -217,6 +224,13 @@ function buildShared(): Shared {
     presence: new InMemoryPresenceStore(),
     ...(chatRepo ? { repo: chatRepo } : {}),
   });
+  // Durable huddle records (huddle plan §5.3). Co-located with the chat store dir (a huddle is a facet
+  // of a Conversation) — CHAT_STORE_DIR wins, else <IDENTITY_STORE_DIR>/chat, else in-memory (demo).
+  // FileHuddleRepo persists huddles.json (mtime-reload + atomic temp+rename 0600) under <dir>/huddle.
+  const huddleRepo: HuddleRepo | undefined = chatStoreDir
+    ? new FileHuddleRepo(`${chatStoreDir}/huddle`)
+    : undefined;
+  const hdl = createHuddle(huddleRepo ? { repo: huddleRepo } : {});
   return {
     identity,
     sessions: new SessionStore(),
@@ -230,6 +244,7 @@ function buildShared(): Shared {
     directory: con.directory,
     tasks: tsk.service,
     chat: cht.service,
+    huddle: hdl.service,
     mailboxes: new Map(),
     mailboxStoreDir,
     sharedMailboxId: '',
@@ -289,6 +304,7 @@ interface Platform {
   directory: InMemoryDirectory;
   tasks: TasksService;
   chat: ChatService;
+  huddle: HuddleService;
   /** The signed-in user's mailbox (resolved per request from the session). */
   readonly mailbox: MailboxService;
   readonly repo: MailboxRepo;
@@ -310,6 +326,7 @@ export const platform: Platform = {
   directory: shared.directory,
   tasks: shared.tasks,
   chat: shared.chat,
+  huddle: shared.huddle,
   get mailbox() {
     return mailboxFor(requireEmail()).service;
   },

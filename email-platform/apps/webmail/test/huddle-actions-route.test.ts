@@ -1,0 +1,203 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { verifyTicket } from '@email-platform/huddle';
+import type { Conversation } from '@email-platform/chat';
+
+/**
+ * Layer-3 webmail huddle integration (huddle plan §5.3 / §8 test list): `mintHuddleTicket` mints a
+ * ticket ONLY for a `canSee` member (the actor is server-resolved, never client-supplied), and the
+ * internal `/api/huddle/system-message` route rejects a bad/absent bridge secret. Uses the REAL
+ * `canSee` (from `@email-platform/chat`) + the REAL ticket crypto (via `verifyTicket`) so the test
+ * proves what webmail signs is exactly what the gateway verifies.
+ */
+
+const TICKET_SECRET = 'test-ticket-secret';
+const BRIDGE_SECRET = 'test-bridge-secret';
+
+const actor = vi.fn();
+const getConversationFn = vi.fn();
+const activeForConversationFn = vi.fn();
+const sendMessageFn = vi.fn();
+
+vi.mock('@app/lib/session', () => ({
+  getActor: () => actor(),
+}));
+
+vi.mock('@app/lib/platform', () => ({
+  platform: {
+    chat: {
+      getConversation: (id: string) => getConversationFn(id),
+      sendMessage: (...args: unknown[]) => sendMessageFn(...args),
+    },
+    huddle: {
+      activeForConversation: (id: string) => activeForConversationFn(id),
+    },
+  },
+}));
+
+import { mintHuddleTicket, getActiveHuddle } from '@app/app/mail/chats/huddle/actions';
+import { POST } from '@app/app/api/huddle/system-message/route';
+
+const MEMBER = 'me@acme.com';
+const OUTSIDER = 'nosy@acme.com';
+const CONV_ID = 'dm:a|b';
+
+/** A private DM whose members are MEMBER + one other — an outsider must NOT be able to `canSee` it. */
+function privateDm(): Conversation {
+  return {
+    id: CONV_ID,
+    kind: 'dm',
+    visibility: 'private',
+    memberEmails: [MEMBER, 'peer@acme.com'],
+    createdAt: '2026-01-01T00:00:00.000Z',
+  } as unknown as Conversation;
+}
+
+const signedIn = (email: string) => ({
+  userId: 'u1',
+  email,
+  roles: [],
+  phishingResistant: true,
+});
+
+beforeEach(() => {
+  actor.mockReset();
+  getConversationFn.mockReset();
+  activeForConversationFn.mockReset();
+  sendMessageFn.mockReset();
+  process.env.HUDDLE_TICKET_SECRET = TICKET_SECRET;
+  process.env.HUDDLE_CHAT_BRIDGE_SECRET = BRIDGE_SECRET;
+  process.env.HUDDLE_STUN_HOST = 'stun.example.test';
+  process.env.HUDDLE_WS_URL = 'wss://mail.example.test/huddle/ws';
+});
+
+describe('mintHuddleTicket', () => {
+  it('mints a valid, verifiable ticket for a canSee member', async () => {
+    actor.mockReturnValue(signedIn(MEMBER));
+    getConversationFn.mockResolvedValue(privateDm());
+
+    const res = await mintHuddleTicket(CONV_ID);
+    expect(res.ok).toBe(true);
+    expect(res.ticket).toBeDefined();
+    expect(res.ticket!.wsUrl).toBe('wss://mail.example.test/huddle/ws');
+    expect(res.ticket!.iceServers).toEqual([{ urls: 'stun:stun.example.test:3478' }]);
+
+    // The token round-trips through the gateway's own verifier under the shared secret — proving
+    // webmail signs exactly what the gateway checks. Claims bind the server-resolved actor + conv.
+    const verified = verifyTicket(res.ticket!.token, TICKET_SECRET, Date.now());
+    expect(verified.ok).toBe(true);
+    if (verified.ok) {
+      expect(verified.claims.userEmail).toBe(MEMBER);
+      expect(verified.claims.conversationId).toBe(CONV_ID);
+      expect(verified.claims.exp).toBeGreaterThan(Date.now());
+    }
+    // A token signed under the RIGHT claims but checked with the WRONG secret must be rejected.
+    expect(verifyTicket(res.ticket!.token, 'other-secret', Date.now()).ok).toBe(false);
+  });
+
+  it('refuses a signed-in user who cannot see the conversation — no token leaked', async () => {
+    actor.mockReturnValue(signedIn(OUTSIDER));
+    getConversationFn.mockResolvedValue(privateDm());
+
+    const res = await mintHuddleTicket(CONV_ID);
+    expect(res.ok).toBe(false);
+    expect(res.ticket).toBeUndefined();
+  });
+
+  it('is auth-gated: unauthenticated returns { ok: false } and no ticket', async () => {
+    actor.mockReturnValue(null);
+    const res = await mintHuddleTicket(CONV_ID);
+    expect(res.ok).toBe(false);
+    expect(res.ticket).toBeUndefined();
+    expect(getConversationFn).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the conversation does not exist', async () => {
+    actor.mockReturnValue(signedIn(MEMBER));
+    getConversationFn.mockResolvedValue(null);
+    const res = await mintHuddleTicket(CONV_ID);
+    expect(res.ok).toBe(false);
+    expect(res.ticket).toBeUndefined();
+  });
+});
+
+describe('getActiveHuddle', () => {
+  it('returns the active huddle badge for a member', async () => {
+    actor.mockReturnValue(signedIn(MEMBER));
+    getConversationFn.mockResolvedValue(privateDm());
+    activeForConversationFn.mockResolvedValue({
+      id: 'huddle_1',
+      participants: [
+        { email: MEMBER, joinedAt: 'x', muted: false, video: false, screensharing: false },
+        {
+          email: 'peer@acme.com',
+          joinedAt: 'x',
+          leftAt: 'y',
+          muted: false,
+          video: false,
+          screensharing: false,
+        },
+      ],
+    });
+    const res = await getActiveHuddle(CONV_ID);
+    expect(res).toEqual({ ok: true, huddle: { huddleId: 'huddle_1', participantCount: 1 } });
+  });
+
+  it('returns null when no huddle is live', async () => {
+    actor.mockReturnValue(signedIn(MEMBER));
+    getConversationFn.mockResolvedValue(privateDm());
+    activeForConversationFn.mockResolvedValue(null);
+    const res = await getActiveHuddle(CONV_ID);
+    expect(res).toEqual({ ok: true, huddle: null });
+  });
+
+  it('refuses a non-member', async () => {
+    actor.mockReturnValue(signedIn(OUTSIDER));
+    getConversationFn.mockResolvedValue(privateDm());
+    const res = await getActiveHuddle(CONV_ID);
+    expect(res.ok).toBe(false);
+    expect(activeForConversationFn).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/huddle/system-message', () => {
+  function req(body: unknown, secret?: string): Request {
+    return new Request('http://localhost/api/huddle/system-message', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(secret !== undefined ? { 'x-huddle-bridge-secret': secret } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+  }
+
+  it('rejects a bad bridge secret with 401 and never posts a message', async () => {
+    const res = await POST(
+      req({ conversationId: CONV_ID, body: '🎧 Huddle started' }, 'wrong-secret'),
+    );
+    expect(res.status).toBe(401);
+    expect(sendMessageFn).not.toHaveBeenCalled();
+  });
+
+  it('rejects a missing bridge secret with 401', async () => {
+    const res = await POST(req({ conversationId: CONV_ID, body: 'hi' }));
+    expect(res.status).toBe(401);
+    expect(sendMessageFn).not.toHaveBeenCalled();
+  });
+
+  it('posts the system message and returns its id with a valid secret', async () => {
+    sendMessageFn.mockResolvedValue({ id: 'msg_42' });
+    const res = await POST(
+      req({ conversationId: CONV_ID, body: '🎧 Huddle started' }, BRIDGE_SECRET),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ id: 'msg_42' });
+    expect(sendMessageFn).toHaveBeenCalledWith(CONV_ID, 'system', '🎧 Huddle started');
+  });
+
+  it('rejects a payload missing conversationId/body with 400', async () => {
+    const res = await POST(req({ conversationId: '' }, BRIDGE_SECRET));
+    expect(res.status).toBe(400);
+    expect(sendMessageFn).not.toHaveBeenCalled();
+  });
+});

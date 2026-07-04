@@ -180,6 +180,9 @@ importers:
       '@email-platform/domain-core':
         specifier: workspace:*
         version: link:../../packages/domain-core
+      '@email-platform/huddle':
+        specifier: workspace:*
+        version: link:../../services/huddle
       '@email-platform/identity-directory':
         specifier: workspace:*
         version: link:../../services/identity-directory
@@ -554,6 +557,31 @@ importers:
       '@email-platform/testkit':
         specifier: workspace:*
         version: link:../../packages/testkit
+
+  services/huddle:
+    dependencies:
+      '@email-platform/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@email-platform/domain-core':
+        specifier: workspace:*
+        version: link:../../packages/domain-core
+      '@email-platform/testkit':
+        specifier: workspace:*
+        version: link:../../packages/testkit
+
+  services/huddle-sfu:
+    dependencies:
+      '@email-platform/huddle':
+        specifier: workspace:*
+        version: link:../huddle
+      ws:
+        specifier: ^8.18.0
+        version: 8.21.0
+    devDependencies:
+      '@types/ws':
+        specifier: ^8.5.12
+        version: 8.18.1
 
   services/identity-directory:
     dependencies:
@@ -2828,6 +2856,9 @@ packages:
   '@types/tedious@4.0.14':
     resolution: {integrity: sha512-KHPsfX/FoVbUGbyYvk1q9MMQHLPeRZhRJZdO45Q4YjvFkv4hMNghCWTvy7rdKessBsmtz4euWCWAB6/tVpI1Iw==}
 
+  '@types/ws@8.18.1':
+    resolution: {integrity: sha512-ThVF6DCVhA8kUGy+aazFQ4kXQ7E1Ty7A3ypFOe0IcJV8O/M511G99AW24irKrW56Wt44yG9+ij8FaqoBGkuBXg==}
+
   '@typescript-eslint/eslint-plugin@8.62.0':
     resolution: {integrity: sha512-o+mpz7EYiMzXoySXiKmzlabIvTVqUuK5yLrAedRPRDA0IpPFMUV1IXt6OqljIxX/kumN6EjUYp41Hqelh6p/Dw==}
     engines: {node: ^18.18.0 || ^20.9.0 || >=21.1.0}
@@ -4960,6 +4991,18 @@ packages:
   word-wrap@1.2.5:
     resolution: {integrity: sha512-BN22B5eaMMI9UMtjrGd5g5eCYPpCPDUy0FJXbYsaT5zYxjFOckS53SQDE3pWkVoWpHXVb3BrYcEN4Twa55B5cA==}
     engines: {node: '>=0.10.0'}
+
+  ws@8.21.0:
+    resolution: {integrity: sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
 
   xml-name-validator@5.0.0:
     resolution: {integrity: sha512-EvGK8EJ3DhaHfbRlETOWAS5pO9MZITeauHKJyb8wyajUfQUenkIg2MvLDTZ4T/TgIcm3HU0TFBgWWboAZ30UHg==}
@@ -7113,6 +7156,10 @@ snapshots:
       '@types/nodemailer': 8.0.1
 
   '@types/tedious@4.0.14':
+    dependencies:
+      '@types/node': 22.20.0
+
+  '@types/ws@8.18.1':
     dependencies:
       '@types/node': 22.20.0
 
@@ -9304,6 +9351,8 @@ snapshots:
       stackback: 0.0.2
 
   word-wrap@1.2.5: {}
+
+  ws@8.21.0: {}
 
   xml-name-validator@5.0.0: {}
 

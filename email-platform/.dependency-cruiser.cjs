@@ -33,12 +33,16 @@ module.exports = {
     {
       name: 'no-cross-service-internals',
       comment:
-        'A module must not import another module internals; cross-module talk is via packages/contracts only (SYS-ARCH-002).',
+        'A module must not import another module internals; cross-module talk is via packages/contracts ' +
+        "or another service's PUBLIC package entry point (its src/index.ts) only (SYS-ARCH-002). E.g. the " +
+        'huddle-sfu daemon imports @email-platform/huddle via services/huddle/src/index.ts — allowed — but ' +
+        'never reaches into services/huddle/src/{domain,application,adapters,ports} directly.',
       severity: 'error',
       from: { path: 'services/([^/]+)/' },
       to: {
         path: 'services/([^/]+)/',
-        pathNot: ['services/$1/'],
+        // Same service: fine. Otherwise only the sibling's public barrel (src/index.ts) is allowed.
+        pathNot: ['services/$1/', 'services/[^/]+/src/index\\.ts$'],
       },
     },
     {

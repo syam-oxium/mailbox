@@ -9,6 +9,7 @@ import type {
 import { normalizeEmail } from '@email-platform/chat';
 import { displayName } from '@app/lib/ui-helpers';
 import { ChatsView } from './chats-view';
+import { getActiveHuddle, type ActiveHuddleView } from './huddle/actions';
 import type { ConversationVM, MessageVM, OrgUserVM, SidebarSectionVM } from './view-models';
 
 export const dynamic = 'force-dynamic';
@@ -231,6 +232,19 @@ export default async function ChatsPage({ searchParams }: { searchParams?: { c?:
     /* presence store unavailable — dots paint once the SSE snapshot arrives */
   }
 
+  // The live huddle (if any) in the ACTIVE conversation, for the header's "Join huddle · N" badge on
+  // load (§5.5). Gated by the same canSee as every huddle action; best-effort so a store miss simply
+  // renders the plain "Huddle" (start) button.
+  let activeHuddle: ActiveHuddleView | null = null;
+  if (active) {
+    try {
+      const result = await getActiveHuddle(active.id);
+      if (result.ok) activeHuddle = result.huddle ?? null;
+    } catch {
+      /* huddle store unavailable — the header simply offers "Huddle" (start) instead of a badge */
+    }
+  }
+
   return (
     <ChatsView
       me={{ email: me, name: displayName(me) }}
@@ -241,6 +255,7 @@ export default async function ChatsPage({ searchParams }: { searchParams?: { c?:
       orgUsers={orgUsers}
       unreadSummary={unreadSummary}
       onlineSeed={onlineSeed}
+      activeHuddle={activeHuddle}
     />
   );
 }

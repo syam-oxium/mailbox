@@ -40,13 +40,19 @@ export interface ChannelHeaderProps {
   peerOnline?: boolean;
   /** Jump to a pinned message in the timeline (§4.1); the shell scrolls its row into view. */
   onJumpToMessage?: (messageId: string) => void;
+  /** Whether a huddle is live in this conversation (§5.5) — flips the button to a green "Join". */
+  huddleActive?: boolean;
+  /** Active-participant count for the live-huddle badge ("Join huddle · N"); ignored when idle. */
+  huddleParticipantCount?: number;
+  /** Start (or join) the huddle: the shell mints a ticket and mounts the dock. */
+  onStartHuddle?: () => void;
 }
 
 /**
  * The center-pane header (§2.1, §3.5): channel `# name` (or DM peer) + inline-editable topic + member
- * count + a settings '…' button + a placeholder "Huddle" button (disabled — media is a later phase).
- * When the signed-in user is NOT a member of a PUBLIC channel, a Join button appears (`joinChannel`).
- * DMs show the peer avatar and no channel management. Slack layout, our tokens.
+ * count + a settings '…' button + a "Huddle" button that starts a call (green "Join huddle · N" when
+ * one is already live, §5.5). When the signed-in user is NOT a member of a PUBLIC channel, a Join
+ * button appears (`joinChannel`). DMs show the peer avatar and no channel management. Slack layout.
  */
 export function ChannelHeader({
   conversation,
@@ -56,6 +62,9 @@ export function ChannelHeader({
   onRequestNotifyPermission = () => {},
   peerOnline,
   onJumpToMessage = () => {},
+  huddleActive = false,
+  huddleParticipantCount = 0,
+  onStartHuddle = () => {},
 }: ChannelHeaderProps) {
   const router = useRouter();
   const isChannel = conversation.kind === 'channel';
@@ -175,18 +184,30 @@ export function ChannelHeader({
         </span>
       )}
 
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled
-        aria-disabled="true"
-        title="Huddles are coming soon"
-        className="shrink-0 gap-1.5"
-      >
-        <Headphones className="size-4" aria-hidden="true" />
-        Huddle
-      </Button>
+      {huddleActive ? (
+        <Button
+          type="button"
+          size="sm"
+          onClick={onStartHuddle}
+          title="Join the live huddle"
+          className="shrink-0 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-600/90"
+        >
+          <Headphones className="size-4" aria-hidden="true" />
+          Join huddle · {huddleParticipantCount}
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={onStartHuddle}
+          title="Start a huddle"
+          className="shrink-0 gap-1.5"
+        >
+          <Headphones className="size-4" aria-hidden="true" />
+          Huddle
+        </Button>
+      )}
 
       {canJoin && (
         <Button

@@ -6,6 +6,9 @@
 
 {$WEBMAIL_DOMAIN} {
 	encode gzip
+	# Huddle signaling WS — Caddy transparently handles the upgrade so wss://<host>/huddle/ws reaches the
+	# huddle-sfu container. Must come BEFORE the catch-all webmail proxy (first matching route wins).
+	reverse_proxy /huddle/ws huddle-sfu:4100
 	reverse_proxy webmail:3000
 }
 

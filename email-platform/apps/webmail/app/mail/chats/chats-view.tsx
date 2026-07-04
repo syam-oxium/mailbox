@@ -12,6 +12,8 @@ import { ThreadPanel } from './thread/thread-panel';
 import { ThreadsView } from './thread/threads-view';
 import { ForwardMessageModal } from './thread/forward-message-modal';
 import type { ForwardTargetVM } from './thread/types';
+import { HuddleDock } from './huddle/huddle-dock';
+import { mintHuddleTicket, type ActiveHuddleView, type HuddleTicket } from './huddle/actions';
 import {
   useChatSocket,
   type StreamMessage,
@@ -79,6 +81,11 @@ export interface ChatsViewProps {
    * connects. Defaults to empty.
    */
   onlineSeed?: string[];
+  /**
+   * The active huddle (if any) in the ACTIVE conversation at first paint (§5.5), for the header badge.
+   * Server-read via `getActiveHuddle`; `null`/undefined = no live huddle. Refreshed on navigation.
+   */
+  activeHuddle?: ActiveHuddleView | null;
 }
 
 /**
@@ -117,6 +124,7 @@ export function ChatsView({
   orgUsers,
   unreadSummary,
   onlineSeed,
+  activeHuddle = null,
 }: ChatsViewProps) {
   const router = useRouter();
 
@@ -586,6 +594,35 @@ export function ChatsView({
     setLiveThreadReply(null);
   }, [activeId]);
 
+  // Huddle (§5.5): the shell owns the mounted <HuddleDock>. `huddleTicket` is null until the user
+  // starts/joins a huddle in the active conversation; `mintHuddleTicket` gates on canSee server-side.
+  // Starting a huddle is scoped to the active room; a room switch drops the dock so the ticket never
+  // "follows" the user into another conversation.
+  const [huddleTicket, setHuddleTicket] = useState<HuddleTicket | null>(null);
+  const [huddleConvId, setHuddleConvId] = useState<string | null>(null);
+
+  const startHuddle = useCallback(async () => {
+    if (!activeId) return;
+    const result = await mintHuddleTicket(activeId);
+    if (result.ok && result.ticket) {
+      setHuddleConvId(activeId);
+      setHuddleTicket(result.ticket);
+    }
+  }, [activeId]);
+
+  const closeHuddle = useCallback(() => {
+    setHuddleTicket(null);
+    setHuddleConvId(null);
+  }, []);
+
+  // Drop the dock when the user navigates away from the huddle's conversation.
+  useEffect(() => {
+    if (huddleConvId && huddleConvId !== activeId) {
+      setHuddleTicket(null);
+      setHuddleConvId(null);
+    }
+  }, [activeId, huddleConvId]);
+
   const composerPlaceholder = active
     ? active.kind === 'channel'
       ? `Message #${active.title}`
@@ -644,7 +681,13 @@ export function ChatsView({
                   active.kind === 'dm' && active.peerEmail ? isOnline(active.peerEmail) : undefined
                 }
                 onJumpToMessage={onJumpToMessage}
+                huddleActive={huddleConvId !== active.id && activeHuddle?.huddleId != null}
+                huddleParticipantCount={activeHuddle?.participantCount ?? 0}
+                onStartHuddle={() => void startHuddle()}
               />
+              {huddleConvId === active.id && (
+                <HuddleDock myEmail={me.email} ticket={huddleTicket} onClose={closeHuddle} />
+              )}
               <BookmarksBar conversationId={active.id} bookmarks={active.bookmarks ?? []} />
               <div className="min-h-0 flex-1 overflow-auto px-4 py-5 md:px-6 scrollbar-soft">
                 <ChannelIntro
