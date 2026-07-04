@@ -3,6 +3,7 @@ import { platform } from '@app/lib/platform';
 import { SettingsForm } from './settings-form';
 import { ThemeControls } from '@app/components/theme-controls';
 import { FolderManager } from '@app/components/folder-manager';
+import { SignatureManager } from '@app/components/signature-manager';
 import { NotificationCenter } from '@app/components/notification-center';
 import { PageShell } from '@app/components/page-shell';
 
@@ -18,14 +19,26 @@ export default async function SettingsPage() {
       <div className="space-y-5">
         <Card className="shadow-card">
           <CardHeader>
+            <CardTitle>Signatures</CardTitle>
+            <CardDescription>
+              Create multiple signatures and associate them with sending addresses. Your default is
+              added to new messages.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <SignatureManager signatures={s.signatures} defaultSignatureId={s.defaultSignatureId} />
+          </CardContent>
+        </Card>
+
+        <Card className="shadow-card">
+          <CardHeader>
             <CardTitle>Profile &amp; preferences</CardTitle>
             <CardDescription>
-              Your signature, theme preference, shortcuts, and vacation responder.
+              Your theme preference, keyboard shortcuts, and vacation responder.
             </CardDescription>
           </CardHeader>
           <CardContent>
             <SettingsForm
-              signatureHtml={s.signatureHtml}
               theme={s.theme}
               keyboardShortcuts={s.keyboardShortcuts}
               vacationEnabled={s.vacation.enabled}

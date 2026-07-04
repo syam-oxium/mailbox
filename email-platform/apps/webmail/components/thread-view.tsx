@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState, useTransition, type ReactNode } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { Avatar, AvatarFallback, cn } from '@email-platform/ui';
+import { useRouter, usePathname, useSearchParams } from 'next/navigation';
+import { Avatar, AvatarFallback, Switch, cn } from '@email-platform/ui';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,6 +24,7 @@ import {
   Star,
   Reply,
   Forward,
+  X,
 } from 'lucide-react';
 import {
   snoozeThread,
@@ -32,8 +33,9 @@ import {
   markThreadReadByThread,
   starThread,
 } from '@app/lib/mail-actions';
-import { SafeHtml } from '@app/components/safe-html';
+import { MessageBody } from '@app/components/message-body';
 import { ThreadLabelBar } from '@app/components/thread-label-bar';
+import { useCollapseQuotes } from '@app/lib/use-collapse-quotes';
 import { InlineReply } from '@app/components/inline-reply';
 import { MessageAttachments } from '@app/components/message-attachments';
 import type { MessageAttachmentView } from '@app/lib/attachment-view';
@@ -98,19 +100,66 @@ export function ThreadView({
   backHref,
   prevHref,
   nextHref,
+  signatureHtml = '',
 }: {
   thread: ThreadViewData;
   labels?: string[];
   backHref?: string;
   prevHref?: string;
   nextHref?: string;
+  /** Resolved signature HTML appended after the quoted block in a reply/forward (SYS-MBX-007). */
+  signatureHtml?: string;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [pending, start] = useTransition();
   const [reply, setReply] = useState<ReplyState | null>(null);
+  const [collapseQuotes, setCollapseQuotes] = useCollapseQuotes();
   const composerRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLElement>(null);
 
   const subject = thread.subject || '(no subject)';
+
+  // "Close" drops the `thread` param, keeping any other params, so the folder page renders list-only.
+  const close = useRef(() => {});
+  close.current = () => {
+    const sp = new URLSearchParams(searchParams?.toString() ?? '');
+    sp.delete('thread');
+    const qs = sp.toString();
+    router.push(qs ? `${pathname}?${qs}` : pathname);
+  };
+
+  // Escape closes the reading pane, unless the focus is inside an input/textarea/contenteditable or
+  // an open dialog/menu (child inputs manage their own Escape and stopPropagation).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (
+        target?.closest('input, textarea, [contenteditable="true"], [role="dialog"], [role="menu"]')
+      )
+        return;
+      close.current();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Click-outside closes the pane. Clicks on a thread list link (href contains `thread=`) still
+  // navigate normally, and clicks inside a dialog/menu are ignored.
+  useEffect(() => {
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target) return;
+      if (rootRef.current?.contains(target)) return;
+      if (target.closest('a[href*="thread="]')) return;
+      if (target.closest('[role="dialog"], [role="menu"]')) return;
+      close.current();
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    return () => document.removeEventListener('mousedown', onMouseDown);
+  }, []);
   const run = (fn: () => Promise<void>) =>
     start(async () => {
       await fn();
@@ -132,6 +181,13 @@ export function ThreadView({
     const bodyHtml = isHtml(m.body) ? m.body : `<p>${stripHtml(m.body)}</p>`;
     return `<p><br></p><p>---------- Forwarded message ----------</p><p>From: ${m.from}</p><p>To: ${m.to.join(', ')}</p><p>Subject: ${subject}</p><p><br></p>${bodyHtml}`;
   };
+
+  // The signature is appended AFTER the quoted block (reply) or forwarded body (forward), so the
+  // caret lands above it. It is already sanitized on save; sanitize-on-send is the canonical guard.
+  const signatureBlock = signatureHtml ? `<p><br></p>${signatureHtml}` : '';
+
+  const initialBodyFor = (mode: 'reply' | 'forward', m: ThreadViewMessage): string =>
+    mode === 'forward' ? `${forwardBody(m)}${signatureBlock}` : `<p><br></p>${signatureBlock}`;
 
   // Bring the composer into view when it opens.
   useEffect(() => {
@@ -172,9 +228,22 @@ export function ThreadView({
   );
 
   return (
-    <article className="flex h-full min-h-0 flex-col bg-background" aria-busy={pending}>
+    <article
+      ref={rootRef}
+      className="flex h-full min-h-0 flex-col bg-background"
+      aria-busy={pending}
+    >
       {/* Top action bar */}
       <div className="flex h-11 shrink-0 items-center gap-0.5 border-b border-border px-2">
+        <button
+          type="button"
+          aria-label="Close conversation"
+          title="Close conversation"
+          onClick={() => close.current()}
+          className={iconBtn()}
+        >
+          <X className="size-4" aria-hidden="true" />
+        </button>
         {backHref && (
           <Link
             href={backHref}
@@ -188,6 +257,15 @@ export function ThreadView({
         <NavLink href={nextHref} label="Next conversation" icon={ChevronDown} />
 
         <div className="ml-auto flex items-center gap-0.5">
+          <label className="mr-1 hidden items-center gap-1.5 text-xs text-muted-foreground sm:flex">
+            <span>Collapse quoted text</span>
+            <Switch
+              checked={collapseQuotes}
+              onCheckedChange={setCollapseQuotes}
+              aria-label="Collapse quoted text"
+              className="scale-90"
+            />
+          </label>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button type="button" aria-label="Snooze" title="Snooze" className={iconBtn()}>
@@ -313,7 +391,11 @@ export function ThreadView({
                 </header>
 
                 {isHtml(m.body) ? (
-                  <SafeHtml html={m.body} className={cn('pt-4', PROSE)} />
+                  <MessageBody
+                    html={m.body}
+                    className={cn('pt-4', PROSE)}
+                    collapseQuotes={collapseQuotes}
+                  />
                 ) : (
                   <div className={cn('whitespace-pre-wrap pt-4', PROSE)}>{m.body}</div>
                 )}
@@ -333,7 +415,9 @@ export function ThreadView({
                 mode={reply.mode}
                 subject={replySubject(reply.mode)}
                 defaultTo={reply.mode === 'reply' ? reply.message.from : ''}
-                {...(reply.mode === 'forward' ? { initialBody: forwardBody(reply.message) } : {})}
+                {...(reply.mode === 'forward' || signatureBlock
+                  ? { initialBody: initialBodyFor(reply.mode, reply.message) }
+                  : {})}
                 onClose={() => setReply(null)}
               />
             ) : (

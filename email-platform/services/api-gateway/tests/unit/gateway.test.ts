@@ -15,7 +15,12 @@ describe('api-gateway / http edge', () => {
     const anon = await app.inject({ method: 'GET', url: '/whoami' });
     expect(anon.statusCode).toBe(401);
 
-    const session = sessions.issue({ userId: 'u1', roles: ['user'], phishingResistant: true });
+    const session = sessions.issue({
+      userId: 'u1',
+      email: 'u1@example.com',
+      roles: ['user'],
+      phishingResistant: true,
+    });
     const authed = await app.inject({
       method: 'GET',
       url: '/whoami',

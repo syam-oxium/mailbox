@@ -3,9 +3,21 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import type { Role } from '@email-platform/contracts';
+import type { UserId } from '@email-platform/domain-core';
+import { randomToken } from '@email-platform/crypto';
 import { platform } from './platform';
 import { getActor, setSessionCookie, clearSessionCookie } from './session';
 import type { ActionResult } from './action-types';
+
+/**
+ * Build a strong, hand-offable temporary password (min 12 chars). randomToken gives us the entropy;
+ * we splice in a fixed set of character classes so the result always clears common complexity rules
+ * and is easy for an admin to read aloud when handing it over. The user must change it on first login.
+ */
+function generateTempPassword(): string {
+  const core = randomToken(9); // 12 base64url chars of entropy
+  return `Mb${core}9!`;
+}
 
 function issueSessionFor(
   userId: string,
@@ -48,7 +60,8 @@ export async function login(_prev: ActionResult, formData: FormData): Promise<Ac
     return { ok: false, message: 'Invalid email or password.' };
   }
   issueSessionFor(user.id, user.email, user.roles, user.phishingResistant2sv);
-  redirect('/dashboard');
+  // Provisioned/reset accounts must set a fresh password before reaching the console.
+  redirect(user.mustChangePassword === true ? '/change-password' : '/dashboard');
 }
 
 export async function logout(): Promise<void> {
@@ -61,21 +74,94 @@ export async function createUser(_prev: ActionResult, formData: FormData): Promi
   if (!actor) return { ok: false, message: 'Not authenticated' };
   try {
     const roleValue = String(formData.get('role') ?? 'user') as Role;
-    const password = String(formData.get('password') ?? '');
-    if (password.length < 8) {
+    const localPart = String(formData.get('localPart') ?? '').trim();
+    const domain = String(formData.get('domain') ?? '').trim();
+    if (localPart === '' || /[@\s]/.test(localPart)) {
+      return { ok: false, message: 'Enter a mailbox name without spaces or "@".' };
+    }
+    if (domain === '') {
+      return { ok: false, message: 'Choose a verified domain for the mailbox.' };
+    }
+    const email = `${localPart}@${domain}`;
+
+    // The admin may type an initial password or ask the server to generate a strong one. Either way
+    // the new user is flagged (in identity.createUser) to change it on first login.
+    const generate = formData.get('generate') === 'on';
+    const password = generate ? generateTempPassword() : String(formData.get('password') ?? '');
+    if (!generate && password.length < 8) {
       return { ok: false, message: 'Set an initial password of at least 8 characters.' };
     }
+
     const created = await platform.identity.service.createUser(actor, {
-      email: String(formData.get('email') ?? ''),
+      email,
       displayName: String(formData.get('displayName') ?? ''),
       roles: [roleValue],
     });
     await platform.credentials.setPassword(created.email, password);
     revalidatePath('/users');
-    return { ok: true, message: `Mailbox created for ${created.email}.` };
+    return {
+      ok: true,
+      message: `Mailbox created — initial password: ${password} (user must change on first login)`,
+    };
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : 'Could not create user' };
   }
+}
+
+/**
+ * Admin-driven password reset: issue a NEW temporary password, re-arm the forced-change flag, and
+ * return the temp password so the admin can hand it over. The user must change it again on next login.
+ */
+export async function resetUserPassword(
+  _prev: ActionResult,
+  formData: FormData,
+): Promise<ActionResult> {
+  const actor = getActor();
+  if (!actor) return { ok: false, message: 'Not authenticated' };
+  try {
+    const userId = String(formData.get('userId') ?? '') as UserId;
+    const email = String(formData.get('email') ?? '').trim();
+    if (userId === '' || email === '') {
+      return { ok: false, message: 'Missing user reference.' };
+    }
+    const temp = generateTempPassword();
+    await platform.credentials.setPassword(email, temp);
+    await platform.identity.service.setMustChangePassword(actor, userId, true);
+    revalidatePath('/users');
+    return {
+      ok: true,
+      message: `Temporary password for ${email}: ${temp} (user must change on next login)`,
+    };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : 'Could not reset password' };
+  }
+}
+
+/**
+ * Self-serve forced password change. The caller proved identity via their own session; we update the
+ * credential, clear the forced-change flag, then send them into the console.
+ */
+export async function changePassword(
+  _prev: ActionResult,
+  formData: FormData,
+): Promise<ActionResult> {
+  const actor = getActor();
+  if (!actor) return { ok: false, message: 'Not authenticated' };
+  const password = String(formData.get('password') ?? '');
+  const confirm = String(formData.get('confirm') ?? '');
+  if (password.length < 8) {
+    return { ok: false, message: 'Choose a new password of at least 8 characters.' };
+  }
+  if (password !== confirm) {
+    return { ok: false, message: 'The two passwords do not match.' };
+  }
+  try {
+    await platform.credentials.setPassword(actor.email, password);
+    await platform.identity.service.completePasswordChange(actor.userId as UserId);
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : 'Could not change password' };
+  }
+  redirect('/dashboard');
 }
 
 export async function startDomainVerification(

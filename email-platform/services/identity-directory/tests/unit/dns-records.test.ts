@@ -6,6 +6,7 @@ import {
   gradeMx,
   spfValue,
   dkimValue,
+  dmarcValue,
   DEFAULT_MAIL_DNS_CONFIG,
   NodeDkimKeyGenerator,
   type RequiredDnsRecord,
@@ -72,6 +73,27 @@ describe('grading', () => {
     expect(gradeTxt(dkim, [])).toBe('not_propagated');
     expect(gradeTxt(dkim, ['v=DKIM1; k=rsa; p=WRONGKEY'])).toBe('mismatch');
     expect(gradeTxt(dkim, ['v=DKIM1; k=rsa; p=AA AB123'])).toBe('verified');
+  });
+
+  it('DMARC: verified only for OUR issued record — foreign or duplicate records are not verified', () => {
+    const dmarc = record('dmarc', dmarcValue('quarantine', 'dmarc@acme.com'));
+    // Nothing published yet.
+    expect(gradeTxt(dmarc, [])).toBe('not_propagated');
+    // A foreign/left-over DMARC pointing rua elsewhere must NOT read as verified.
+    expect(
+      gradeTxt(dmarc, ['v=DMARC1; p=quarantine; rua=mailto:dmarc_rua@onsecureserver.net']),
+    ).toBe('mismatch');
+    // Two DMARC records (RFC 7489 §6.6.3) ⇒ receivers ignore the policy ⇒ never verified.
+    expect(
+      gradeTxt(dmarc, [
+        'v=DMARC1; p=none',
+        'v=DMARC1; p=quarantine; rua=mailto:dmarc@acme.com; fo=1',
+      ]),
+    ).toBe('mismatch');
+    // The exact record we issued (tag order / whitespace insensitive) is verified.
+    expect(gradeTxt(dmarc, ['v=DMARC1;  p=quarantine;  rua=mailto:dmarc@acme.com;  fo=1'])).toBe(
+      'verified',
+    );
   });
 
   it('MX: verified when an exchange matches (case/trailing-dot insensitive)', () => {

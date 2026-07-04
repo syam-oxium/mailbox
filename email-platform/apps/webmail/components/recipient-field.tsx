@@ -81,6 +81,14 @@ export function RecipientField({
 
   const removeChip = (email: string) => setChips((c) => c.filter((x) => x !== email));
 
+  // What the form actually submits: the committed chips PLUS a valid address still sitting in the
+  // input. Deriving this at render time (rather than relying on onBlur's async commit) means an
+  // address typed and immediately followed by clicking Send is never dropped — the blur-commit's
+  // re-render can race the form serialization, which silently lost Cc/Bcc recipients.
+  const pending = input.trim();
+  const submittedEmails =
+    EMAIL_RE.test(pending) && !chips.includes(pending) ? [...chips, pending] : chips;
+
   /** Commit the typed text as a chip if it looks like an email. Returns whether it committed. */
   const commitTyped = (): boolean => {
     const e = input.trim();
@@ -160,7 +168,7 @@ export function RecipientField({
       </div>
 
       {/* Mirror to the form as a comma-joined value (parsed by the send action). */}
-      <input type="hidden" name={name} value={chips.join(',')} />
+      <input type="hidden" name={name} value={submittedEmails.join(',')} />
 
       {open && results.length > 0 && (
         <ul

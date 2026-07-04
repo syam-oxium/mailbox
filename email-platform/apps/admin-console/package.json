@@ -16,6 +16,7 @@
     "@email-platform/ui": "workspace:*",
     "@email-platform/contracts": "workspace:*",
     "@email-platform/domain-core": "workspace:*",
+    "@email-platform/crypto": "workspace:*",
     "@email-platform/authn": "workspace:*",
     "@email-platform/identity-directory": "workspace:*",
     "@email-platform/admin-control-plane": "workspace:*",

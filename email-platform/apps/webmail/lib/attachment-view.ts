@@ -31,3 +31,40 @@ export function toAttachmentView(messageId: string, a: AttachmentMeta): MessageA
     downloadUrl: `${url}?download=1`,
   };
 }
+
+/** Normalize a Content-ID for matching: trim, drop surrounding angle brackets, lower-case. */
+function normalizeContentId(raw: string): string {
+  return raw.trim().replace(/^<|>$/g, '').toLowerCase();
+}
+
+/**
+ * Rewrite `cid:<content-id>` image references in a received HTML body to the attachment-serving URL
+ * (`/api/attachments/<messageId>/<attachmentId>`) for the matching inline attachment. Inline images
+ * in real mail reference attachments by Content-ID; without this rewrite the browser cannot resolve
+ * `cid:` and the image renders broken.
+ *
+ * Resilient by design: attachments without a `contentId` (e.g. the current in-memory pipeline may not
+ * capture it) simply leave their `cid:` untouched — the sanitizer keeps the reference and any
+ * https/data:image inline images still render. This is a pure string transform (server-side, before
+ * sanitisation) so it is deterministic and testable.
+ */
+export function rewriteCidReferences(
+  body: string,
+  messageId: string,
+  attachments: readonly AttachmentMeta[] | undefined,
+): string {
+  if (!body || !attachments || attachments.length === 0) return body;
+  const byCid = new Map<string, AttachmentMeta>();
+  for (const a of attachments) {
+    if (a.contentId) byCid.set(normalizeContentId(a.contentId), a);
+  }
+  if (byCid.size === 0) return body;
+
+  // Match cid: references inside quoted src attributes (single or double quotes).
+  return body.replace(/(src\s*=\s*)(["'])cid:([^"']+)\2/gi, (whole, prefix, quote, ref) => {
+    const match = byCid.get(normalizeContentId(String(ref)));
+    if (!match) return whole;
+    const url = `/api/attachments/${encodeURIComponent(messageId)}/${encodeURIComponent(match.id)}`;
+    return `${prefix}${quote}${url}${quote}`;
+  });
+}

@@ -24,6 +24,7 @@ import {
   type CheckedDnsRecord,
 } from '../domain/dns-records';
 import { assertCanBootstrap, type GenesisRequest } from '../domain/genesis';
+import { detectProviderFromNs, type DnsProviderInfo } from '../domain/dns-provider';
 import type {
   Clock,
   DkimKeyGeneratorPort,
@@ -32,15 +33,27 @@ import type {
   OrgUnitRepository,
   UserRepository,
 } from '../ports/outbound/repositories';
+import type {
+  DomainConnectSettings,
+  DomainConnectSettingsPort,
+} from '../ports/outbound/domain-connect';
 
 export interface IdentityServiceDeps {
   users: UserRepository;
   orgUnits: OrgUnitRepository;
   domains: DomainRepository;
   dns: DnsVerifierPort;
+  domainConnect: DomainConnectSettingsPort;
   dkim: DkimKeyGeneratorPort;
   mailDns: MailDnsConfig;
   clock: Clock;
+}
+
+/** What we could learn about who manages a domain's DNS (all signals best-effort). */
+export interface DnsProviderDetection {
+  provider: DnsProviderInfo | null;
+  domainConnect: DomainConnectSettings | null;
+  nsHosts: string[];
 }
 
 export interface Actor {
@@ -50,6 +63,25 @@ export interface Actor {
 
 function assert(condition: boolean, makeError: () => Error): asserts condition {
   if (!condition) throw makeError();
+}
+
+/**
+ * Domain Connect settings, when present, take precedence over the static NS table: the provider
+ * itself told us its name and where its DNS console lives, which beats our best-effort deep links.
+ */
+function overlayDomainConnect(
+  fromTable: DnsProviderInfo | null,
+  dc: DomainConnectSettings | null,
+): DnsProviderInfo | null {
+  if (!dc) return fromTable;
+  const controlPanel = dc.urlControlPanel;
+  return {
+    id: fromTable?.id ?? dc.providerId,
+    displayName: dc.providerName ?? fromTable?.displayName ?? dc.providerId,
+    dnsManagementUrl: (domain: string) =>
+      controlPanel ?? fromTable?.dnsManagementUrl(domain) ?? `https://${dc.providerId}`,
+    supportsDomainConnect: true,
+  };
 }
 
 export class IdentityService {
@@ -70,6 +102,8 @@ export class IdentityService {
       orgUnitId: null,
       status: 'active',
       phishingResistant2sv: req.phishingResistant2sv,
+      // The genesis admin sets their own password during setup — no forced change on first login.
+      mustChangePassword: false,
       createdAt: this.deps.clock.now().toISOString(),
     };
     await this.deps.users.save(user);
@@ -123,6 +157,8 @@ export class IdentityService {
       orgUnitId: input.orgUnitId ?? null,
       status: 'active',
       phishingResistant2sv: false,
+      // Admin-provisioned accounts always start with a temporary password the user must replace.
+      mustChangePassword: true,
       createdAt: this.deps.clock.now().toISOString(),
     };
     await this.deps.users.save(user);
@@ -137,6 +173,35 @@ export class IdentityService {
     const user = await this.deps.users.findById(userId);
     assert(!!user, () => new NotFoundError('User not found'));
     const updated: User = { ...user, status: 'suspended' };
+    await this.deps.users.save(updated);
+    return updated;
+  }
+
+  /**
+   * Admin-driven toggle of the forced-password-change flag (mirrors suspendUser). A "reset" issues a
+   * fresh temp password and calls this with `true` to force the user to change it again on next login.
+   */
+  async setMustChangePassword(actor: Actor, userId: UserId, value: boolean): Promise<User> {
+    assert(
+      can(actor.roles, 'admin.users.manage'),
+      () => new PermissionDeniedError('Not permitted'),
+    );
+    const user = await this.deps.users.findById(userId);
+    assert(!!user, () => new NotFoundError('User not found'));
+    const updated: User = { ...user, mustChangePassword: value };
+    await this.deps.users.save(updated);
+    return updated;
+  }
+
+  /**
+   * Self-serve completion of a forced password change: clears the flag after the caller has already
+   * updated the credential. Identity was proven by the caller's own session, so no role guard is
+   * needed here — the userId is the signed-in user's own id.
+   */
+  async completePasswordChange(userId: UserId): Promise<User> {
+    const user = await this.deps.users.findById(userId);
+    assert(!!user, () => new NotFoundError('User not found'));
+    const updated: User = { ...user, mustChangePassword: false };
     await this.deps.users.save(updated);
     return updated;
   }
@@ -273,6 +338,30 @@ export class IdentityService {
 
     const allVerified = records.every((r) => r.status === 'verified');
     return { registration: reg, records, allVerified };
+  }
+
+  /**
+   * Detect who manages this domain's DNS so the console can deep-link the owner into the right
+   * editor. Two independent signals are gathered in parallel — the NS-suffix table and Domain
+   * Connect discovery — and either may fail without failing the other (Promise.allSettled).
+   */
+  async detectDnsProvider(actor: Actor, domain: string): Promise<DnsProviderDetection> {
+    assert(
+      can(actor.roles, 'admin.mail_policy.manage'),
+      () => new PermissionDeniedError('Not permitted'),
+    );
+    const parsed = DomainName.parse(domain);
+    if (!parsed.ok) throw parsed.error;
+    const name = parsed.value.value;
+
+    const [nsResult, dcResult] = await Promise.allSettled([
+      this.deps.dns.nsRecords(name),
+      this.deps.domainConnect.fetchSettings(name),
+    ]);
+    const nsHosts = nsResult.status === 'fulfilled' ? nsResult.value : [];
+    const domainConnect = dcResult.status === 'fulfilled' ? dcResult.value : null;
+    const provider = overlayDomainConnect(detectProviderFromNs(nsHosts), domainConnect);
+    return { provider, domainConnect, nsHosts };
   }
 
   async listDomains(actor: Actor): Promise<DomainRegistration[]> {

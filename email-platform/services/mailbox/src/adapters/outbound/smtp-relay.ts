@@ -18,6 +18,8 @@ export interface MailTransport {
   sendMail(message: {
     from: string;
     to: string;
+    cc?: string;
+    bcc?: string;
     subject: string;
     text: string;
     html?: string;
@@ -97,15 +99,22 @@ export class SmtpRelayOutbound implements OutboundPort {
   async send(envelope: {
     from: string;
     to: string[];
+    cc?: string[];
+    bcc?: string[];
     subject: string;
     body: string;
     attachments?: OutboundAttachment[];
   }): Promise<void> {
     const isHtml = HTML_TAG.test(envelope.body);
     const dkim = await this.dkimFor(domainOf(envelope.from));
+    const cc = (envelope.cc ?? []).filter(Boolean);
+    const bcc = (envelope.bcc ?? []).filter(Boolean);
     await this.transport.sendMail({
       from: envelope.from,
       to: envelope.to.join(', '),
+      // Cc is a visible header; Bcc is delivered via the envelope only (nodemailer keeps it out of headers).
+      ...(cc.length ? { cc: cc.join(', ') } : {}),
+      ...(bcc.length ? { bcc: bcc.join(', ') } : {}),
       subject: envelope.subject,
       text: isHtml ? toText(envelope.body) : envelope.body,
       ...(isHtml ? { html: envelope.body } : {}),

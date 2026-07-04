@@ -83,6 +83,9 @@ importers:
       '@email-platform/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@email-platform/crypto':
+        specifier: workspace:*
+        version: link:../../packages/crypto
       '@email-platform/deliverability':
         specifier: workspace:*
         version: link:../../services/deliverability

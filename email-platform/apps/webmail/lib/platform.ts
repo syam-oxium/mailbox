@@ -16,7 +16,7 @@ import {
   createOutbound,
   MailboxService,
   InMemoryMailboxRepo,
-  InMemoryAttachmentBlobStore,
+  FileAttachmentBlobStore,
   FileMailboxRepo,
   type MailboxRepo,
   type AttachmentBlobStore,
@@ -67,6 +67,7 @@ interface Shared {
 
 function buildShared(): Shared {
   const s3Bucket = process.env.MEDIA_S3_BUCKET?.trim();
+  const mailboxStoreDir = process.env.MAILBOX_STORE_DIR?.trim() || undefined;
   const blobs: AttachmentBlobStore = s3Bucket
     ? new S3AttachmentBlobStore({
         bucket: s3Bucket,
@@ -74,7 +75,12 @@ function buildShared(): Shared {
           process.env.MEDIA_S3_REGION?.trim() || process.env.AWS_REGION?.trim() || 'ap-southeast-2',
         prefix: process.env.MEDIA_S3_PREFIX?.trim() || 'attachments/',
       })
-    : new InMemoryAttachmentBlobStore();
+    : // No S3 bucket → keep attachment bytes durable on disk (survives restart, makes inbound
+      // attachments deliverable) instead of RAM. Co-located with the mailbox store by default.
+      new FileAttachmentBlobStore(
+        process.env.ATTACHMENT_STORE_DIR?.trim() ||
+          (mailboxStoreDir ? `${mailboxStoreDir}/../attachments` : '/data/attachments'),
+      );
 
   const identityDir = process.env.IDENTITY_STORE_DIR?.trim();
   const domainStorePath = process.env.DOMAIN_STORE_PATH?.trim();
@@ -114,7 +120,7 @@ function buildShared(): Shared {
     contacts: con.service,
     directory: con.directory,
     mailboxes: new Map(),
-    mailboxStoreDir: process.env.MAILBOX_STORE_DIR?.trim() || undefined,
+    mailboxStoreDir,
     sharedMailboxId: '',
     seeded: false,
   };
@@ -332,7 +338,13 @@ export async function ensureSeeded(): Promise<void> {
   }
 
   shared.directory.set([
-    { email: 'ada@partner.com', firstName: 'Ada', lastName: 'Byron', org: 'Partner Co', title: 'CEO' },
+    {
+      email: 'ada@partner.com',
+      firstName: 'Ada',
+      lastName: 'Byron',
+      org: 'Partner Co',
+      title: 'CEO',
+    },
     { email: 'sam@acme.com', firstName: 'Sam', lastName: 'Rivera', org: 'Acme', title: 'PM' },
   ]);
   await shared.contacts.create({

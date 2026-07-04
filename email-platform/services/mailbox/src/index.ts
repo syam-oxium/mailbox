@@ -5,6 +5,7 @@ export * from './domain/search';
 export * from './domain/rules';
 export * from './domain/settings';
 export * from './domain/quota';
+export * from './domain/inline-images';
 export * from './application/mailbox-service';
 export type {
   MailboxRepo,
@@ -22,6 +23,7 @@ export {
   SequentialIds,
 } from './adapters/outbound/in-memory';
 export { FileMailboxRepo } from './adapters/outbound/file-store';
+export { FileAttachmentBlobStore } from './adapters/outbound/file-blob-store';
 export {
   SmtpRelayOutbound,
   createOutbound,

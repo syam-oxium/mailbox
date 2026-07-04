@@ -184,12 +184,38 @@ function gradeDkim(expected: string, txts: string[]): DnsRecordStatus {
   return hit ? 'verified' : 'mismatch';
 }
 
-function gradeDmarc(txts: string[]): DnsRecordStatus {
-  const dmarc = txts.filter((t) => t.trim().toLowerCase().startsWith('v=dmarc1'));
-  if (dmarc.length === 0) {
-    return txts.length === 0 ? 'not_propagated' : 'mismatch';
+/** Parse `key=value; key=value` DMARC tags into a lowercased map (whitespace-insensitive). */
+function parseDmarcTags(record: string): Map<string, string> {
+  const tags = new Map<string, string>();
+  for (const part of record.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    const key = part.slice(0, eq).trim().toLowerCase();
+    const val = part
+      .slice(eq + 1)
+      .replace(/\s+/g, '')
+      .toLowerCase();
+    if (key) tags.set(key, val);
   }
-  return 'verified';
+  return tags;
+}
+
+/**
+ * DMARC is "verified" only when the record we issued is actually the one published — not just any
+ * `v=DMARC1` string. A foreign/left-over DMARC (e.g. a registrar default pointing rua elsewhere) or
+ * a second conflicting record must NOT read as verified: per RFC 7489 §6.6.3, publishing more than
+ * one DMARC record makes receivers ignore the policy entirely, so it is effectively broken.
+ */
+function gradeDmarc(expected: string, txts: string[]): DnsRecordStatus {
+  const [published, ...extra] = txts.filter((t) => t.trim().toLowerCase().startsWith('v=dmarc1'));
+  if (published === undefined) return 'not_propagated';
+  if (extra.length > 0) return 'mismatch'; // multiple DMARC records ⇒ receivers treat as none
+  const want = parseDmarcTags(expected);
+  const got = parseDmarcTags(published);
+  // Must enforce at least the policy we issued and report to our address (proves it's *our* record).
+  const policyOk = !!want.get('p') && got.get('p') === want.get('p');
+  const ruaOk = !!want.get('rua') && got.get('rua') === want.get('rua');
+  return policyOk && ruaOk ? 'verified' : 'mismatch';
 }
 
 export function gradeMx(
@@ -211,7 +237,7 @@ export function gradeTxt(record: RequiredDnsRecord, txts: string[]): DnsRecordSt
     case 'dkim':
       return gradeDkim(record.value, txts);
     case 'dmarc':
-      return gradeDmarc(txts);
+      return gradeDmarc(record.value, txts);
     default:
       return 'not_propagated';
   }

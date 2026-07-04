@@ -16,10 +16,13 @@ import { ComposeContext, type ComposeInitial } from '@app/components/compose-con
 export function MailShell({
   folders,
   owner,
+  defaultSignatureHtml = '',
   children,
 }: {
   folders: { name: string; unread: number }[];
   owner: string;
+  /** Resolved signature HTML seeded into a NEW compose (SYS-MBX-007); empty when none configured. */
+  defaultSignatureHtml?: string;
   children: ReactNode;
 }) {
   const [navOpen, setNavOpen] = useState(false);
@@ -33,12 +36,22 @@ export function MailShell({
     setSearchOpen(true);
   }, []);
 
-  const openCompose = useCallback((initial?: ComposeInitial) => {
-    setComposeInitial(initial);
-    setComposeSeq((s) => s + 1);
-    setNavOpen(false);
-    setComposeOpen(true);
-  }, []);
+  const openCompose = useCallback(
+    (initial?: ComposeInitial) => {
+      // For a fresh compose (no reply/forward body supplied) seed the default signature below an
+      // empty paragraph so the editor opens WYSIWYG with it. Reply/forward callers own their body
+      // (the signature is appended after the quoted block there), so we don't overwrite it.
+      const seeded: ComposeInitial | undefined =
+        initial?.body === undefined && defaultSignatureHtml
+          ? { ...(initial ?? {}), body: `<p><br></p>${defaultSignatureHtml}` }
+          : initial;
+      setComposeInitial(seeded);
+      setComposeSeq((s) => s + 1);
+      setNavOpen(false);
+      setComposeOpen(true);
+    },
+    [defaultSignatureHtml],
+  );
 
   const composeApi = useMemo(() => ({ open: openCompose }), [openCompose]);
 

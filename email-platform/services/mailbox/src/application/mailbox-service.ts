@@ -17,8 +17,9 @@ import {
   type OutboxEntry,
 } from '../domain/compose';
 import { parseQuery, matchesQuery } from '../domain/search';
+import { findInlineImageRefs, rewriteInlineImageSrc } from '../domain/inline-images';
 import { validateLabelTree, type Label } from '../domain/folders';
-import { vacationActive } from '../domain/settings';
+import { vacationActive, type Signature } from '../domain/settings';
 import type {
   AttachmentBlobStore,
   Clock,
@@ -59,6 +60,22 @@ const UNDO_WINDOW_MS = 10 * 60 * 1000;
 
 /** Fail-safe cap on total attachment bytes (matches SEND_LIMIT_BYTES / SYS-NFR-003). */
 const MAX_ATTACHMENTS_TOTAL_BYTES = 25 * 1024 * 1024;
+
+/** Content-ID host suffix for embedded inline images. A syntactically valid domain-ish token, no spaces. */
+const INLINE_CID_DOMAIN = 'mailbox.local';
+
+/** Parse a `data:image/<type>;base64,<payload>` URL into transport-ready bytes (application-side I/O). */
+function parseImageDataUrl(dataUrl: string): { contentType: string; bytes: Uint8Array } | null {
+  const match = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(dataUrl.trim());
+  if (!match) return null;
+  try {
+    const bytes = Uint8Array.from(Buffer.from(match[2]!.replace(/\s+/g, ''), 'base64'));
+    if (bytes.byteLength === 0) return null;
+    return { contentType: match[1]!.toLowerCase(), bytes };
+  } catch {
+    return null;
+  }
+}
 
 /** Hydrate attachment metadata into transport attachments (raw bytes) from the blob store. */
 async function hydrateAttachments(
@@ -269,12 +286,16 @@ export class MailboxService {
     this.assertAttachmentSize(input.attachments);
 
     const attachments = await hydrateAttachments(this.deps.blobs, input.attachments);
+    const { body: outboundBody, inlineAttachments } = await this.buildOutboundBody(input.body);
+    const outboundAttachments = [...attachments, ...inlineAttachments];
     await this.deps.outbound.send({
       from: this.deps.owner,
-      to: [...to, ...cc, ...bcc],
+      to,
+      ...(cc.length ? { cc } : {}),
+      ...(bcc.length ? { bcc } : {}),
       subject: input.subject,
-      body: input.body,
-      ...(attachments.length ? { attachments } : {}),
+      body: outboundBody,
+      ...(outboundAttachments.length ? { attachments: outboundAttachments } : {}),
     });
 
     // A brand-new compose starts its own conversation — do NOT subject-match into an existing one.
@@ -316,6 +337,59 @@ export class MailboxService {
   }
 
   /**
+   * Embed inline images so the message renders at EXTERNAL recipients (Doc-1 SYS-MBX-002). Editor images
+   * point at our auth-gated `/api/images/<id>` URL, which Zoho/Gmail cannot fetch — so they render blank
+   * away from our own webmail. For the OUTBOUND MIME only, we rewrite each such `<img src>` to
+   * `cid:<contentId>` and attach the bytes as an inline `cid:` part so the image travels inside the
+   * message. Blob refs are hydrated from the blob store; base64 data URIs are decoded in place. Missing
+   * blobs are left as-is (no attachment) rather than failing the send. The STORED Sent copy keeps the
+   * ORIGINAL body (still `/api/images/<id>`), which our own webmail renders fine — so the caller passes
+   * `input.body`, not this rewritten body, to the repository.
+   */
+  private async buildOutboundBody(
+    body: string,
+  ): Promise<{ body: string; inlineAttachments: OutboundAttachment[] }> {
+    const refs = findInlineImageRefs(body);
+    if (refs.length === 0) return { body, inlineAttachments: [] };
+
+    let outboundBody = body;
+    const inlineAttachments: OutboundAttachment[] = [];
+    let totalBytes = 0;
+
+    for (const ref of refs) {
+      let content: Uint8Array | null = null;
+      let contentType = 'application/octet-stream';
+      let filename = 'image';
+
+      if (ref.kind === 'blob' && ref.blobId) {
+        const blob = await this.deps.blobs.get(ref.blobId);
+        if (!blob) continue; // Missing blob: leave the src untouched, embed nothing.
+        content = blob.bytes;
+        contentType = blob.contentType;
+        filename = blob.filename || 'image';
+      } else if (ref.kind === 'data' && ref.dataUrl) {
+        const parsed = parseImageDataUrl(ref.dataUrl);
+        if (!parsed) continue;
+        content = parsed.bytes;
+        contentType = parsed.contentType;
+      }
+      if (!content) continue;
+
+      totalBytes += content.byteLength;
+      if (totalBytes > MAX_ATTACHMENTS_TOTAL_BYTES) {
+        throw new ValidationError('Attachments exceed the size limit');
+      }
+
+      // Content-ID must be a syntactically valid token with no spaces; the adapter maps it onto `cid`.
+      const contentId = `${this.deps.ids.next('img')}@${INLINE_CID_DOMAIN}`;
+      inlineAttachments.push({ filename, contentType, content, inline: true, contentId });
+      outboundBody = rewriteInlineImageSrc(outboundBody, ref.src, contentId);
+    }
+
+    return { body: outboundBody, inlineAttachments };
+  }
+
+  /**
    * Reply to / forward from a message within its conversation (Doc-1 SYS-MBX-002). Transmits via the
    * outbound port and files the Sent copy into the SAME thread (carrying the original's references),
    * so the sent message appears inline in the conversation immediately. Returns the stored copy so the
@@ -341,14 +415,17 @@ export class MailboxService {
     if (to.length === 0) throw new ValidationError('A reply needs at least one recipient');
     this.assertAttachmentSize(input.attachments);
 
-    const recipients = [...to, ...cc, ...bcc];
     const attachments = await hydrateAttachments(this.deps.blobs, input.attachments);
+    const { body: outboundBody, inlineAttachments } = await this.buildOutboundBody(input.body);
+    const outboundAttachments = [...attachments, ...inlineAttachments];
     await this.deps.outbound.send({
       from: this.deps.owner,
-      to: recipients,
+      to,
+      ...(cc.length ? { cc } : {}),
+      ...(bcc.length ? { bcc } : {}),
       subject: input.subject,
-      body: input.body,
-      ...(attachments.length ? { attachments } : {}),
+      body: outboundBody,
+      ...(outboundAttachments.length ? { attachments: outboundAttachments } : {}),
     });
 
     const snippet = input.body
@@ -470,5 +547,74 @@ export class MailboxService {
     const full: Rule = { ...rule, id: this.deps.ids.next('rule') };
     await this.deps.repo.saveRule(full);
     return full;
+  }
+
+  // ---- Signatures (SYS-MBX-007) ----
+  /**
+   * Create a managed signature (read-modify-write over settings, mirroring createLabel). The id is
+   * minted via the injected id generator — never Date.now()/Math.random(). When `makeDefault` is set
+   * (or this is the very first signature) it becomes the account default.
+   */
+  async createSignature(input: {
+    name: string;
+    html: string;
+    fromAddresses?: string[];
+    makeDefault?: boolean;
+  }): Promise<Signature> {
+    const settings = await this.deps.repo.getSettings();
+    const signature: Signature = {
+      id: this.deps.ids.next('sig'),
+      name: input.name.trim(),
+      html: input.html,
+      fromAddresses: (input.fromAddresses ?? []).map((a) => a.trim()).filter(Boolean),
+    };
+    const signatures = [...settings.signatures, signature];
+    const defaultSignatureId =
+      input.makeDefault || settings.signatures.length === 0
+        ? signature.id
+        : settings.defaultSignatureId;
+    await this.deps.repo.saveSettings({ ...settings, signatures, defaultSignatureId });
+    return signature;
+  }
+
+  /** Patch a signature in place (immutable copy). Missing ids raise NotFoundError. */
+  async updateSignature(
+    id: string,
+    patch: Partial<Pick<Signature, 'name' | 'html' | 'fromAddresses'>>,
+  ): Promise<Signature> {
+    const settings = await this.deps.repo.getSettings();
+    const existing = settings.signatures.find((s) => s.id === id);
+    if (!existing) throw new NotFoundError('Signature not found');
+    const updated: Signature = {
+      ...existing,
+      ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+      ...(patch.html !== undefined ? { html: patch.html } : {}),
+      ...(patch.fromAddresses !== undefined
+        ? { fromAddresses: patch.fromAddresses.map((a) => a.trim()).filter(Boolean) }
+        : {}),
+    };
+    const signatures = settings.signatures.map((s) => (s.id === id ? updated : s));
+    await this.deps.repo.saveSettings({ ...settings, signatures });
+    return updated;
+  }
+
+  /** Delete a signature; if it was the default, the default clears (or falls to the first remaining). */
+  async deleteSignature(id: string): Promise<void> {
+    const settings = await this.deps.repo.getSettings();
+    const signatures = settings.signatures.filter((s) => s.id !== id);
+    let defaultSignatureId = settings.defaultSignatureId;
+    if (defaultSignatureId === id) {
+      defaultSignatureId = signatures[0]?.id ?? null;
+    }
+    await this.deps.repo.saveSettings({ ...settings, signatures, defaultSignatureId });
+  }
+
+  /** Set the account default signature. `null` clears it; unknown ids raise NotFoundError. */
+  async setDefaultSignature(id: string | null): Promise<void> {
+    const settings = await this.deps.repo.getSettings();
+    if (id !== null && !settings.signatures.some((s) => s.id === id)) {
+      throw new NotFoundError('Signature not found');
+    }
+    await this.deps.repo.saveSettings({ ...settings, defaultSignatureId: id });
   }
 }

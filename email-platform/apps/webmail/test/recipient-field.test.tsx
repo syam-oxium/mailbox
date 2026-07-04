@@ -46,6 +46,21 @@ describe('RecipientField (recipient chips + autocomplete)', () => {
     expect(hidden(container, 'to')).toHaveValue('sam@acme.com');
   });
 
+  it('submits a valid typed address even without Enter (guards the dropped-Cc race)', () => {
+    // Regression: clicking Send right after typing an address used to drop it, because the hidden
+    // value only reflected committed chips and the blur-commit re-render raced the form submit.
+    const { container } = render(<RecipientField name="cc" label="Cc recipients" inputId="cc" />);
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'goutham@example.com' } });
+    // No Enter, no blur — the hidden value must already include the typed address.
+    expect(hidden(container, 'cc')).toHaveValue('goutham@example.com');
+  });
+
+  it('does not submit an incomplete typed token', () => {
+    const { container } = render(<RecipientField name="cc" label="Cc recipients" inputId="cc" />);
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'goutham@' } });
+    expect(hidden(container, 'cc')).toHaveValue('');
+  });
+
   it('does not commit a non-email token', () => {
     const { container } = render(<RecipientField name="to" label="To recipients" inputId="to" />);
     const input = screen.getByRole('combobox');

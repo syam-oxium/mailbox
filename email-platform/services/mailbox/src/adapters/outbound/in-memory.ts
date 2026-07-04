@@ -72,6 +72,8 @@ export class CapturingOutbound implements OutboundPort {
   readonly sent: Array<{
     from: string;
     to: string[];
+    cc?: string[];
+    bcc?: string[];
     subject: string;
     body: string;
     attachments?: OutboundAttachment[];
@@ -79,6 +81,8 @@ export class CapturingOutbound implements OutboundPort {
   async send(envelope: {
     from: string;
     to: string[];
+    cc?: string[];
+    bcc?: string[];
     subject: string;
     body: string;
     attachments?: OutboundAttachment[];

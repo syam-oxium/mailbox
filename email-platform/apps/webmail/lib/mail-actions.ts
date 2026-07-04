@@ -73,7 +73,8 @@ export async function sendMail(_prev: ReplyResult, formData: FormData): Promise<
   const cc = parseList('cc');
   const bcc = parseList('bcc');
   const subject = String(formData.get('subject') ?? '');
-  const body = String(formData.get('body') ?? '');
+  // The compose body is rich HTML from the editor — sanitize before it is stored/rendered.
+  const body = sanitizeEmailHtml(String(formData.get('body') ?? ''));
   if (to.length === 0) return { ok: false, message: 'Add at least one recipient.' };
 
   let attachments: AttachmentMeta[] = [];
@@ -113,7 +114,8 @@ export async function submitReply(_prev: ReplyResult, formData: FormData): Promi
       .filter(Boolean);
   const messageId = String(formData.get('messageId') ?? '');
   const subject = String(formData.get('subject') ?? '');
-  const body = String(formData.get('body') ?? '');
+  // Reply body is rich HTML from the editor — sanitize before it is stored/rendered.
+  const body = sanitizeEmailHtml(String(formData.get('body') ?? ''));
   const to = parseList('to');
   const cc = parseList('cc');
   const bcc = parseList('bcc');
@@ -376,8 +378,10 @@ export async function updateSettings(
   const current = await platform.repo.getSettings();
   await platform.repo.saveSettings({
     ...current,
-    // Signature is rich HTML — sanitize before persisting (it is later rendered in messages).
-    signatureHtml: sanitizeEmailHtml(String(formData.get('signature') ?? '')),
+    // Signatures are managed via the Signatures card (SignatureManager) — this form no longer
+    // submits a `signature` field. We intentionally preserve `current.signatureHtml` (spread above)
+    // as a back-compat fallback that `resolveSignature` uses when no managed signatures exist, so a
+    // user who only ever set the legacy single signature keeps it. Do NOT overwrite/wipe it here.
     theme: String(formData.get('theme') ?? 'system') as 'system' | 'light' | 'dark',
     keyboardShortcuts: formData.get('shortcuts') === 'on',
     vacation: {
@@ -389,4 +393,83 @@ export async function updateSettings(
   });
   revalidatePath('/mail/settings');
   return { ok: true, message: 'Settings saved.' };
+}
+
+// ---- Signatures (SYS-MBX-007) ----
+// The signature `html` is rich text from the editor, so it is sanitized before it is persisted (it
+// is later rendered inside outgoing messages). Recipient associations are a plain comma list.
+
+const parseAddresses = (raw: FormDataEntryValue | null): string[] =>
+  String(raw ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+/** Create a managed signature from the Signatures card. */
+export async function createSignature(
+  _prev: ActionResult,
+  formData: FormData,
+): Promise<ActionResult> {
+  if (!requireAuth()) return { ok: false, message: 'Not authenticated' };
+  const name = String(formData.get('name') ?? '').trim();
+  if (!name) return { ok: false, message: 'Name your signature.' };
+  try {
+    await platform.mailbox.createSignature({
+      name,
+      html: sanitizeEmailHtml(String(formData.get('html') ?? '')),
+      fromAddresses: parseAddresses(formData.get('fromAddresses')),
+      makeDefault: formData.get('makeDefault') === 'on',
+    });
+    revalidatePath('/mail/settings');
+    return { ok: true, message: `Signature “${name}” created.` };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : 'Could not create signature.' };
+  }
+}
+
+/** Update an existing signature (name / html / associated from-addresses). */
+export async function updateSignature(
+  _prev: ActionResult,
+  formData: FormData,
+): Promise<ActionResult> {
+  if (!requireAuth()) return { ok: false, message: 'Not authenticated' };
+  const id = String(formData.get('id') ?? '');
+  const name = String(formData.get('name') ?? '').trim();
+  if (!id) return { ok: false, message: 'Missing signature.' };
+  if (!name) return { ok: false, message: 'Name your signature.' };
+  try {
+    await platform.mailbox.updateSignature(id, {
+      name,
+      html: sanitizeEmailHtml(String(formData.get('html') ?? '')),
+      fromAddresses: parseAddresses(formData.get('fromAddresses')),
+    });
+    revalidatePath('/mail/settings');
+    return { ok: true, message: 'Signature updated.' };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : 'Could not update signature.' };
+  }
+}
+
+/** Delete a signature by id. */
+export async function deleteSignature(id: string): Promise<ActionResult> {
+  if (!requireAuth()) return { ok: false, message: 'Not authenticated' };
+  try {
+    await platform.mailbox.deleteSignature(id);
+    revalidatePath('/mail/settings');
+    return { ok: true, message: 'Signature deleted.' };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : 'Could not delete signature.' };
+  }
+}
+
+/** Set (or clear, with null) the account default signature. */
+export async function setDefaultSignature(id: string | null): Promise<ActionResult> {
+  if (!requireAuth()) return { ok: false, message: 'Not authenticated' };
+  try {
+    await platform.mailbox.setDefaultSignature(id);
+    revalidatePath('/mail/settings');
+    return { ok: true, message: 'Default signature updated.' };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : 'Could not set default.' };
+  }
 }

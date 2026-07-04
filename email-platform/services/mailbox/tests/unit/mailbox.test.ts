@@ -209,7 +209,11 @@ describe('mailbox / reply (SYS-MBX-002)', () => {
     });
     expect(sent.to).toEqual(['a@x.com']);
     const transmitted = outbound.sent.at(-1)!;
-    expect(transmitted.to).toEqual(['a@x.com', 'c@x.com', 'b@x.com']);
+    // To/Cc/Bcc are delivered as SEPARATE envelope fields — the adapter renders To + Cc headers and
+    // keeps Bcc out of the headers, so Bcc never leaks onto the visible recipient lines.
+    expect(transmitted.to).toEqual(['a@x.com']);
+    expect(transmitted.cc).toEqual(['c@x.com']);
+    expect(transmitted.bcc).toEqual(['b@x.com']);
   });
 });
 
@@ -228,7 +232,10 @@ describe('mailbox / compose send (SYS-MBX-002)', () => {
     expect(sent.to).toEqual(['alex@x.com']); // cc/bcc kept off the To line
     expect(sent.snippet).toBe('Hi Alex and Jane');
     const transmitted = outbound.sent.at(-1)!;
-    expect(transmitted.to).toEqual(['alex@x.com', 'jane@x.com', 'secret@x.com']);
+    // Delivered as separate envelope fields (To/Cc visible, Bcc private) — not merged into To.
+    expect(transmitted.to).toEqual(['alex@x.com']);
+    expect(transmitted.cc).toEqual(['jane@x.com']);
+    expect(transmitted.bcc).toEqual(['secret@x.com']);
 
     // Appears in Sent, and undo removes it.
     expect((await service.listFolder('Sent')).some((t) => t.threadId === sent.threadId)).toBe(true);

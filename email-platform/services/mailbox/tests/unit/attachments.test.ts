@@ -108,3 +108,104 @@ describe('mailbox / attachments (SYS-MBX-003)', () => {
     expect(outbound.sent.at(-1)!.attachments?.[0]?.contentType).toBe('image/png');
   });
 });
+
+describe('mailbox / inline images embedded as cid on send (SYS-MBX-002)', () => {
+  it('embeds an /api/images blob as a cid attachment and rewrites the outbound body, keeping the Sent copy unchanged', async () => {
+    const { service, outbound, blobs } = setup();
+    const put = await blobs.put(bytes('SIGPNG'), { contentType: 'image/png', filename: 'sig.png' });
+    const body = `<p>Hi</p><img src="/api/images/${put.id}" alt="sig">`;
+
+    const sent = await service.sendComposed({ to: ['ext@zoho.com'], subject: 'Hello', body });
+
+    const transmitted = outbound.sent.at(-1)!;
+    const inline = transmitted.attachments!;
+    expect(inline).toHaveLength(1);
+    const cid = inline[0]!.contentId!;
+    expect(cid).toMatch(/^img-\d+@mailbox\.local$/);
+    expect(inline[0]!.filename).toBe('sig.png');
+    expect(inline[0]!.contentType).toBe('image/png');
+    expect(inline[0]!.inline).toBe(true);
+    expect(new TextDecoder().decode(inline[0]!.content)).toBe('SIGPNG');
+
+    // Outbound body references the image by cid; no more /api/images URL travels externally.
+    expect(transmitted.body).toContain(`src="cid:${cid}"`);
+    expect(transmitted.body).not.toContain('/api/images/');
+
+    // Stored Sent copy is unchanged — our own webmail keeps rendering /api/images.
+    expect(sent.body).toBe(body);
+    expect(sent.body).toContain(`/api/images/${put.id}`);
+  });
+
+  it('embeds a base64 data: image as a cid attachment', async () => {
+    const { service, outbound } = setup();
+    const dataUrl = `data:image/gif;base64,${Buffer.from('GIFBYTES').toString('base64')}`;
+    const body = `<img src="${dataUrl}">`;
+
+    await service.sendComposed({ to: ['ext@zoho.com'], subject: 'D', body });
+
+    const transmitted = outbound.sent.at(-1)!;
+    expect(transmitted.attachments).toHaveLength(1);
+    const cid = transmitted.attachments![0]!.contentId!;
+    expect(transmitted.attachments![0]!.contentType).toBe('image/gif');
+    expect(new TextDecoder().decode(transmitted.attachments![0]!.content)).toBe('GIFBYTES');
+    expect(transmitted.body).toBe(`<img src="cid:${cid}">`);
+  });
+
+  it('leaves external https images untouched and embeds nothing', async () => {
+    const { service, outbound } = setup();
+    const body = '<img src="https://cdn.example.com/logo.png">';
+    await service.sendComposed({ to: ['ext@zoho.com'], subject: 'X', body });
+    const transmitted = outbound.sent.at(-1)!;
+    expect(transmitted.attachments ?? []).toHaveLength(0);
+    expect(transmitted.body).toBe(body);
+  });
+
+  it('leaves the src as-is and embeds nothing when the blob is missing', async () => {
+    const { service, outbound } = setup();
+    const body = '<img src="/api/images/att_missing">';
+    await service.sendComposed({ to: ['ext@zoho.com'], subject: 'M', body });
+    const transmitted = outbound.sent.at(-1)!;
+    expect(transmitted.attachments ?? []).toHaveLength(0);
+    expect(transmitted.body).toBe(body);
+  });
+
+  it('embeds inline images on reply too, alongside file attachments', async () => {
+    const { service, outbound, blobs } = setup();
+    const original = await service.receive({
+      from: 'ada@partner.com',
+      to: ['me@acme.com'],
+      subject: 'Q',
+      body: 'x',
+      messageIdHeader: 'o1@x',
+    });
+    const img = await blobs.put(bytes('INLINE'), { contentType: 'image/png', filename: 'i.png' });
+    const file = await blobs.put(bytes('DOC'), {
+      contentType: 'application/pdf',
+      filename: 'r.pdf',
+    });
+
+    await service.reply(original.id, {
+      to: ['ada@partner.com'],
+      subject: 'Re: Q',
+      body: `<p>See sig</p><img src="/api/images/${img.id}">`,
+      attachments: [
+        {
+          id: file.id,
+          blobId: file.id,
+          filename: 'r.pdf',
+          contentType: 'application/pdf',
+          size: file.size,
+          sha256: file.sha256,
+          inline: false,
+        },
+      ],
+    });
+
+    const transmitted = outbound.sent.at(-1)!;
+    const filenames = transmitted.attachments!.map((a) => a.filename).sort();
+    expect(filenames).toEqual(['i.png', 'r.pdf']);
+    const inline = transmitted.attachments!.find((a) => a.filename === 'i.png')!;
+    expect(inline.contentId).toBeDefined();
+    expect(transmitted.body).toContain(`src="cid:${inline.contentId}"`);
+  });
+});

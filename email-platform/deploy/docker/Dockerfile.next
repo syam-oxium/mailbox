@@ -23,6 +23,9 @@ ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 WORKDIR /app
 RUN addgroup -S nodejs && adduser -S nextjs -G nodejs
+# Pre-create the durable data dir owned by the runtime user. A fresh named volume mounted at /data
+# inherits this ownership, so the non-root app can write users/domains/mailboxes without a manual chown.
+RUN mkdir -p /data && chown nextjs:nodejs /data
 
 # Next standalone output preserves the monorepo layout under .next/standalone/.
 COPY --from=build --chown=nextjs:nodejs /repo/apps/${APP}/.next/standalone ./

@@ -27,21 +27,28 @@ class JsonKeyedStore<T> {
   ) {}
 
   private async load(): Promise<Map<string, T>> {
+    let stat: Awaited<ReturnType<typeof fs.stat>>;
     try {
-      const stat = await fs.stat(this.filePath);
-      if (this.cache && stat.mtimeMs === this.mtimeMs) return this.cache;
-      const raw = await fs.readFile(this.filePath, 'utf8');
-      const list: unknown = JSON.parse(raw);
-      const map = new Map<string, T>();
-      if (Array.isArray(list)) for (const it of list as T[]) map.set(this.keyOf(it), it);
-      this.cache = map;
-      this.mtimeMs = stat.mtimeMs;
+      stat = await fs.stat(this.filePath);
     } catch (err: unknown) {
-      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-        console.error(`[JsonKeyedStore] could not read ${this.filePath}:`, err);
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        // The file genuinely does not exist yet (fresh install) — an empty store is correct.
+        this.cache = this.cache ?? new Map();
+        return this.cache;
       }
-      this.cache = this.cache ?? new Map();
+      // Any OTHER stat failure (EACCES, EIO, …) must NOT be treated as "empty store": callers like
+      // startDomainVerification key idempotency off "does this record exist?", so a silent empty map
+      // would make them regenerate security-critical material (tokens, DKIM keys). Fail loud instead.
+      throw err;
     }
+    if (this.cache && stat.mtimeMs === this.mtimeMs) return this.cache;
+    // Reads below (EACCES) or a corrupt/partial file (SyntaxError) also propagate for the same reason.
+    const raw = await fs.readFile(this.filePath, 'utf8');
+    const list: unknown = JSON.parse(raw);
+    const map = new Map<string, T>();
+    if (Array.isArray(list)) for (const it of list as T[]) map.set(this.keyOf(it), it);
+    this.cache = map;
+    this.mtimeMs = stat.mtimeMs;
     return this.cache;
   }
 

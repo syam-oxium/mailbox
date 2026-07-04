@@ -45,7 +45,11 @@ export class FileMailboxRepo implements MailboxRepo {
     try {
       const raw = await fs.readFile(this.filePath, 'utf8');
       const parsed = JSON.parse(raw) as Partial<MailboxDoc>;
-      this.doc = { ...emptyDoc(), ...parsed, settings: { ...DEFAULT_SETTINGS, ...parsed.settings } };
+      this.doc = {
+        ...emptyDoc(),
+        ...parsed,
+        settings: { ...DEFAULT_SETTINGS, ...parsed.settings },
+      };
     } catch (err: unknown) {
       if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
         console.error(`[FileMailboxRepo] could not read ${this.filePath}:`, err);

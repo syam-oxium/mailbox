@@ -70,4 +70,39 @@ describe('FileMailboxRepo', () => {
     await r.saveSettings({ ...s, signatureHtml: '<p>Best, Sam</p>' });
     expect((await new FileMailboxRepo(path).getSettings()).signatureHtml).toBe('<p>Best, Sam</p>');
   });
+
+  it('round-trips managed signatures and the default id', async () => {
+    const path = tmp();
+    const r = new FileMailboxRepo(path);
+    const s = await r.getSettings();
+    await r.saveSettings({
+      ...s,
+      signatures: [
+        { id: 'sig-1', name: 'Work', html: '<p>Best, Sam</p>', fromAddresses: ['sam@acme.com'] },
+      ],
+      defaultSignatureId: 'sig-1',
+    });
+    const reopened = await new FileMailboxRepo(path).getSettings();
+    expect(reopened.signatures).toHaveLength(1);
+    expect(reopened.signatures[0]).toEqual({
+      id: 'sig-1',
+      name: 'Work',
+      html: '<p>Best, Sam</p>',
+      fromAddresses: ['sam@acme.com'],
+    });
+    expect(reopened.defaultSignatureId).toBe('sig-1');
+  });
+
+  it('back-fills new signature fields for a settings blob written before they existed', async () => {
+    const path = tmp();
+    // Simulate an older on-disk document with no signatures/defaultSignatureId keys.
+    await fs.writeFile(
+      path,
+      JSON.stringify({ settings: { signatureHtml: '<p>Legacy</p>', theme: 'dark' } }),
+    );
+    const settings = await new FileMailboxRepo(path).getSettings();
+    expect(settings.signatureHtml).toBe('<p>Legacy</p>');
+    expect(settings.signatures).toEqual([]); // default-merged on load
+    expect(settings.defaultSignatureId).toBeNull();
+  });
 });

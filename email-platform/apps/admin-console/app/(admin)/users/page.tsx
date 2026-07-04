@@ -1,14 +1,20 @@
 import { Badge, Card, CardContent, CardHeader, CardTitle } from '@email-platform/ui';
 import { UserPlus } from 'lucide-react';
 import { platform } from '@app/lib/platform';
+import { getActor } from '@app/lib/session';
 import { PageShell } from '@app/components/page-shell';
 import { initials, avatarClass } from '@app/lib/ui-helpers';
 import { CreateUserForm } from './users-form';
+import { ResetPasswordForm } from './reset-password-form';
 
 export const dynamic = 'force-dynamic';
 
 export default async function UsersPage() {
+  const actor = getActor()!;
   const users = await platform.identity.service.listUsers();
+  const domains = (await platform.identity.service.listDomains(actor).catch(() => []))
+    .filter((d) => d.status === 'verified')
+    .map((d) => d.domain);
 
   return (
     <PageShell title="Users" description="Provision accounts and manage roles." width="wide">
@@ -21,7 +27,7 @@ export default async function UsersPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <CreateUserForm />
+            <CreateUserForm domains={domains} />
           </CardContent>
         </Card>
 
@@ -58,12 +64,18 @@ export default async function UsersPage() {
                   >
                     Status
                   </th>
+                  <th
+                    scope="col"
+                    className="px-4 py-3 text-left font-semibold text-muted-foreground"
+                  >
+                    Actions
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {users.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="px-4 py-10 text-center text-muted-foreground">
+                    <td colSpan={5} className="px-4 py-10 text-center text-muted-foreground">
                       No users yet.
                     </td>
                   </tr>
@@ -89,6 +101,9 @@ export default async function UsersPage() {
                         <Badge variant={u.status === 'active' ? 'secondary' : 'destructive'}>
                           {u.status === 'active' ? '● Active' : '○ Suspended'}
                         </Badge>
+                      </td>
+                      <td className="px-4 py-3">
+                        <ResetPasswordForm userId={u.id} email={u.email} />
                       </td>
                     </tr>
                   ))

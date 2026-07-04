@@ -17,6 +17,23 @@ import type { IdGenerator } from '../../ports/outbound/ports';
  * by SYS-ARCH-002); composition happens in the app/deployment entrypoint via `deliver`.
  */
 
+/**
+ * An attachment on the delivered envelope — carries the raw BYTES (base64-encoded for JSON transport)
+ * alongside the scanning metadata. The security-domain `InboundMessage` keeps metadata only (bytes
+ * would violate its purity); the raw bytes are threaded onto the deliver envelope here, straight from
+ * the parsed MIME, so the mailbox can store them durably.
+ */
+export interface DeliverableAttachment {
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  sha256: string;
+  /** Base64-encoded attachment bytes (JSON-safe over the wire; ~1.35× the byte size). */
+  contentBase64: string;
+  inline: boolean;
+  contentId?: string;
+}
+
 export interface DeliverableMessage {
   from: string;
   to: string[];
@@ -24,6 +41,7 @@ export interface DeliverableMessage {
   /** HTML body when present, else the plain-text body. */
   body: string;
   messageIdHeader: string;
+  attachments: DeliverableAttachment[];
 }
 
 export type Deliver = (msg: DeliverableMessage) => Promise<void>;
@@ -92,6 +110,26 @@ export function toInboundMessage(
 }
 
 /**
+ * Pure mapping from a parsed MIME message to the delivered-envelope attachments (raw bytes + scanning
+ * metadata). Kept separate from {@link toInboundMessage} — that shapes the purity-preserving pipeline
+ * message (metadata only); this carries the bytes the mailbox needs to store them durably.
+ */
+export function toDeliverableAttachments(parsed: ParsedMail): DeliverableAttachment[] {
+  return (parsed.attachments ?? []).map((att) => {
+    const inline = att.contentDisposition === 'inline' || att.related === true;
+    return {
+      filename: att.filename?.trim() || 'attachment',
+      contentType: att.contentType || 'application/octet-stream',
+      sizeBytes: att.size ?? att.content.length,
+      sha256: createHash('sha256').update(att.content).digest('hex'),
+      contentBase64: att.content.toString('base64'),
+      inline,
+      ...(att.contentId ? { contentId: att.contentId.replace(/^<|>$/g, '') } : {}),
+    };
+  });
+}
+
+/**
  * Ingest one raw RFC822 message: parse → authenticate → run the security pipeline → deliver when the
  * disposition permits. Exposed separately from the SMTP server so it can be exercised without a
  * socket.
@@ -114,6 +152,7 @@ export async function ingestRaw(
       subject: msg.subject,
       body: msg.body,
       messageIdHeader: parsed.messageId ?? `${id}@ingest`,
+      attachments: toDeliverableAttachments(parsed),
     });
   }
   return {

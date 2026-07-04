@@ -196,7 +196,7 @@ export function ComposeWindow({
               />
             </div>
 
-            <div className="px-4 py-3">
+            <div className="flex min-h-0 flex-1 flex-col px-4 py-3">
               <RichTextEditor
                 name="body"
                 ariaLabel="Message"

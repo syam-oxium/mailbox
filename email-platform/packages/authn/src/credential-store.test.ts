@@ -37,7 +37,7 @@ describe('FileCredentialStore', () => {
     expect(await new FileCredentialStore(path).verify('a@oxium.org', 'secret1')).toBe(true);
   });
 
-  it('reader sees a writer\'s update without a restart (mtime-aware, cross-process)', async () => {
+  it("reader sees a writer's update without a restart (mtime-aware, cross-process)", async () => {
     const path = tmp();
     const writer = new FileCredentialStore(path);
     const reader = new FileCredentialStore(path);

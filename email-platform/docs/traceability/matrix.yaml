@@ -4,6 +4,8 @@ requirements:
     status: done
     evidence:
       - services/identity-directory/tests/unit/identity-service.test.ts
+      - services/identity-directory/tests/unit/genesis.test.ts
+      - apps/admin-console/test/change-password-action.test.ts
   SYS-ADM-002:
     module: services/identity-directory
     status: done
@@ -380,6 +382,10 @@ requirements:
     evidence:
       - services/identity-directory/tests/unit/identity-service.test.ts
       - services/identity-directory/src/domain/domain-registration.ts
+      - services/identity-directory/tests/unit/dns-provider.test.ts
+      - services/identity-directory/tests/unit/domain-connect-discovery.test.ts
+      - services/identity-directory/tests/unit/genesis.test.ts
+      - services/identity-directory/tests/unit/file-store.test.ts
   SYS-FND-002:
     module: services/identity-directory
     status: done
@@ -423,6 +429,8 @@ requirements:
     evidence: &a6
       - services/inbound-security/tests/unit/inbound-security.test.ts
       - services/inbound-security/src/application/inbound-service.ts
+      - services/inbound-security/tests/unit/smtp-ingest.test.ts
+      - apps/webmail/test/inbound-route.test.ts
   SYS-INB-006:
     module: services/inbound-security
     status: done
@@ -481,12 +489,24 @@ requirements:
     evidence:
       - services/mailbox/tests/unit/mailbox.test.ts
       - services/mailbox/src/domain/compose.ts
+      - packages/ui/src/lib/sanitize-html.test.ts
+      - apps/webmail/test/inline-image.test.tsx
+      - apps/webmail/test/editor-upload-image.test.tsx
+      - services/mailbox/tests/unit/inline-images.test.ts
+      - services/mailbox/tests/unit/attachments.test.ts
   SYS-MBX-003:
     module: services/mailbox
     status: done
     evidence:
       - tests/acceptance/src/mailbox-compose.test.ts
       - services/mailbox/src/domain/compose.ts
+      - apps/webmail/test/mail-actions-sanitize.test.tsx
+      - packages/ui/src/lib/sanitize-html.test.ts
+      - apps/webmail/test/inline-image.test.tsx
+      - services/mailbox/tests/unit/file-blob-store.test.ts
+      - apps/webmail/test/inbound-route.test.ts
+      - apps/webmail/test/images-upload-route.test.ts
+      - apps/webmail/test/images-serve-route.test.ts
   SYS-MBX-004:
     module: services/mailbox
     status: done
@@ -511,6 +531,10 @@ requirements:
     evidence:
       - services/mailbox/tests/unit/mailbox.test.ts
       - services/mailbox/src/domain/settings.ts
+      - services/mailbox/tests/unit/signatures.test.ts
+      - services/mailbox/tests/unit/file-store.test.ts
+      - apps/webmail/test/signature-manager.test.tsx
+      - apps/webmail/test/settings-form.test.tsx
   SYS-MBX-008:
     module: services/mailbox
     status: done
@@ -1456,6 +1480,7 @@ requirements:
     evidence:
       - apps/admin-console/app/(admin)/quarantine/page.tsx
       - apps/admin-console/app/(admin)/security/page.tsx
+      - apps/admin-console/test/domains-provider.test.tsx
   UI-ADM-003:
     module: apps/admin-console
     status: done
@@ -1488,6 +1513,8 @@ requirements:
       - apps/admin-console/app/genesis/page.tsx
       - apps/admin-console/app/genesis/genesis-form.tsx
       - apps/admin-console/lib/actions.ts
+      - apps/admin-console/test/users-form.test.tsx
+      - apps/admin-console/test/change-password-action.test.ts
   UI-ADM-006:
     module: apps/admin-console
     status: done
@@ -1552,6 +1579,7 @@ requirements:
     evidence:
       - apps/webmail/components/compose-dialog.tsx
       - apps/webmail/lib/mail-actions.ts
+      - apps/webmail/test/mail-actions-sanitize.test.tsx
   UI-COMP-002:
     module: apps/webmail
     status: done
@@ -2299,6 +2327,8 @@ requirements:
     evidence:
       - apps/webmail/app/mail/settings/page.tsx
       - apps/webmail/app/mail/settings/settings-form.tsx
+      - apps/webmail/components/signature-manager.tsx
+      - apps/webmail/test/signature-manager.test.tsx
   UI-SET-002:
     module: apps/webmail
     status: done
@@ -2366,6 +2396,8 @@ requirements:
     evidence:
       - apps/webmail/app/mail/thread/[id]/page.tsx
       - apps/webmail/components/thread-actions.tsx
+      - apps/webmail/test/message-body.test.tsx
+      - apps/webmail/test/thread-view.test.tsx
   UI-THREAD-002:
     module: apps/webmail
     status: done

@@ -32,7 +32,9 @@ const server = createSmtpIngestServer(
         body: JSON.stringify(msg),
       });
       if (!res.ok) {
-        throw new Error(`webmail delivery failed: ${res.status} ${await res.text().catch(() => '')}`);
+        throw new Error(
+          `webmail delivery failed: ${res.status} ${await res.text().catch(() => '')}`,
+        );
       }
     },
   },

@@ -41,6 +41,30 @@ describe('SmtpRelayOutbound (SYS-MBX-002 real outbound transport)', () => {
     expect(sent[0]?.html).toBeUndefined();
   });
 
+  it('sets a visible Cc header and a private (envelope-only) Bcc, keeping both out of To', async () => {
+    const { transport, sent } = fakeTransport();
+    const relay = new SmtpRelayOutbound(transport);
+    await relay.send({
+      from: 'me@acme.com',
+      to: ['a@x.com'],
+      cc: ['c1@x.com', 'c2@x.com'],
+      bcc: ['secret@x.com'],
+      subject: 'Hi',
+      body: 'hello',
+    });
+    expect(sent[0]?.to).toBe('a@x.com'); // Cc/Bcc are NOT merged into To
+    expect(sent[0]?.cc).toBe('c1@x.com, c2@x.com'); // visible Cc header
+    expect(sent[0]?.bcc).toBe('secret@x.com'); // nodemailer delivers Bcc via envelope, not a header
+  });
+
+  it('omits cc/bcc fields entirely when there are none', async () => {
+    const { transport, sent } = fakeTransport();
+    const relay = new SmtpRelayOutbound(transport);
+    await relay.send({ from: 'me@acme.com', to: ['a@x.com'], subject: 'Hi', body: 'hello' });
+    expect(sent[0]?.cc).toBeUndefined();
+    expect(sent[0]?.bcc).toBeUndefined();
+  });
+
   it('sends HTML bodies with a stripped text alternative', async () => {
     const { transport, sent } = fakeTransport();
     const relay = new SmtpRelayOutbound(transport);

@@ -3,6 +3,7 @@ import { simpleParser } from 'mailparser';
 import {
   ingestRaw,
   toInboundMessage,
+  toDeliverableAttachments,
   type Deliver,
   type DeliverableMessage,
   type IngestDeps,
@@ -73,6 +74,26 @@ describe('toInboundMessage (MIME → pipeline message)', () => {
   });
 });
 
+describe('toDeliverableAttachments (MIME → deliverable bytes)', () => {
+  it('carries raw bytes (base64), contentType, size and sha256', async () => {
+    const parsed = await simpleParser(Buffer.from(RAW));
+    const atts = toDeliverableAttachments(parsed);
+    expect(atts).toHaveLength(1);
+    expect(atts[0]).toMatchObject({
+      filename: 'a.txt',
+      contentType: 'text/plain',
+      sizeBytes: 5,
+      inline: false,
+    });
+    // "hello" round-trips through base64…
+    expect(Buffer.from(atts[0]!.contentBase64, 'base64').toString()).toBe('hello');
+    // …and keeps the same sha256 the scanner sees.
+    expect(atts[0]?.sha256).toBe(
+      '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824',
+    );
+  });
+});
+
 describe('ingestRaw (parse → pipeline → conditional delivery)', () => {
   it('delivers a message the pipeline accepts', async () => {
     const { deps, delivered } = fakeDeps('deliver');
@@ -81,6 +102,15 @@ describe('ingestRaw (parse → pipeline → conditional delivery)', () => {
     expect(delivered).toHaveLength(1);
     expect(delivered[0]).toMatchObject({ from: 'ada@partner.com', subject: 'Report' });
     expect(delivered[0]?.messageIdHeader).toBe('<m1@partner.com>');
+  });
+
+  it('threads attachment bytes + contentType through to the delivered envelope', async () => {
+    const { deps, delivered } = fakeDeps('deliver');
+    await ingestRaw(deps, Buffer.from(RAW), {});
+    const atts = delivered[0]?.attachments ?? [];
+    expect(atts).toHaveLength(1);
+    expect(atts[0]?.contentType).toBe('text/plain');
+    expect(Buffer.from(atts[0]!.contentBase64, 'base64').toString()).toBe('hello');
   });
 
   it('withholds a quarantined message from the inbox', async () => {

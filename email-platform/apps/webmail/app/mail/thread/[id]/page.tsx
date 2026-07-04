@@ -1,8 +1,9 @@
 import { notFound } from 'next/navigation';
+import { resolveSignature } from '@email-platform/mailbox';
 import { platform } from '@app/lib/platform';
 import { ThreadView } from '@app/components/thread-view';
 import { formatFullTime } from '@app/lib/ui-helpers';
-import { toAttachmentView } from '@app/lib/attachment-view';
+import { toAttachmentView, rewriteCidReferences } from '@app/lib/attachment-view';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,9 +26,13 @@ export default async function ThreadPage({ params }: { params: { id: string } })
   for (const m of thread.messages) for (const id of m.labelIds ?? []) labelIds.add(id);
   const labels = [...labelIds].map((id) => nameById.get(id) ?? id);
 
+  const settings = await platform.repo.getSettings();
+  const signatureHtml = resolveSignature(settings, platform.owner)?.html ?? '';
+
   return (
     <div className="h-full">
       <ThreadView
+        signatureHtml={signatureHtml}
         thread={{
           threadId: thread.threadId,
           subject: thread.subject,
@@ -37,7 +42,8 @@ export default async function ThreadPage({ params }: { params: { id: string } })
             to: m.to,
             receivedAt: m.receivedAt,
             time: formatFullTime(m.receivedAt),
-            body: m.body,
+            // Rewrite cid: inline-image references to attachment-serving URLs before render.
+            body: rewriteCidReferences(m.body, m.id, m.attachments),
             attachments: (m.attachments ?? []).map((a) => toAttachmentView(m.id, a)),
           })),
         }}

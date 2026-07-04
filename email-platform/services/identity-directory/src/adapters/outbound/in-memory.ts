@@ -11,6 +11,10 @@ import type {
   OrgUnitRepository,
   UserRepository,
 } from '../../ports/outbound/repositories';
+import type {
+  DomainConnectSettings,
+  DomainConnectSettingsPort,
+} from '../../ports/outbound/domain-connect';
 
 export class InMemoryUserRepository implements UserRepository {
   private readonly byId = new Map<UserId, User>();
@@ -66,6 +70,7 @@ export class InMemoryDomainRepository implements DomainRepository {
 export class StubDnsVerifier implements DnsVerifierPort {
   private readonly txt = new Map<string, string[]>();
   private readonly mx = new Map<string, Array<{ exchange: string; priority: number }>>();
+  private readonly ns = new Map<string, string[]>();
 
   publishTxt(name: string, value: string): void {
     const key = name.toLowerCase();
@@ -75,6 +80,9 @@ export class StubDnsVerifier implements DnsVerifierPort {
     const key = name.toLowerCase();
     this.mx.set(key, [...(this.mx.get(key) ?? []), { exchange, priority }]);
   }
+  publishNs(name: string, hosts: string[]): void {
+    this.ns.set(name.toLowerCase(), [...hosts]);
+  }
   async hasTxtRecord(name: string, value: string): Promise<boolean> {
     return (this.txt.get(name.toLowerCase()) ?? []).includes(value);
   }
@@ -83,6 +91,32 @@ export class StubDnsVerifier implements DnsVerifierPort {
   }
   async mxRecords(name: string): Promise<Array<{ exchange: string; priority: number }>> {
     return [...(this.mx.get(name.toLowerCase()) ?? [])];
+  }
+  async nsRecords(name: string): Promise<string[]> {
+    return [...(this.ns.get(name.toLowerCase()) ?? [])];
+  }
+}
+
+/** Controllable Domain Connect discovery for tests — no real DNS or HTTP involved. */
+export class InMemoryDomainConnectSettings implements DomainConnectSettingsPort {
+  private readonly byDomain = new Map<string, DomainConnectSettings>();
+  private readonly templates = new Set<string>();
+
+  setSettings(domain: string, settings: DomainConnectSettings): void {
+    this.byDomain.set(domain.toLowerCase(), settings);
+  }
+  setTemplateSupport(urlAPI: string, providerId: string, serviceId: string): void {
+    this.templates.add(`${urlAPI}|${providerId}|${serviceId}`);
+  }
+  async fetchSettings(domain: string): Promise<DomainConnectSettings | null> {
+    return this.byDomain.get(domain.toLowerCase()) ?? null;
+  }
+  async checkTemplateSupport(
+    urlAPI: string,
+    providerId: string,
+    serviceId: string,
+  ): Promise<boolean> {
+    return this.templates.has(`${urlAPI}|${providerId}|${serviceId}`);
   }
 }
 

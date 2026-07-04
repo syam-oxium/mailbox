@@ -15,6 +15,8 @@ describe('identity-directory / genesis bootstrap (UI-ADM-005, SYS-FND)', () => {
     expect(await service.genesisCompleted()).toBe(false);
     const admin = await service.bootstrapGenesis(goodGenesis);
     expect(admin.roles).toContain('super_admin');
+    // The genesis admin chose their own password during setup — no forced change on first login.
+    expect(admin.mustChangePassword).toBe(false);
     expect(await service.genesisCompleted()).toBe(true);
   });
 

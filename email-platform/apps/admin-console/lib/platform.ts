@@ -2,6 +2,7 @@ import {
   createIdentityDirectory,
   NodeDnsVerifier,
   NodeDkimKeyGenerator,
+  HttpDomainConnectSettings,
   readMailDnsConfig,
   FileUserRepository,
   FileOrgUnitRepository,
@@ -57,9 +58,13 @@ function build(): Platform {
   // IDENTITY_STORE_DIR is set, so the admin login survives restarts instead of resetting to the
   // first-run /genesis setup on every boot.
   const identityDir = process.env.IDENTITY_STORE_DIR?.trim();
+  // Live resolver, shared by record grading (checkDnsRecords) and provider detection; Domain
+  // Connect discovery (SYS-FND-001) rides the same resolver for its `_domainconnect` TXT probe.
+  const dns = new NodeDnsVerifier();
   return {
     identity: createIdentityDirectory({
-      dns: new NodeDnsVerifier(),
+      dns,
+      domainConnect: new HttpDomainConnectSettings(dns),
       dkim: new NodeDkimKeyGenerator(),
       mailDns: readMailDnsConfig(),
       ...(domainStorePath ? { domains: new FileDomainRepository(domainStorePath) } : {}),

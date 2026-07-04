@@ -2,12 +2,64 @@ import { platform, mailboxFor } from '@app/lib/platform';
 
 export const dynamic = 'force-dynamic';
 
+/** Fail-safe cap on total decoded inbound attachment bytes per message (SYS-NFR-003). */
+const MAX_INBOUND_ATTACHMENT_BYTES = 30 * 1024 * 1024;
+
+interface InboundAttachmentPayload {
+  filename?: string;
+  contentType?: string;
+  contentBase64?: string;
+  sizeBytes?: number;
+  sha256?: string;
+  inline?: boolean;
+  contentId?: string;
+}
+
 interface InboundPayload {
   from?: string;
   to?: string[];
   subject?: string;
   body?: string;
   messageIdHeader?: string;
+  attachments?: InboundAttachmentPayload[];
+}
+
+interface DecodedAttachment {
+  filename: string;
+  contentType: string;
+  bytes: Uint8Array;
+  inline?: boolean;
+  contentId?: string;
+}
+
+/**
+ * Decode the base64 attachment bytes the inbound daemon POSTs into the raw-byte shape the mailbox
+ * `receive()` expects. Returns an `error` when any attachment is malformed or the total decoded size
+ * exceeds the cap — the route rejects with 413/400 rather than filing a truncated/garbage attachment.
+ */
+function decodeAttachments(
+  raw: InboundAttachmentPayload[],
+): { attachments: DecodedAttachment[] } | { error: 'bad-base64' | 'too-large' } {
+  const attachments: DecodedAttachment[] = [];
+  let total = 0;
+  for (const a of raw) {
+    if (typeof a.contentBase64 !== 'string') return { error: 'bad-base64' };
+    const buf = Buffer.from(a.contentBase64, 'base64');
+    // Reject payloads whose base64 doesn't round-trip (Buffer silently drops invalid chars otherwise).
+    if (buf.toString('base64').replace(/=+$/, '') !== a.contentBase64.replace(/=+$/, '')) {
+      return { error: 'bad-base64' };
+    }
+    total += buf.byteLength;
+    if (total > MAX_INBOUND_ATTACHMENT_BYTES) return { error: 'too-large' };
+    attachments.push({
+      filename: a.filename?.trim() || 'attachment',
+      contentType: a.contentType || 'application/octet-stream',
+      bytes: Uint8Array.from(buf),
+      inline: a.inline ?? false,
+      ...(a.contentId ? { contentId: a.contentId } : {}),
+    });
+  }
+  return { attachments };
 }
 
 /**
@@ -36,6 +88,13 @@ export async function POST(request: Request): Promise<Response> {
     return new Response('missing from/to', { status: 400 });
   }
 
+  const decoded = decodeAttachments(payload.attachments ?? []);
+  if ('error' in decoded) {
+    return decoded.error === 'too-large'
+      ? new Response('attachments too large', { status: 413 })
+      : new Response('bad attachment encoding', { status: 400 });
+  }
+
   const users = await platform.identity.service.listUsers();
   const active = new Set(
     users.filter((u) => u.status === 'active').map((u) => u.email.toLowerCase()),
@@ -54,6 +113,7 @@ export async function POST(request: Request): Promise<Response> {
       subject: payload.subject ?? '',
       body: payload.body ?? '',
       messageIdHeader: payload.messageIdHeader ?? `inbound-${Date.now()}@threadmail`,
+      ...(decoded.attachments.length ? { attachments: decoded.attachments } : {}),
     });
     delivered += 1;
   }

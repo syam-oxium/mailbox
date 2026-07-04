@@ -7,12 +7,15 @@ import {
   CardTitle,
 } from '@email-platform/ui';
 import { CheckCircle2, Clock, Globe, ShieldCheck } from 'lucide-react';
-import type { CheckedDnsRecord } from '@email-platform/identity-directory';
+import type { CheckedDnsRecord, DnsProviderDetection } from '@email-platform/identity-directory';
 import { PageShell } from '@app/components/page-shell';
 import { platform } from '@app/lib/platform';
 import { getActor } from '@app/lib/session';
 import { StartVerificationForm, CheckVerificationForm } from './domains-forms';
 import { DnsRecordsTable } from './dns-records-table';
+import { ProviderBadge } from './provider-badge';
+import { AutoRecheck } from './auto-recheck';
+import { CopyAllButton } from './copy-all-button';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,34 +24,37 @@ interface DomainView {
   verified: boolean;
   records: CheckedDnsRecord[];
   verifiedCount: number;
+  detection: DnsProviderDetection | null;
 }
 
 export default async function DomainsPage() {
   const actor = getActor()!;
   const domains = await platform.identity.service.listDomains(actor).catch(() => []);
 
-  // Live-check every domain's full record set (MX/SPF/DKIM/DMARC + ownership) against real DNS.
+  // Live-check every domain's full record set (MX/SPF/DKIM/DMARC + ownership) against real DNS,
+  // and detect who manages the domain's DNS (NS fleet + Domain Connect discovery) in parallel.
+  // Both are best-effort live lookups — either one failing must never take the page down.
   const views: DomainView[] = await Promise.all(
     domains.map(async (d): Promise<DomainView> => {
-      try {
-        const { registration, records } = await platform.identity.service.checkDnsRecords(
-          actor,
-          d.domain,
-        );
-        return {
-          domain: d.domain,
-          verified: registration.status === 'verified',
-          records,
-          verifiedCount: records.filter((r) => r.status === 'verified').length,
-        };
-      } catch {
-        return {
-          domain: d.domain,
-          verified: d.status === 'verified',
-          records: [],
-          verifiedCount: 0,
-        };
-      }
+      const [checked, detection] = await Promise.all([
+        platform.identity.service.checkDnsRecords(actor, d.domain).catch(() => null),
+        platform.identity.service.detectDnsProvider(actor, d.domain).catch(() => null),
+      ]);
+      return checked
+        ? {
+            domain: d.domain,
+            verified: checked.registration.status === 'verified',
+            records: checked.records,
+            verifiedCount: checked.records.filter((r) => r.status === 'verified').length,
+            detection,
+          }
+        : {
+            domain: d.domain,
+            verified: d.status === 'verified',
+            records: [],
+            verifiedCount: 0,
+            detection,
+          };
     }),
   );
 
@@ -115,9 +121,18 @@ export default async function DomainsPage() {
                         <CheckVerificationForm domain={v.domain} />
                       </div>
                     </CardHeader>
-                    {v.records.length > 0 && (
-                      <CardContent>
-                        <DnsRecordsTable records={v.records} />
+                    {(v.detection?.provider || v.records.length > 0 || !v.verified) && (
+                      <CardContent className="space-y-4">
+                        <ProviderBadge detection={v.detection} domain={v.domain} />
+                        {v.records.length > 0 && (
+                          <div className="space-y-2">
+                            <div className="flex justify-end">
+                              <CopyAllButton records={v.records} />
+                            </div>
+                            <DnsRecordsTable records={v.records} />
+                          </div>
+                        )}
+                        <AutoRecheck verified={v.verified} />
                       </CardContent>
                     )}
                   </Card>

@@ -1,0 +1,55 @@
+{
+  "providerId": "threadmail.space",
+  "providerName": "Threadmail",
+  "serviceId": "mail",
+  "serviceName": "Threadmail Email",
+  "version": 1,
+  "logoUrl": "https://threadmail.space/logo.svg",
+  "description": "Configure MX, SPF, DKIM, DMARC, and site-verification records so this domain can send and receive mail with Threadmail.",
+  "variableDescription": "%verifytoken%: domain-ownership verification token issued by the Threadmail admin console; %dkimp%: base64-encoded RSA public key for the DKIM record (the p= value); %dmarcrua%: mailbox that receives DMARC aggregate reports",
+  "syncPubKeyDomain": "threadmail.space",
+  "syncRedirectDomain": "threadmail.space",
+  "hostRequired": false,
+  "records": [
+    {
+      "groupId": "email",
+      "type": "MX",
+      "host": "@",
+      "pointsTo": "mail.threadmail.space",
+      "priority": 10,
+      "ttl": 3600
+    },
+    {
+      "groupId": "email",
+      "type": "SPFM",
+      "host": "@",
+      "spfRules": "ip4:187.127.189.84"
+    },
+    {
+      "groupId": "email",
+      "type": "TXT",
+      "host": "@",
+      "data": "email-platform-site-verification=%verifytoken%",
+      "ttl": 3600,
+      "txtConflictMatchingMode": "Prefix",
+      "txtConflictMatchingPrefix": "email-platform-site-verification="
+    },
+    {
+      "groupId": "email",
+      "type": "TXT",
+      "host": "grovia._domainkey",
+      "data": "v=DKIM1; k=rsa; p=%dkimp%",
+      "ttl": 3600
+    },
+    {
+      "groupId": "email",
+      "type": "TXT",
+      "host": "_dmarc",
+      "data": "v=DMARC1; p=quarantine; rua=mailto:%dmarcrua%; fo=1",
+      "ttl": 3600,
+      "txtConflictMatchingMode": "Prefix",
+      "txtConflictMatchingPrefix": "v=DMARC1",
+      "essential": "OnApply"
+    }
+  ]
+}

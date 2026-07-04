@@ -7,7 +7,6 @@ vi.mock('@app/lib/mail-actions', () => ({ updateSettings: vi.fn(async () => ({ o
 import { SettingsForm } from '@app/app/mail/settings/settings-form';
 
 const props = {
-  signatureHtml: 'Best, Ada',
   theme: 'system',
   keyboardShortcuts: true,
   vacationEnabled: false,
@@ -18,17 +17,19 @@ const props = {
 describe('SettingsForm (UI-SET / SYS-MBX-005 personalization)', () => {
   it('groups related controls in labelled fieldsets', () => {
     render(<SettingsForm {...props} />);
-    expect(screen.getByRole('group', { name: 'Signature' })).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Appearance' })).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Vacation responder' })).toBeInTheDocument();
   });
 
-  it('exposes every control through an accessible label', () => {
+  it('no longer renders a signature editor (signatures live in the Signatures card)', () => {
     const { container } = render(<SettingsForm {...props} />);
-    // Signature is now a rich-text editor (contentEditable) that mirrors to a hidden input.
-    const signature = screen.getByLabelText('Email signature');
-    expect(signature).toHaveAttribute('role', 'textbox');
-    expect(container.querySelector('input[type="hidden"][name="signature"]')).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Signature' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Email signature')).not.toBeInTheDocument();
+    expect(container.querySelector('input[type="hidden"][name="signature"]')).toBeNull();
+  });
+
+  it('exposes every control through an accessible label', () => {
+    render(<SettingsForm {...props} />);
     expect(screen.getByLabelText('Theme')).toHaveValue('system');
     expect(screen.getByLabelText('Enable keyboard shortcuts')).toBeChecked();
     expect(screen.getByLabelText('Send automatic replies while away')).not.toBeChecked();

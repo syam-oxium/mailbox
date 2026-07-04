@@ -5,10 +5,8 @@ import { Input, Label, Textarea } from '@email-platform/ui';
 import { updateSettings } from '@app/lib/mail-actions';
 import { EMPTY_RESULT } from '@app/lib/action-types';
 import { SubmitButton, FormStatus } from '@app/components/form';
-import { RichTextEditor } from '@app/components/rich-text-editor';
 
 interface Props {
-  signatureHtml: string;
   theme: string;
   keyboardShortcuts: boolean;
   vacationEnabled: boolean;
@@ -24,21 +22,6 @@ export function SettingsForm(props: Props) {
   return (
     <form action={formAction} className="space-y-6" noValidate>
       <fieldset className="space-y-3">
-        <legend className="text-sm font-semibold">Signature</legend>
-        <p className="text-sm text-muted-foreground">
-          Format your signature — headings, lists, links, and styling — appended to messages you
-          send.
-        </p>
-        <RichTextEditor
-          name="signature"
-          ariaLabel="Email signature"
-          placeholder="Best regards, Your name"
-          minHeight="7rem"
-          initialHtml={props.signatureHtml}
-        />
-      </fieldset>
-
-      <fieldset className="space-y-3 border-t border-border pt-6">
         <legend className="text-sm font-semibold">Appearance</legend>
         <div className="space-y-2">
           <Label htmlFor="theme">Theme</Label>

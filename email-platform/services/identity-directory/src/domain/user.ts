@@ -12,6 +12,12 @@ export interface User {
   status: UserStatus;
   /** Whether the account has a phishing-resistant 2SV factor enrolled (Doc-1 SYS-SEC-001). */
   phishingResistant2sv: boolean;
+  /**
+   * Whether the user must set a new password before using the account. Set on admin provisioning /
+   * reset and cleared once the user completes a self-serve password change. Legacy records predate
+   * this field (undefined) and are treated as `false` everywhere via `user.mustChangePassword === true`.
+   */
+  mustChangePassword?: boolean;
   createdAt: string;
 }
 

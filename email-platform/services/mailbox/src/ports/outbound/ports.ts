@@ -47,6 +47,10 @@ export interface OutboundPort {
   send(envelope: {
     from: string;
     to: string[];
+    /** Cc recipients — delivered AND shown in the Cc header. */
+    cc?: string[];
+    /** Bcc recipients — delivered via the envelope only, never written to a header (kept private). */
+    bcc?: string[];
     subject: string;
     body: string;
     attachments?: OutboundAttachment[];

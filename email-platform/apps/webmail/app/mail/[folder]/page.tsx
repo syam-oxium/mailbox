@@ -1,4 +1,4 @@
-import { isSystemFolder } from '@email-platform/mailbox';
+import { isSystemFolder, resolveSignature } from '@email-platform/mailbox';
 import { notFound } from 'next/navigation';
 import { cn } from '@email-platform/ui';
 import {
@@ -138,7 +138,10 @@ export default async function FolderPage({
   let threadLabels: string[] = [];
   let prevHref: string | undefined;
   let nextHref: string | undefined;
+  let signatureHtml = '';
   if (openThread) {
+    const settings = await platform.repo.getSettings();
+    signatureHtml = resolveSignature(settings, platform.owner)?.html ?? '';
     const allLabels = await platform.repo.labels();
     const nameById = new Map(allLabels.map((l) => [l.id, l.name]));
     const ids = new Set<string>();
@@ -230,6 +233,7 @@ export default async function FolderPage({
       {openThread && (
         <section aria-label="Reading pane" className="h-full min-h-0 flex-1">
           <ThreadView
+            signatureHtml={signatureHtml}
             thread={{
               threadId: openThread.threadId,
               subject: openThread.subject,

@@ -34,6 +34,8 @@ export interface DnsVerifierPort {
   txtRecords(name: string): Promise<string[]>;
   /** All MX records at `name`, or [] on lookup failure. */
   mxRecords(name: string): Promise<Array<{ exchange: string; priority: number }>>;
+  /** All NS hosts serving `name`'s zone, or [] on lookup failure. */
+  nsRecords(name: string): Promise<string[]>;
 }
 
 /** A DKIM keypair: selector, base64 SPKI public key (the `p=` value), and PEM private key. */

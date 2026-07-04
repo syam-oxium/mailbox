@@ -6,6 +6,13 @@
 # AI/search/scale — the default `up` stays lean:  docker compose --profile infra up -d
 name: email-platform
 
+# Mail needs fresh, predictable DNS (record verification, MX lookups, ACME) — pin the containers to
+# public anycast resolvers instead of whatever the host/ISP resolver caches.
+x-dns: &public-dns
+  dns:
+    - 1.1.1.1
+    - 8.8.8.8
+
 x-app-env: &app-env
   NODE_ENV: production
   SESSION_COOKIE_SECURE: 'true'
@@ -13,6 +20,9 @@ x-app-env: &app-env
   IDENTITY_STORE_DIR: /data
   DOMAIN_STORE_PATH: /data/domains.json
   MAILBOX_STORE_DIR: /data/mailboxes
+  # No S3 in the self-hosted install → attachment bytes are stored durably on the data volume so
+  # inbound attachments are deliverable and survive restarts (webmail is the sole store/serve path).
+  ATTACHMENT_STORE_DIR: /data/attachments
   INBOUND_SECRET: ${INBOUND_SECRET:?set INBOUND_SECRET in .env}
   # Outbound goes to the local Postfix container; per-domain DKIM is signed in-app from the store.
   SMTP_HOST: postfix
@@ -24,10 +34,13 @@ x-app-env: &app-env
   MAIL_DKIM_SELECTOR: grovia
   MAIL_DMARC_POLICY: quarantine
   MAIL_DMARC_RUA: ${MAIL_DMARC_RUA:-}
+  # Domain Connect request signing (Phase 2 one-click sync); key generated on the data volume.
+  DOMAIN_CONNECT_SIGNING_KEY_PATH: /data/domain-connect-signing.pem
 
 services:
   caddy:
     image: caddy:2-alpine
+    <<: *public-dns
     restart: unless-stopped
     ports:
       - '80:80'
@@ -50,6 +63,7 @@ services:
       dockerfile: deploy/docker/Dockerfile.next
       args:
         APP: webmail
+    <<: *public-dns
     restart: unless-stopped
     environment:
       <<: *app-env
@@ -66,6 +80,7 @@ services:
       dockerfile: deploy/docker/Dockerfile.next
       args:
         APP: admin-console
+    <<: *public-dns
     restart: unless-stopped
     environment:
       <<: *app-env
@@ -79,6 +94,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.daemon
+    <<: *public-dns
     restart: unless-stopped
     environment:
       NODE_ENV: production
@@ -94,6 +110,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.postfix
+    <<: *public-dns
     restart: unless-stopped
     environment:
       MAIL_HOSTNAME: ${MAIL_HOSTNAME:-mail.${PLATFORM_DOMAIN:-localhost}}

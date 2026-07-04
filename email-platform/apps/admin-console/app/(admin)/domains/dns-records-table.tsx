@@ -56,65 +56,69 @@ export function DnsRecordsTable({ records }: { records: CheckedDnsRecord[] }) {
         record — don&apos;t remove them or the record is invalid.
       </p>
       <div className="overflow-x-auto rounded-xl border border-border">
-      <table className="w-full border-collapse text-sm">
-        <caption className="sr-only">
-          Required DNS records and their live verification status
-        </caption>
-        <thead>
-          <tr className="border-b border-border bg-secondary/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
-            <th scope="col" className="px-3 py-2 font-medium">
-              Record
-            </th>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Type
-            </th>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Host
-            </th>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Value
-            </th>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Priority
-            </th>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Status
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {records.map((r, i) => (
-            <tr
-              key={`${r.kind}-${i}`}
-              className="border-b border-border/60 last:border-0 align-top"
-            >
-              <td className="whitespace-nowrap px-3 py-3 font-medium">{KIND_LABEL[r.kind]}</td>
-              <td className="whitespace-nowrap px-3 py-3 text-muted-foreground">{r.type}</td>
-              <td className="whitespace-nowrap px-3 py-3 font-mono text-xs">
-                <span className="inline-flex items-center gap-1.5">
-                  {r.host}
-                  <CopyButton value={r.host} ariaLabel={`Copy ${KIND_LABEL[r.kind]} host ${r.host}`} compact />
-                </span>
-              </td>
-              <td className="px-3 py-3">
-                <div className="flex items-start gap-2">
-                  <code className="block max-w-[26rem] break-all rounded bg-secondary/60 px-2 py-1 font-mono text-xs">
-                    {r.value}
-                  </code>
-                  <CopyButton value={r.value} ariaLabel={`Copy ${KIND_LABEL[r.kind]} value`} />
-                </div>
-                <span className="mt-1 block text-xs text-muted-foreground">{r.purpose}</span>
-              </td>
-              <td className="whitespace-nowrap px-3 py-3 text-muted-foreground">
-                {r.priority ?? '—'}
-              </td>
-              <td className="whitespace-nowrap px-3 py-3">
-                <StatusBadge status={r.status} />
-              </td>
+        <table className="w-full border-collapse text-sm">
+          <caption className="sr-only">
+            Required DNS records and their live verification status
+          </caption>
+          <thead>
+            <tr className="border-b border-border bg-secondary/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
+              <th scope="col" className="px-3 py-2 font-medium">
+                Record
+              </th>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Type
+              </th>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Host
+              </th>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Value
+              </th>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Priority
+              </th>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Status
+              </th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {records.map((r, i) => (
+              <tr
+                key={`${r.kind}-${i}`}
+                className="border-b border-border/60 last:border-0 align-top"
+              >
+                <td className="whitespace-nowrap px-3 py-3 font-medium">{KIND_LABEL[r.kind]}</td>
+                <td className="whitespace-nowrap px-3 py-3 text-muted-foreground">{r.type}</td>
+                <td className="whitespace-nowrap px-3 py-3 font-mono text-xs">
+                  <span className="inline-flex items-center gap-1.5">
+                    {r.host}
+                    <CopyButton
+                      value={r.host}
+                      ariaLabel={`Copy ${KIND_LABEL[r.kind]} host ${r.host}`}
+                      compact
+                    />
+                  </span>
+                </td>
+                <td className="px-3 py-3">
+                  <div className="flex items-start gap-2">
+                    <code className="block max-w-[26rem] break-all rounded bg-secondary/60 px-2 py-1 font-mono text-xs">
+                      {r.value}
+                    </code>
+                    <CopyButton value={r.value} ariaLabel={`Copy ${KIND_LABEL[r.kind]} value`} />
+                  </div>
+                  <span className="mt-1 block text-xs text-muted-foreground">{r.purpose}</span>
+                </td>
+                <td className="whitespace-nowrap px-3 py-3 text-muted-foreground">
+                  {r.priority ?? '—'}
+                </td>
+                <td className="whitespace-nowrap px-3 py-3">
+                  <StatusBadge status={r.status} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </>
   );
