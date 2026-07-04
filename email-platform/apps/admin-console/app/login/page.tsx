@@ -1,6 +1,12 @@
 import { redirect } from 'next/navigation';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@email-platform/ui';
-import { ShieldCheck } from 'lucide-react';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Logo,
+} from '@email-platform/ui';
 import { platform } from '@app/lib/platform';
 import { getActor } from '@app/lib/session';
 import { LoginForm } from './login-form';
@@ -24,9 +30,7 @@ export default async function LoginPage() {
 
       <div className="w-full max-w-md animate-pane-in">
         <div className="mb-8 flex flex-col items-center text-center">
-          <span className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-pill">
-            <ShieldCheck className="size-7" aria-hidden="true" />
-          </span>
+          <Logo className="mb-5 h-8 w-auto text-foreground" />
           <h1 className="text-balance text-3xl font-bold tracking-tight">Admin Console</h1>
           <p className="mt-2 text-muted-foreground">Sign in to administer your organization.</p>
         </div>

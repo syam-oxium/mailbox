@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { Avatar, AvatarFallback } from '@email-platform/ui';
+import { Avatar, AvatarFallback, Logo } from '@email-platform/ui';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -10,7 +10,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@email-platform/ui/dropdown-menu';
-import { ShieldCheck, ChevronsUpDown, LogOut, LifeBuoy } from 'lucide-react';
+import { ChevronsUpDown, LogOut, LifeBuoy } from 'lucide-react';
 import { logout } from '@app/lib/actions';
 import { AdminNav } from '@app/components/admin-nav';
 
@@ -26,14 +26,11 @@ function roleLabel(roles: string[]): string {
 export function AdminSidebar({ roles, onNavigate }: { roles: string[]; onNavigate?: () => void }) {
   return (
     <div className="flex h-full flex-col gap-4 p-3">
-      <div className="flex items-center gap-2.5 px-2 pt-1.5">
-        <span className="flex size-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-pill">
-          <ShieldCheck className="size-5" aria-hidden="true" />
+      <div className="flex items-center gap-2 px-2 pt-1.5">
+        <Logo className="h-5 w-auto text-foreground" />
+        <span className="rounded-md bg-secondary px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+          Admin
         </span>
-        <div className="leading-tight">
-          <p className="text-sm font-bold tracking-tight">Admin Console</p>
-          <p className="text-[11px] text-muted-foreground">Email Platform</p>
-        </div>
       </div>
 
       <div className="flex-1 overflow-auto scrollbar-soft">

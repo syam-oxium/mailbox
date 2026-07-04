@@ -17,9 +17,9 @@ const fontMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Admin Console — Email Platform',
+  title: 'Threadmail Admin',
   description:
-    'Workspace administration: identity, domains, mail policy, deliverability, security.',
+    'Threadmail workspace administration: identity, domains, mail policy, deliverability, security.',
 };
 
 export const viewport: Viewport = {

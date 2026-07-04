@@ -1,6 +1,12 @@
 import { redirect } from 'next/navigation';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@email-platform/ui';
-import { Sparkles } from 'lucide-react';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Logo,
+} from '@email-platform/ui';
 import { platform } from '@app/lib/platform';
 import { GenesisForm } from './genesis-form';
 
@@ -23,9 +29,7 @@ export default async function GenesisPage() {
 
       <div className="w-full max-w-xl animate-pane-in">
         <div className="mb-8 flex flex-col items-center text-center">
-          <span className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-pill">
-            <Sparkles className="size-7" aria-hidden="true" />
-          </span>
+          <Logo className="mb-5 h-8 w-auto text-foreground" />
           <p className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
             First-run setup
           </p>

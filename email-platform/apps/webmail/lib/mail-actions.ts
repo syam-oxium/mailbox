@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { sanitizeEmailHtml } from '@email-platform/ui';
+import { metrics } from '@email-platform/observability';
 import type { AttachmentMeta } from '@email-platform/mailbox';
 import { platform } from './platform';
 import { getActor } from './session';
@@ -89,9 +90,11 @@ export async function sendMail(_prev: ReplyResult, formData: FormData): Promise<
       ...(attachments.length ? { attachments } : {}),
     });
     revalidatePath('/mail', 'layout');
+    metrics.counter('outbound_sent_total').inc();
     return { ok: true, message: 'Message sent', sentId: sent.id };
   } catch (e) {
     await discardBlobs(attachments); // the message was never filed — don't leak its bytes
+    metrics.counter('outbound_failed_total').inc();
     return { ok: false, message: e instanceof Error ? e.message : 'Could not send' };
   }
 }

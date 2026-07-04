@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { cn, sanitizeEmailHtml } from '@email-platform/ui';
 import { MoreHorizontal } from 'lucide-react';
 
@@ -10,6 +10,11 @@ import { MoreHorizontal } from 'lucide-react';
  * The sanitised HTML is split into a `lead` (the new content) and `quoted` (the reply history).
  * When `collapseQuotes` is true and quoted content exists, the quoted block is hidden behind a
  * "•••" capsule toggle. When false, lead + quoted render together (the original plain behaviour).
+ *
+ * Detection walks the WHOLE tree (real replies nest the quote inside wrapper divs) and keys off the
+ * <blockquote> element + client-agnostic header lines. It can't rely on classes: the sanitiser strips
+ * `class`, so `gmail_quote`/`zmail_extra` are gone by the time we see the HTML — the surviving signals
+ * are the blockquote tag and the "On … wrote:" / "---- On … wrote ----" (Zoho) header text.
  */
 export interface MessageBodyProps {
   html: string;
@@ -17,24 +22,29 @@ export interface MessageBodyProps {
   collapseQuotes: boolean;
 }
 
-/** Regexes that mark the start of a quoted reply history when a node's text matches. */
+/** Header lines that begin a quoted reply/forward across clients (colon optional; Zoho wraps in dashes). */
 const QUOTE_TEXT_PATTERNS: RegExp[] = [
-  /^\s*On\b.+\bwrote:\s*$/i, // "On <date>, <person> wrote:"
-  /^-{2,}\s*Original Message\s*-{2,}/i, // "----- Original Message -----"
-  /^\s*From:.*/i, // Outlook forwarded header
+  /^-{0,6}\s*on\b.{3,180}\bwrote\b[\s:.—-]*$/i, // "On … wrote:" and Zoho "---- On … wrote ----"
+  /^-{2,}\s*original message\s*-{2,}/i, // "----- Original Message -----"
+  /^-{2,}\s*forwarded message\s*-{2,}/i, // "----- Forwarded message -----"
+  /^\s*from:.+\bsent:\s/i, // Outlook "From: … Sent: … To: …"
   /^_{5,}$/, // Outlook underscore divider
 ];
 
-function isQuoteBoundary(node: Element): boolean {
-  const tag = node.tagName?.toLowerCase();
-  if (tag === 'blockquote') return true;
+/** Left-over quote-wrapper classes, IF the sanitiser ever starts preserving class (harmless otherwise). */
+const QUOTE_CLASS_RE =
+  /\b(gmail_quote|gmail_attr|zmail_extra|zmail_quote|moz-cite-prefix|yahoo_quoted|protonmail_quote)\b/i;
 
-  const cls = node.getAttribute?.('class') ?? '';
-  if (cls.includes('gmail_quote') || cls.includes('gmail_attr')) return true;
-
-  const text = (node.textContent ?? '').trim();
-  if (!text) return false;
-  return QUOTE_TEXT_PATTERNS.some((re) => re.test(text));
+function isQuoteBoundary(el: Element): boolean {
+  if (el.tagName.toLowerCase() === 'blockquote') return true;
+  const cls = el.getAttribute('class') ?? '';
+  if (cls && QUOTE_CLASS_RE.test(cls)) return true;
+  // A short element whose ENTIRE text is a quote header (anchored) — e.g. the "On … wrote:" line.
+  const text = (el.textContent ?? '').trim();
+  if (text.length > 0 && text.length <= 200 && QUOTE_TEXT_PATTERNS.some((re) => re.test(text))) {
+    return true;
+  }
+  return false;
 }
 
 interface SplitResult {
@@ -43,82 +53,84 @@ interface SplitResult {
 }
 
 /**
- * Split sanitised HTML into { lead, quoted } by finding the first top-level node that begins the
- * quoted reply history. If no boundary is found, `quoted` is empty. Guards against pathological
- * input where the boundary is the very first node (treats everything as lead so nothing is hidden
- * unexpectedly).
+ * Split sanitised HTML into { lead, quoted } at the first quoted-history boundary anywhere in the
+ * tree. Uses a Range so a boundary nested inside wrapper divs still splits correctly. If nothing
+ * meaningful precedes the boundary (the whole message is a quote), returns quoted:'' so we never hide
+ * the entire body.
  */
 function splitQuotedHtml(clean: string): SplitResult {
   if (typeof window === 'undefined' || typeof DOMParser === 'undefined') {
     return { lead: clean, quoted: '' };
   }
-
-  const doc = new DOMParser().parseFromString(clean, 'text/html');
-  const children = Array.from(doc.body.children);
-
-  let boundary = -1;
-  for (let i = 0; i < children.length; i += 1) {
-    if (isQuoteBoundary(children[i]!)) {
-      boundary = i;
-      break;
+  try {
+    const doc = new DOMParser().parseFromString(clean, 'text/html');
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_ELEMENT);
+    let boundary: Element | null = null;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (isQuoteBoundary(node as Element)) {
+        boundary = node as Element;
+        break;
+      }
     }
-  }
+    if (!boundary) return { lead: clean, quoted: '' };
 
-  if (boundary <= 0) {
-    // No boundary, or the boundary is the first node: render everything as lead.
+    const leadRange = doc.createRange();
+    leadRange.setStart(doc.body, 0);
+    leadRange.setEndBefore(boundary);
+    if (leadRange.toString().trim().length === 0) return { lead: clean, quoted: '' };
+
+    const quotedRange = doc.createRange();
+    quotedRange.setStartBefore(boundary);
+    quotedRange.setEnd(doc.body, doc.body.childNodes.length);
+
+    const leadDiv = doc.createElement('div');
+    leadDiv.appendChild(leadRange.cloneContents());
+    const quotedDiv = doc.createElement('div');
+    quotedDiv.appendChild(quotedRange.cloneContents());
+    return { lead: leadDiv.innerHTML, quoted: quotedDiv.innerHTML };
+  } catch {
     return { lead: clean, quoted: '' };
   }
-
-  const leadWrap = doc.createElement('div');
-  const quotedWrap = doc.createElement('div');
-  children.forEach((child, i) => {
-    (i < boundary ? leadWrap : quotedWrap).appendChild(child.cloneNode(true));
-  });
-
-  return { lead: leadWrap.innerHTML, quoted: quotedWrap.innerHTML };
 }
 
 export function MessageBody({ html, className, collapseQuotes }: MessageBodyProps) {
   const [expanded, setExpanded] = useState(false);
+  // Splitting needs the DOM (DOMParser/Range/TreeWalker). Do it AFTER mount so the server render and
+  // the first client render match (no hydration mismatch), then reveal the capsule.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
 
   const clean = useMemo(() => sanitizeEmailHtml(html), [html]);
-  const { lead, quoted } = useMemo(() => splitQuotedHtml(clean), [clean]);
+  const { lead, quoted } = useMemo(
+    () => (mounted ? splitQuotedHtml(clean) : { lead: clean, quoted: '' }),
+    [clean, mounted],
+  );
 
   const hasQuoted = quoted.trim().length > 0;
 
-  // Plain behaviour: lead + quoted rendered together, no capsule.
+  // Plain behaviour (toggle off, no quote, or pre-mount): render the whole body, no capsule.
   if (!collapseQuotes || !hasQuoted) {
-    const full = hasQuoted ? `${lead}${quoted}` : lead;
-    return (
-      <div
-        className={className}
-        // Sanitised above; inline render keeps reading order for assistive tech.
-        dangerouslySetInnerHTML={{ __html: full }}
-      />
-    );
+    // Sanitised above; inline render keeps reading order for assistive tech.
+    return <div className={className} dangerouslySetInnerHTML={{ __html: clean }} />;
   }
 
   return (
     <div className={className}>
-      <div
-        // Sanitised above; inline render keeps reading order for assistive tech.
-        dangerouslySetInnerHTML={{ __html: lead }}
-      />
+      {/* Sanitised above; inline render keeps reading order for assistive tech. */}
+      <div dangerouslySetInnerHTML={{ __html: lead }} />
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
-        aria-label={expanded ? 'Hide trimmed content' : 'Show trimmed content'}
-        title={expanded ? 'Hide trimmed content' : 'Show trimmed content'}
-        className="mt-2 inline-flex items-center rounded-full border border-border bg-secondary px-2 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-label={expanded ? 'Hide quoted text' : 'Show quoted text'}
+        title={expanded ? 'Hide quoted text' : 'Show quoted text'}
+        className="mt-2 inline-flex items-center rounded-full border border-border bg-secondary px-2.5 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <MoreHorizontal className="size-4" aria-hidden="true" />
       </button>
       {expanded && (
         <div
-          className={cn(
-            'mt-2 rounded-lg border-l-2 border-border bg-secondary/30 pl-3 pr-3 py-3 text-muted-foreground',
-          )}
+          className={cn('mt-2 rounded-lg border-l-2 border-border bg-secondary/30 py-3 pl-3 pr-3')}
           // Sanitised above; inline render keeps reading order for assistive tech.
           dangerouslySetInnerHTML={{ __html: quoted }}
         />

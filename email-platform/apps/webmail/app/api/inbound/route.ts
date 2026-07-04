@@ -1,3 +1,4 @@
+import { metrics } from '@email-platform/observability';
 import { platform, mailboxFor } from '@app/lib/platform';
 
 export const dynamic = 'force-dynamic';
@@ -118,5 +119,7 @@ export async function POST(request: Request): Promise<Response> {
     delivered += 1;
   }
 
+  metrics.counter('inbound_delivered_total').inc(delivered);
+  metrics.counter('inbound_dropped_total').inc(dropped.length);
   return Response.json({ delivered, dropped });
 }

@@ -18,8 +18,8 @@ const fontMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Webmail — your mail, calendar & contacts',
-  description: 'Your mail, calendar, contacts, and shared team mailboxes.',
+  title: 'Threadmail — mail, calendar & contacts',
+  description: 'Threadmail — your mail, calendar, contacts, and shared team mailboxes.',
   manifest: '/manifest.webmanifest',
 };
 

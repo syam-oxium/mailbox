@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Avatar, AvatarFallback, cn } from '@email-platform/ui';
+import { Avatar, AvatarFallback, cn, Logo } from '@email-platform/ui';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -56,6 +56,10 @@ export function AppSidebar({
 
   return (
     <div className="flex h-full flex-col gap-0.5 p-2 text-sm">
+      {/* Brand */}
+      <div className="flex items-center px-2 pb-1 pt-1">
+        <Logo className="h-4 w-auto text-foreground" />
+      </div>
       {/* Account + compose */}
       <div className="flex items-center gap-1">
         <DropdownMenu>

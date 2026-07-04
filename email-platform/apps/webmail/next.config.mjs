@@ -26,7 +26,7 @@ const nextConfig = {
   eslint: { ignoreDuringBuilds: true },
   typescript: { ignoreBuildErrors: false },
   // Attachment uploads travel through a Server Action; raise the default 1 MB body cap to the UI limit.
-  experimental: { serverActions: { bodySizeLimit: '30mb' } },
+  experimental: { serverActions: { bodySizeLimit: '30mb' }, instrumentationHook: true },
   // Baseline hardening; the attachment route sets its own stricter per-response CSP + disposition.
   async headers() {
     return [{ source: '/:path*', headers: [{ key: 'X-Content-Type-Options', value: 'nosniff' }] }];
