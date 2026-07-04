@@ -1,9 +1,9 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { cn } from '@email-platform/ui';
 import { Headphones, Loader2 } from 'lucide-react';
-import { useHuddle } from './use-huddle';
+import { useHuddle, type HuddleParticipantView } from './use-huddle';
 import { ParticipantTile } from './participant-tile';
 import { HuddleControls } from './huddle-controls';
 import type { HuddleTicket } from './actions';
@@ -43,10 +43,19 @@ function statusLabel(status: ReturnType<typeof useHuddle>['status']): string {
  * shell unmounts the dock and clears the ticket. Beige/serif tokens; no raw radix.
  */
 export function HuddleDock({ myEmail, ticket, onClose }: HuddleDockProps) {
-  const { status, participants, muted, speaking, toggleMute, leave } = useHuddle({
-    myEmail,
-    ticket,
-  });
+  const {
+    status,
+    participants,
+    muted,
+    videoOn,
+    videoAvailable,
+    speaking,
+    localStream,
+    remoteStreams,
+    toggleMute,
+    toggleVideo,
+    leave,
+  } = useHuddle({ myEmail, ticket });
 
   const leaveAndClose = () => {
     leave();
@@ -55,47 +64,88 @@ export function HuddleDock({ myEmail, ticket, onClose }: HuddleDockProps) {
 
   const selfEmail = useMemo(() => myEmail.trim().toLowerCase(), [myEmail]);
 
+  /** The stream backing a participant's tile: the local stream for self, a remote stream for a peer. */
+  const streamFor = useCallback(
+    (p: HuddleParticipantView): MediaStream | null =>
+      p.isSelf ? localStream : (remoteStreams.get(p.email) ?? null),
+    [localStream, remoteStreams],
+  );
+
   if (!ticket) return null;
 
   const connecting = status === 'connecting';
   const failed = status === 'failed';
+  // Video-first (Slack) once anyone's camera is on: show the responsive tile GRID. When everyone is
+  // audio-only the M0 compact strip layout is preserved unchanged.
+  const anyVideo = participants.some((p) => p.video && streamFor(p) != null);
 
   return (
-    <div
-      aria-label="Huddle"
-      className="flex items-center gap-3 border-b border-border bg-accent/40 px-4 py-2 md:px-6"
-    >
-      <span
-        className={cn(
-          'flex size-8 shrink-0 items-center justify-center rounded-full',
-          failed ? 'bg-destructive/10 text-destructive' : 'bg-emerald-500/15 text-emerald-600',
-        )}
-      >
-        {connecting ? (
-          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+    <div aria-label="Huddle" className="border-b border-border bg-accent/40">
+      {anyVideo && (
+        <div className="grid grid-cols-2 gap-2 px-4 pt-3 md:px-6">
+          {participants.map((p) => (
+            <div
+              key={p.email}
+              className="flex aspect-video items-center justify-center overflow-hidden rounded-xl bg-background/60 p-1 ring-1 ring-border"
+            >
+              <ParticipantTile
+                participant={p}
+                speaking={p.email === selfEmail && speaking}
+                stream={streamFor(p)}
+                fill
+              />
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="flex items-center gap-3 px-4 py-2 md:px-6">
+        <span
+          className={cn(
+            'flex size-8 shrink-0 items-center justify-center rounded-full',
+            failed ? 'bg-destructive/10 text-destructive' : 'bg-emerald-500/15 text-emerald-600',
+          )}
+        >
+          {connecting ? (
+            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <Headphones className="size-4" aria-hidden="true" />
+          )}
+        </span>
+
+        <div className="min-w-0">
+          <p className="text-sm font-medium leading-tight">{statusLabel(status)}</p>
+          <p className="text-xs text-muted-foreground">
+            {participants.length} {participants.length === 1 ? 'person' : 'people'}
+          </p>
+        </div>
+
+        {/* The M0 audio-only strip: small avatar tiles. When any camera is on the video GRID above
+            takes over instead, so tiles are never rendered twice. A spacer keeps the controls right. */}
+        {anyVideo ? (
+          <div className="min-w-0 flex-1" />
         ) : (
-          <Headphones className="size-4" aria-hidden="true" />
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-soft">
+            {participants.map((p) => (
+              <ParticipantTile
+                key={p.email}
+                participant={p}
+                speaking={p.email === selfEmail && speaking}
+                stream={streamFor(p)}
+              />
+            ))}
+          </div>
         )}
-      </span>
 
-      <div className="min-w-0">
-        <p className="text-sm font-medium leading-tight">{statusLabel(status)}</p>
-        <p className="text-xs text-muted-foreground">
-          {participants.length} {participants.length === 1 ? 'person' : 'people'}
-        </p>
+        <HuddleControls
+          muted={muted}
+          onToggleMute={toggleMute}
+          videoOn={videoOn}
+          videoAvailable={videoAvailable}
+          onToggleVideo={toggleVideo}
+          onLeave={leaveAndClose}
+        />
       </div>
-
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-soft">
-        {participants.map((p) => (
-          <ParticipantTile
-            key={p.email}
-            participant={p}
-            speaking={p.email === selfEmail && speaking}
-          />
-        ))}
-      </div>
-
-      <HuddleControls muted={muted} onToggleMute={toggleMute} onLeave={leaveAndClose} />
     </div>
   );
 }

@@ -9,10 +9,12 @@
  */
 
 /**
- * The M0 (P2P) signal types. Client→server: `join`, `signal.offer/answer/ice`, `mute`, `leave`.
- * Server→client: `welcome`, `peer.joined/left/muted`, the forwarded `signal.*`, `huddle.lifecycle`
- * (drives the webmail badge, §3), and `error`. M1 (SFU) will extend this union with the
- * transport/producer/consumer types — additive, no breaking change to the envelope shape.
+ * The M0 (P2P) signal types. Client→server: `join`, `signal.offer/answer/ice`, `mute`, `video`,
+ * `leave`. Server→client: `welcome`, `peer.joined/left/muted/video`, the forwarded `signal.*`,
+ * `huddle.lifecycle` (drives the webmail badge, §3), and `error`. `video`/`peer.video` (M2) mirror
+ * `mute`/`peer.muted` exactly: the local video track is flipped in the browser (no renegotiation) and
+ * the state is relayed to the peer so its tile shows a camera-off indicator. M1 (SFU) will extend this
+ * union with the transport/producer/consumer types — additive, no breaking change to the envelope.
  */
 export type HuddleSignalType =
   | 'join'
@@ -21,7 +23,9 @@ export type HuddleSignalType =
   | 'peer.joined'
   | 'peer.left'
   | 'peer.muted'
+  | 'peer.video'
   | 'mute'
+  | 'video'
   | 'signal.offer'
   | 'signal.answer'
   | 'signal.ice'
@@ -61,6 +65,11 @@ export interface PeerLeftPayload {
 export interface PeerMutedPayload {
   userEmail: string;
   muted: boolean;
+}
+/** A peer toggled their camera (M2). `on` is the new video state; mirrors `PeerMutedPayload`. */
+export interface PeerVideoPayload {
+  userEmail: string;
+  on: boolean;
 }
 
 /** SDP offer/answer, relayed verbatim by the M0 gateway (no inspection). */
@@ -137,6 +146,16 @@ export function peerMutedEvent(
   muted: boolean,
 ): HuddleSignalEnvelope<PeerMutedPayload> {
   return envelope('peer.muted', meta, huddleId, { userEmail, muted });
+}
+
+/** A peer's camera toggle (M2), broadcast to the room so each tile shows a camera-off indicator. */
+export function peerVideoEvent(
+  meta: SignalMeta,
+  huddleId: string,
+  userEmail: string,
+  on: boolean,
+): HuddleSignalEnvelope<PeerVideoPayload> {
+  return envelope('peer.video', meta, huddleId, { userEmail, on });
 }
 
 /**

@@ -12,6 +12,7 @@ import {
   withMute,
   withParticipantJoined,
   withParticipantLeft,
+  withVideo,
   buildClaims,
   verifyClaims,
   signTicket,
@@ -127,6 +128,17 @@ describe('huddle / domain — pure helpers', () => {
     expect(next).not.toBe(h);
     expect(next.participants.find((p) => p.email === 'a@acme.com')?.muted).toBe(true);
     expect(next.participants.find((p) => p.email === 'b@acme.com')?.muted).toBe(false);
+  });
+
+  it('withVideo flips only the target active participant, immutably (M2)', () => {
+    const h = withParticipantJoined(baseHuddle(), 'b@acme.com', AT_2);
+    const next = withVideo(h, 'A@acme.com', true);
+    expect(next).not.toBe(h);
+    expect(next.participants.find((p) => p.email === 'a@acme.com')?.video).toBe(true);
+    expect(next.participants.find((p) => p.email === 'b@acme.com')?.video).toBe(false);
+    // A left participant is not touched.
+    const left = withParticipantLeft(next, 'a@acme.com', AT_2);
+    expect(withVideo(left, 'a@acme.com', false)).toEqual(left);
   });
 
   it('normalizeHuddle fills legacy defaults and normalizes emails (back-compat)', () => {
@@ -266,6 +278,28 @@ describe('huddle / service — lifecycle', () => {
     const muted = await service.setMute(created.id, 'a@acme.com', true);
     expect(muted.participants[0]?.muted).toBe(true);
     expect(events.some((e) => e.type === 'peer.muted')).toBe(true);
+  });
+
+  it('setVideo publishes peer.video and persists the flag (M2)', async () => {
+    const clock = new FakeClock(Date.parse(AT_1));
+    const { service, realtime } = createHuddle({ clock });
+    const events: HuddleSignalEnvelope[] = [];
+    (realtime as InProcessHuddleRealtime).subscribe((e) => events.push(e));
+    const created = await service.startOrJoin(CONV, 'a@acme.com', 'dm', new FakeAuthz());
+    const off = await service.setVideo(created.id, 'a@acme.com', false);
+    expect(off.participants[0]?.video).toBe(false);
+    const on = await service.setVideo(created.id, 'a@acme.com', true);
+    expect(on.participants[0]?.video).toBe(true);
+    const video = events.filter((e) => e.type === 'peer.video');
+    expect(video).toHaveLength(2);
+    expect((video[1]?.payload as { on: boolean }).on).toBe(true);
+  });
+
+  it('setVideo on an unknown huddle throws NotFound (M2)', async () => {
+    const { service } = createHuddle();
+    await expect(service.setVideo('huddle-missing', 'a@acme.com', true)).rejects.toThrow(
+      /not found/,
+    );
   });
 
   it('startOrJoin denies a caller who cannot see the conversation (canSee gate)', async () => {

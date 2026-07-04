@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { signTicket, buildClaims } from '@email-platform/huddle';
+import { signTicket, buildClaims, peerMutedEvent, peerVideoEvent } from '@email-platform/huddle';
 import { Room, Rooms, MAX_ROOM_SIZE, type RoomConn } from '../../src/room';
 import { verifyGatewayTicket } from '../../src/ticket-verify';
 
@@ -136,6 +136,45 @@ describe('Rooms roster (create-on-join, drop-when-empty, FULL rejection)', () =>
     expect(rooms.join('room', b).ok).toBe(true);
     const c = fakeConn('c@example.com');
     expect(rooms.join('room', c).ok).toBe(false);
+  });
+});
+
+describe('Room broadcast (M0 mute + M2 video state fan-out)', () => {
+  const meta = { id: 'sig-1', ts: '2026-07-05T00:00:00.000Z' };
+
+  it('broadcasts a peer.muted frame to EVERY connection, including the sender', () => {
+    const room = new Room('huddle-mute');
+    const a = fakeConn('a@example.com');
+    const b = fakeConn('b@example.com');
+    room.join(a);
+    room.join(b);
+
+    const frame = JSON.stringify(peerMutedEvent(meta, 'huddle-mute', 'a@example.com', true));
+    room.broadcast(frame);
+
+    expect(a.received).toEqual([frame]);
+    expect(b.received).toEqual([frame]);
+  });
+
+  it('broadcasts a peer.video frame to the room, mirroring the mute path exactly (M2)', () => {
+    const room = new Room('huddle-video');
+    const a = fakeConn('a@example.com');
+    const b = fakeConn('b@example.com');
+    room.join(a);
+    room.join(b);
+
+    // The camera-off toggle relays as a peer.video broadcast — the mirror of mute -> peer.muted.
+    const frame = JSON.stringify(peerVideoEvent(meta, 'huddle-video', 'a@example.com', false));
+    room.broadcast(frame);
+
+    expect(a.received).toEqual([frame]);
+    expect(b.received).toEqual([frame]);
+    const parsed = JSON.parse(b.received[0]!) as {
+      type: string;
+      payload: { userEmail: string; on: boolean };
+    };
+    expect(parsed.type).toBe('peer.video');
+    expect(parsed.payload).toEqual({ userEmail: 'a@example.com', on: false });
   });
 });
 

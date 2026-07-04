@@ -23,6 +23,7 @@ import {
   peerJoinedEvent,
   peerLeftEvent,
   peerMutedEvent,
+  peerVideoEvent,
   welcomeEvent,
   type Authz,
   type HuddleKind,
@@ -140,6 +141,8 @@ export class HuddleGateway {
         return this.onSignal(state, raw);
       case 'mute':
         return this.onMute(ws, state, env);
+      case 'video':
+        return this.onVideo(ws, state, env);
       case 'leave':
         return this.onLeave(ws);
       default:
@@ -227,6 +230,29 @@ export class HuddleGateway {
     );
   }
 
+  /**
+   * `video` (M2): update state via `setVideo`, then broadcast `peer.video` to the room — the exact
+   * mirror of `onMute`/`peer.muted`. The camera media itself rides the existing P2P connection; this
+   * only relays the on/off intent so each peer's tile can show a camera-off indicator.
+   */
+  private async onVideo(ws: WebSocket, state: ConnState, env: HuddleSignalEnvelope): Promise<void> {
+    if (!state.huddleId) return;
+    const on = videoOnFromPayload(env.payload);
+    try {
+      await this.service.setVideo(state.huddleId, state.ticket.userEmail, on);
+    } catch (err) {
+      this.sendEnvelope(
+        ws,
+        errorEvent(this.meta(), 'VIDEO_FAILED', errorMessage(err), state.huddleId),
+      );
+      return;
+    }
+    this.broadcast(
+      state.huddleId,
+      peerVideoEvent(this.meta(), state.huddleId, state.ticket.userEmail, on),
+    );
+  }
+
   /** Explicit `leave`: run the leave lifecycle and close the socket. */
   private async onLeave(ws: WebSocket): Promise<void> {
     await this.handleClose(ws);
@@ -275,6 +301,18 @@ function mutedFromPayload(payload: unknown): boolean {
     typeof (payload as { muted?: unknown }).muted === 'boolean'
   ) {
     return (payload as { muted: boolean }).muted;
+  }
+  return true;
+}
+
+/** Read the boolean `on` flag from a `video` payload (defaults to `true` — video is the Slack default). */
+function videoOnFromPayload(payload: unknown): boolean {
+  if (
+    payload &&
+    typeof payload === 'object' &&
+    typeof (payload as { on?: unknown }).on === 'boolean'
+  ) {
+    return (payload as { on: boolean }).on;
   }
   return true;
 }

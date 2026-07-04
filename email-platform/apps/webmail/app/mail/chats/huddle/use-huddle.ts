@@ -8,16 +8,23 @@ import type {
   PeerJoinedPayload,
   PeerLeftPayload,
   PeerMutedPayload,
+  PeerVideoPayload,
   SdpPayload,
   IcePayload,
 } from '@email-platform/huddle';
 import type { HuddleTicket } from './actions';
 
 /**
- * `use-huddle` — the M0 media engine (huddle plan §5.4). Owns exactly ONE `RTCPeerConnection` (M0 is
- * P2P: a huddle is 1:1 here; the SFU fan-out lands in M1) plus the `WebSocket` to the gateway, and
- * exposes a tiny surface the dock/controls render from: `{ status, participants, muted, speaking,
- * toggleMute, leave }`.
+ * `use-huddle` — the M0/M2 media engine (huddle plan §5.4, §7). Owns exactly ONE `RTCPeerConnection`
+ * (M0 is P2P: a huddle is 1:1 here; the SFU fan-out lands in M1) plus the `WebSocket` to the gateway,
+ * and exposes a tiny surface the dock/controls render from: `{ status, participants, muted, videoOn,
+ * speaking, localStream, remoteStreams, toggleMute, toggleVideo, leave }`.
+ *
+ * M2 adds video over the SAME peer connection: `getUserMedia` requests audio AND video up front, both
+ * tracks are added at setup so the single offer/answer negotiates once, and toggling the camera flips
+ * the local video `track.enabled` (like mute flips audio) — NO SDP renegotiation. Video defaults ON
+ * (Slack default); "audio-only mode" is video off. If the camera is absent/denied we fall back to
+ * audio-only gracefully and mark video unavailable — the huddle never crashes.
  *
  * SSR-safety is load-bearing: this module must import cleanly on the server (the webmail shell is a
  * server component tree), so it touches NO browser global at module scope — `navigator`, `window`,
@@ -28,11 +35,17 @@ import type { HuddleTicket } from './actions';
 /** Where the hook is in its lifecycle, for the dock's join-bar vs active-call rendering. */
 export type HuddleStatus = 'idle' | 'connecting' | 'connected' | 'failed' | 'left';
 
-/** One roster entry the dock renders a tile for (identity + last-known remote mute state). */
+/** One roster entry the dock renders a tile for (identity + last-known remote mute/video state). */
 export interface HuddleParticipantView {
   email: string;
   /** True when this remote peer has muted their mic (from `peer.muted`); always false for self. */
   muted: boolean;
+  /**
+   * True when this participant's camera is ON. For self it tracks the local `videoOn` toggle; for a
+   * peer it tracks the last `peer.video` broadcast. Drives the camera-off indicator + whether the
+   * tile renders a `<video>` (paired with the participant's stream) or the avatar-on-gradient.
+   */
+  video: boolean;
   /** True for the signed-in user's own tile so the UI can label/style it. */
   isSelf: boolean;
 }
@@ -49,9 +62,19 @@ export interface UseHuddleResult {
   status: HuddleStatus;
   participants: HuddleParticipantView[];
   muted: boolean;
+  /** True while the local camera is enabled (Slack default ON). Ignored when `videoAvailable` is false. */
+  videoOn: boolean;
+  /** False when `getUserMedia` could not grab a camera (absent/denied) — the toggle is then disabled. */
+  videoAvailable: boolean;
   /** True while the local mic is producing audio above the speaking threshold (drives the ring). */
   speaking: boolean;
+  /** The local audio+video `MediaStream` (or null before the mic is grabbed) — for the self-view tile. */
+  localStream: MediaStream | null;
+  /** Remote peers' streams keyed by normalized `userEmail` — for the peer video tiles. */
+  remoteStreams: Map<string, MediaStream>;
   toggleMute: () => void;
+  /** Flip the local camera track on/off (no renegotiation) + relay the state to the peer. No-op if unavailable. */
+  toggleVideo: () => void;
   /** Leave the call: stop tracks, close the peer connection + socket, settle `status` to 'left'. */
   leave: () => void;
 }
@@ -61,10 +84,21 @@ const SPEAKING_RMS_THRESHOLD = 0.02;
 /** How often (ms) we sample the analyser for the speaking indicator. */
 const SPEAKING_POLL_MS = 200;
 
-/** getUserMedia constraints — browser-native audio cleanup baseline (M4 upgrades the pipeline). */
-const AUDIO_CONSTRAINTS: MediaStreamConstraints = {
-  audio: { noiseSuppression: true, echoCancellation: true, autoGainControl: true },
+/** Browser-native audio cleanup baseline (M4 upgrades the pipeline). Shared by both constraint sets. */
+const AUDIO_ONLY: MediaTrackConstraints = {
+  noiseSuppression: true,
+  echoCancellation: true,
+  autoGainControl: true,
 };
+
+/** M2 getUserMedia constraints — audio AND video up front so the single offer negotiates both once. */
+const AV_CONSTRAINTS: MediaStreamConstraints = {
+  audio: AUDIO_ONLY,
+  video: { width: 1280, height: 720 },
+};
+
+/** Fallback when the camera is absent/denied: retry audio-only so the huddle never crashes. */
+const AUDIO_CONSTRAINTS: MediaStreamConstraints = { audio: AUDIO_ONLY };
 
 /** Lowercase compare so the initiator tie-break is stable regardless of address casing. */
 function isInitiator(myEmail: string, peerEmail: string): boolean {
@@ -80,7 +114,12 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
   const [status, setStatus] = useState<HuddleStatus>('idle');
   const [participants, setParticipants] = useState<HuddleParticipantView[]>([]);
   const [muted, setMuted] = useState(false);
+  const [videoOn, setVideoOn] = useState(true);
+  const [videoAvailable, setVideoAvailable] = useState(true);
   const [speaking, setSpeaking] = useState(false);
+  // The local + remote streams are state (not refs) so the tiles re-render when they attach/detach.
+  const [localStream, setLocalStream] = useState<MediaStream | null>(null);
+  const [remoteStreams, setRemoteStreams] = useState<Map<string, MediaStream>>(() => new Map());
 
   // All browser handles live in refs so the single connect effect owns their whole lifecycle without
   // re-running on every state change (a re-negotiation must never be triggered by a mute toggle).
@@ -91,10 +130,17 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const speakingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const huddleIdRef = useRef<string | null>(null);
+  // The single 1:1 peer's normalized email, so `ontrack` can key the remote stream by who it's from.
+  const peerEmailRef = useRef<string | null>(null);
   const myEmailRef = useRef(myEmail);
   useEffect(() => {
     myEmailRef.current = myEmail;
   }, [myEmail]);
+  // Mirror `videoAvailable` in a ref so the stable `toggleVideo` reads it without re-creating.
+  const videoAvailableRef = useRef(videoAvailable);
+  useEffect(() => {
+    videoAvailableRef.current = videoAvailable;
+  }, [videoAvailable]);
 
   /** Send a client→server envelope (join/mute/leave/signal.*). No-op if the socket isn't open. */
   const send = useCallback((type: HuddleSignalType, payload: unknown) => {
@@ -114,6 +160,8 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
     audioCtxRef.current = null;
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
     localStreamRef.current = null;
+    setLocalStream(null);
+    setRemoteStreams(new Map());
     if (pcRef.current) {
       pcRef.current.ontrack = null;
       pcRef.current.onicecandidate = null;
@@ -134,8 +182,12 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
       audioElRef.current = null;
     }
     huddleIdRef.current = null;
+    peerEmailRef.current = null;
     setSpeaking(false);
   }, []);
+
+  /** True once video is confirmed available AND currently enabled — the state peers/tiles read. */
+  const videoEnabled = videoAvailable && videoOn;
 
   const leave = useCallback(() => {
     send('leave', {});
@@ -156,15 +208,36 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
     });
   }, [send]);
 
+  const toggleVideo = useCallback(() => {
+    // No-op when the camera never came up (absent/denied) — the audio-only fallback stays put.
+    if (!videoAvailableRef.current) return;
+    setVideoOn((prev) => {
+      const next = !prev;
+      // Flip the local video track like mute flips audio — NO renegotiation (§7). Track already added.
+      const track = localStreamRef.current?.getVideoTracks()[0];
+      if (track) track.enabled = next;
+      send('video', { on: next });
+      // Reflect our own video on our roster tile immediately (peers get the `video` relay).
+      setParticipants((rows) => rows.map((r) => (r.isSelf ? { ...r, video: next } : r)));
+      return next;
+    });
+  }, [send]);
+
   // The one connect effect: runs when a ticket arrives, tears everything down when it changes/unmounts.
   useEffect(() => {
     if (!ticket) return;
     let cancelled = false;
     setStatus('connecting');
 
-    /** Attach the local mic to the (already-created) peer connection and start speaking detection. */
-    const attachLocalAudio = (stream: MediaStream, pc: RTCPeerConnection): void => {
+    /**
+     * Attach the local mic AND camera to the (already-created) peer connection and start speaking
+     * detection. Both tracks are added up front so the single offer/answer negotiates audio+video once
+     * (§7) — toggling the camera later only flips `track.enabled`, never renegotiates. The video track
+     * starts enabled to match the Slack default; the audio-only fallback simply has no video track.
+     */
+    const attachLocalMedia = (stream: MediaStream, pc: RTCPeerConnection): void => {
       for (const track of stream.getAudioTracks()) pc.addTrack(track, stream);
+      for (const track of stream.getVideoTracks()) pc.addTrack(track, stream);
       startSpeakingDetection(stream);
     };
 
@@ -211,12 +284,17 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
         else if (pc.connectionState === 'failed') setStatus('failed');
       };
       const stream = localStreamRef.current;
-      if (stream) attachLocalAudio(stream, pc);
+      if (stream) attachLocalMedia(stream, pc);
       pcRef.current = pc;
       return pc;
     };
 
-    /** Attach the remote peer's audio to a hidden autoplay <audio>, created lazily on first track. */
+    /**
+     * Attach the remote peer's stream. The audio track drives a hidden autoplay `<audio>` (created
+     * lazily on first track); the whole stream (audio + video) is also stored in `remoteStreams` keyed
+     * by the peer's email so the peer tile can bind its `<video autoplay playsinline>` to it. In 1:1
+     * there is exactly one peer, so `peerEmailRef` names it; unknown-peer streams are ignored.
+     */
     const attachRemoteStream = (remoteStream: MediaStream): void => {
       let el = audioElRef.current;
       if (!el) {
@@ -228,6 +306,15 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
       }
       el.srcObject = remoteStream;
       el.play().catch(() => {});
+      const peer = peerEmailRef.current;
+      if (peer) {
+        setRemoteStreams((prev) => {
+          if (prev.get(peer) === remoteStream) return prev;
+          const next = new Map(prev);
+          next.set(peer, remoteStream);
+          return next;
+        });
+      }
     };
 
     /** The deterministic initiator (lower email) creates + sends the SDP offer once a peer appears. */
@@ -248,12 +335,18 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
       send('signal.answer', { sdp: answer.sdp ?? '' });
     };
 
-    /** Merge/replace a roster entry immutably; self rows keep the local mute state. */
+    /**
+     * Merge/replace a roster entry immutably; self rows keep the local mute/video state. A peer's
+     * initial video is assumed ON (Slack default) until a `peer.video` broadcast says otherwise; self's
+     * video reflects whether the camera actually came up. Records the single peer for stream keying.
+     */
     const upsertParticipant = (email: string, isSelf: boolean, remoteMuted = false): void => {
+      const key = email.trim().toLowerCase();
+      if (!isSelf) peerEmailRef.current = key;
       setParticipants((rows) => {
-        const key = email.trim().toLowerCase();
         if (rows.some((r) => r.email === key)) return rows;
-        return [...rows, { email: key, isSelf, muted: isSelf ? false : remoteMuted }];
+        const video = isSelf ? videoAvailableRef.current : true;
+        return [...rows, { email: key, isSelf, muted: isSelf ? false : remoteMuted, video }];
       });
     };
 
@@ -285,6 +378,13 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
           const p = env.payload as PeerLeftPayload;
           const key = p.userEmail.trim().toLowerCase();
           setParticipants((rows) => rows.filter((r) => r.email !== key));
+          if (peerEmailRef.current === key) peerEmailRef.current = null;
+          setRemoteStreams((prev) => {
+            if (!prev.has(key)) return prev;
+            const next = new Map(prev);
+            next.delete(key);
+            return next;
+          });
           break;
         }
         case 'peer.muted': {
@@ -292,6 +392,14 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
           const key = p.userEmail.trim().toLowerCase();
           setParticipants((rows) =>
             rows.map((r) => (r.email === key && !r.isSelf ? { ...r, muted: p.muted } : r)),
+          );
+          break;
+        }
+        case 'peer.video': {
+          const p = env.payload as PeerVideoPayload;
+          const key = p.userEmail.trim().toLowerCase();
+          setParticipants((rows) =>
+            rows.map((r) => (r.email === key && !r.isSelf ? { ...r, video: p.on } : r)),
           );
           break;
         }
@@ -319,23 +427,46 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
       }
     };
 
-    /** Grab the mic, then open the socket and announce `join`. Ordering: media first so the offer can
-     * add tracks synchronously once a peer arrives. */
+    /**
+     * Grab the mic + camera, then open the socket and announce `join`. Ordering: media first so the
+     * offer can add both tracks synchronously once a peer arrives. Video is requested up front; if the
+     * camera is absent/denied we retry audio-only and mark video unavailable (§7) rather than crash —
+     * only a mic failure fails the whole huddle.
+     */
     const start = async (): Promise<void> => {
+      let stream: MediaStream;
+      let hasVideo = true;
       try {
-        const stream = await navigator.mediaDevices.getUserMedia(AUDIO_CONSTRAINTS);
-        if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
+        stream = await navigator.mediaDevices.getUserMedia(AV_CONSTRAINTS);
+      } catch {
+        // Camera absent/denied (or a device error): fall back to audio-only so the huddle survives.
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(AUDIO_CONSTRAINTS);
+          hasVideo = false;
+        } catch {
+          if (!cancelled) setStatus('failed');
           return;
         }
-        localStreamRef.current = stream;
-      } catch {
-        if (!cancelled) setStatus('failed');
+      }
+      if (cancelled) {
+        stream.getTracks().forEach((t) => t.stop());
         return;
+      }
+      localStreamRef.current = stream;
+      setLocalStream(stream);
+      if (!hasVideo) {
+        setVideoAvailable(false);
+        setVideoOn(false);
       }
       const ws = new WebSocket(`${ticket.wsUrl}?token=${encodeURIComponent(ticket.token)}`);
       wsRef.current = ws;
-      ws.onopen = () => send('join', {});
+      ws.onopen = () => {
+        send('join', {});
+        // When we fell back to audio-only, announce camera-off up front (ordered after `join` on the
+        // one socket) so peers render our avatar, not a permanent blank <video> box for a track we
+        // never sent. Without this the remote tile assumes video:true and binds a track-less stream.
+        if (!hasVideo) send('video', { on: false });
+      };
       ws.onmessage = onMessage;
       ws.onerror = () => {
         if (!cancelled) setStatus('failed');
@@ -357,5 +488,17 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
     // read via functional updaters, never captured, so this effect never re-negotiates on a re-render.
   }, [ticket, send, teardown]);
 
-  return { status, participants, muted, speaking, toggleMute, leave };
+  return {
+    status,
+    participants,
+    muted,
+    videoOn: videoEnabled,
+    videoAvailable,
+    speaking,
+    localStream,
+    remoteStreams,
+    toggleMute,
+    toggleVideo,
+    leave,
+  };
 }

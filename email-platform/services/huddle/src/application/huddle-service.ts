@@ -6,6 +6,7 @@ import {
   withMute,
   withParticipantJoined,
   withParticipantLeft,
+  withVideo,
   type Huddle,
   type HuddleKind,
   type HuddleParticipant,
@@ -15,6 +16,7 @@ import {
   peerJoinedEvent,
   peerLeftEvent,
   peerMutedEvent,
+  peerVideoEvent,
   type SignalMeta,
 } from '../domain/signal';
 import type {
@@ -159,6 +161,22 @@ export class HuddleService {
     const next = withMute(huddle, me, muted);
     await this.deps.repo.save(next);
     this.deps.realtime.publish(peerMutedEvent(this.signalMeta(), next.id, me, muted));
+    return next;
+  }
+
+  /**
+   * Set a participant's video (camera) state (M2) via the immutable `withVideo` helper. Mirrors
+   * {@link setMute} exactly: persists the new copy and publishes `peer.video` so every peer's tile
+   * shows a camera-off indicator when the peer disabled their camera. In 1:1 the media itself rides
+   * the existing RTCPeerConnection (the local video track is flipped in the browser — no
+   * renegotiation); this only relays the on/off intent.
+   */
+  async setVideo(huddleId: string, userEmail: string, on: boolean): Promise<Huddle> {
+    const me = normalizeEmail(userEmail);
+    const huddle = await this.requireHuddle(huddleId);
+    const next = withVideo(huddle, me, on);
+    await this.deps.repo.save(next);
+    this.deps.realtime.publish(peerVideoEvent(this.signalMeta(), next.id, me, on));
     return next;
   }
 

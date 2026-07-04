@@ -1,20 +1,34 @@
 'use client';
 
 import { Button, cn } from '@email-platform/ui';
-import { Mic, MicOff, PhoneOff } from 'lucide-react';
+import { Mic, MicOff, PhoneOff, Video, VideoOff } from 'lucide-react';
 
 export interface HuddleControlsProps {
   muted: boolean;
   onToggleMute: () => void;
+  /** True when the local camera is on (Slack default). Undefined keeps the M0 audio-only layout. */
+  videoOn?: boolean;
+  /** False when no camera was available — the toggle renders disabled. */
+  videoAvailable?: boolean;
+  /** Flip the local camera on/off ("audio-only mode" = off). Omitted keeps the button out of the row. */
+  onToggleVideo?: () => void;
   onLeave: () => void;
 }
 
 /**
- * The huddle dock's action row (huddle plan §5.4): a mute toggle and a leave button. Presentation
- * only — the media/socket effects live in `use-huddle`. Uses `@email-platform/ui` `Button`, not raw
- * radix, so it inherits our beige/serif tokens.
+ * The huddle dock's action row (huddle plan §5.4, §7): mute, a camera on/off toggle (M2), and a leave
+ * button. The camera toggle only renders when `onToggleVideo` is provided, so the M0 audio-only dock is
+ * unchanged. Presentation only — the media/socket effects live in `use-huddle`. Uses `@email-platform/ui`
+ * `Button`, not raw radix, so it inherits our beige/serif tokens.
  */
-export function HuddleControls({ muted, onToggleMute, onLeave }: HuddleControlsProps) {
+export function HuddleControls({
+  muted,
+  onToggleMute,
+  videoOn = false,
+  videoAvailable = true,
+  onToggleVideo,
+  onLeave,
+}: HuddleControlsProps) {
   return (
     <div className="flex shrink-0 items-center gap-2">
       <Button
@@ -33,6 +47,25 @@ export function HuddleControls({ muted, onToggleMute, onLeave }: HuddleControlsP
         )}
         {muted ? 'Unmute' : 'Mute'}
       </Button>
+      {onToggleVideo && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={!videoAvailable}
+          aria-pressed={videoOn}
+          aria-label={videoOn ? 'Turn camera off' : 'Turn camera on'}
+          onClick={onToggleVideo}
+          className={cn('gap-1.5', !videoOn && 'border-destructive/40 text-destructive')}
+        >
+          {videoOn ? (
+            <Video className="size-4" aria-hidden="true" />
+          ) : (
+            <VideoOff className="size-4" aria-hidden="true" />
+          )}
+          {videoOn ? 'Stop video' : 'Start video'}
+        </Button>
+      )}
       <Button
         type="button"
         variant="destructive"

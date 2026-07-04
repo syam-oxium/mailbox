@@ -11,17 +11,25 @@ type Sent = { type: string; payload: unknown };
 
 class MockTrack {
   enabled = true;
-  kind = 'audio';
   stop = vi.fn();
+  constructor(public kind: 'audio' | 'video' = 'audio') {}
 }
 
+/** A stream with an audio + a video track (M2). `withVideo=false` models the audio-only fallback. */
 class MockStream {
-  private track = new MockTrack();
+  private audio = new MockTrack('audio');
+  private video: MockTrack | null;
+  constructor(withVideo = true) {
+    this.video = withVideo ? new MockTrack('video') : null;
+  }
   getAudioTracks(): MockTrack[] {
-    return [this.track];
+    return [this.audio];
+  }
+  getVideoTracks(): MockTrack[] {
+    return this.video ? [this.video] : [];
   }
   getTracks(): MockTrack[] {
-    return [this.track];
+    return this.video ? [this.audio, this.video] : [this.audio];
   }
 }
 
@@ -84,6 +92,14 @@ const ticket: HuddleTicket = {
 beforeEach(() => {
   lastSocket = null;
   getUserMedia.mockClear();
+  getUserMedia.mockResolvedValue(new MockStream() as unknown as MediaStream);
+  // jsdom does not implement <video> playback; stub so the tile's srcObject/play() are silent no-ops.
+  Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', {
+    configurable: true,
+    set: () => {},
+    get: () => null,
+  });
+  HTMLMediaElement.prototype.play = vi.fn(async () => {});
   vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
   vi.stubGlobal('WebSocket', MockSocket as unknown as typeof WebSocket);
   vi.stubGlobal('RTCPeerConnection', MockPeerConnection as unknown as typeof RTCPeerConnection);
@@ -111,11 +127,13 @@ describe('HuddleDock + use-huddle', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('grabs the mic, opens the WS with the token, and sends join', async () => {
+  it('grabs the mic + camera, opens the WS with the token, and sends join', async () => {
     render(<HuddleDock myEmail="sam@acme.com" ticket={ticket} onClose={() => {}} />);
     await flush();
+    // M2: audio AND video requested up front so the single offer negotiates both once.
     expect(getUserMedia).toHaveBeenCalledWith({
       audio: { noiseSuppression: true, echoCancellation: true, autoGainControl: true },
+      video: { width: 1280, height: 720 },
     });
     expect(lastSocket?.url).toBe('/huddle/ws?token=signed.ticket.value');
     await waitFor(() => expect(lastSocket?.sent.some((m) => m.type === 'join')).toBe(true));
@@ -201,5 +219,67 @@ describe('HuddleDock + use-huddle', () => {
       expect(lastSocket?.sent.some((m) => m.type === 'leave')).toBe(true);
       expect(onClose).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('toggles video: flips the camera track and sends a video envelope (M2)', async () => {
+    render(<HuddleDock myEmail="sam@acme.com" ticket={ticket} onClose={() => {}} />);
+    await flush();
+    // Video defaults ON (Slack default) → the control offers to stop it.
+    const stop = await screen.findByRole('button', { name: 'Turn camera off' });
+    fireEvent.click(stop);
+    await waitFor(() => {
+      const video = lastSocket?.sent.find((m) => m.type === 'video');
+      expect((video?.payload as { on: boolean }).on).toBe(false);
+    });
+    expect(screen.getByRole('button', { name: 'Turn camera on' })).toBeInTheDocument();
+  });
+
+  it('falls back to audio-only when the camera is denied and disables the video toggle (M2)', async () => {
+    // First getUserMedia (audio+video) rejects; the retry (audio-only) succeeds.
+    getUserMedia
+      .mockRejectedValueOnce(new Error('NotAllowedError'))
+      .mockResolvedValueOnce(new MockStream(false) as unknown as MediaStream);
+    render(<HuddleDock myEmail="sam@acme.com" ticket={ticket} onClose={() => {}} />);
+    await flush();
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
+    // The huddle still connects; the video toggle is present but disabled (camera unavailable).
+    const toggle = await screen.findByRole('button', { name: 'Turn camera on' });
+    expect(toggle).toBeDisabled();
+    // The audio-only joiner announces camera-off up front so peers render our avatar, not a blank
+    // <video> box (the graceful-fallback fix): exactly one video{on:false} frame after join.
+    await waitFor(() => {
+      const vid = lastSocket?.sent.find((m) => m.type === 'video');
+      expect((vid?.payload as { on: boolean } | undefined)?.on).toBe(false);
+    });
+    const videoFramesBefore = lastSocket?.sent.filter((m) => m.type === 'video').length ?? 0;
+    // Clicking the DISABLED toggle sends nothing further.
+    fireEvent.click(toggle);
+    expect(lastSocket?.sent.filter((m) => m.type === 'video').length).toBe(videoFramesBefore);
+  });
+
+  it('shows a peer camera-off indicator when a peer.video{on:false} arrives (M2)', async () => {
+    render(<HuddleDock myEmail="alice@acme.com" ticket={ticket} onClose={() => {}} />);
+    await flush();
+    act(() => {
+      lastSocket?.emit({
+        v: 1,
+        type: 'welcome',
+        id: 'e1',
+        ts: 'now',
+        huddleId: 'huddle:1',
+        payload: { huddleId: 'huddle:1', peers: [{ userEmail: 'bob@acme.com' }] },
+      });
+      lastSocket?.emit({
+        v: 1,
+        type: 'peer.video',
+        id: 'e2',
+        ts: 'now',
+        huddleId: 'huddle:1',
+        payload: { userEmail: 'bob@acme.com', on: false },
+      });
+    });
+    await waitFor(() =>
+      expect(screen.getAllByLabelText('Bob has their camera off').length).toBeGreaterThan(0),
+    );
   });
 });
