@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   HuddleSignalEnvelope,
   HuddleSignalType,
+  HuddleMediaKind,
   WelcomePayload,
   PeerJoinedPayload,
   PeerLeftPayload,
@@ -13,12 +14,23 @@ import type {
   IcePayload,
 } from '@email-platform/huddle';
 import type { HuddleTicket } from './actions';
+import { createSfuSession, type SfuSession } from './use-sfu-transport';
 
 /**
- * `use-huddle` — the M0/M2 media engine (huddle plan §5.4, §7). Owns exactly ONE `RTCPeerConnection`
- * (M0 is P2P: a huddle is 1:1 here; the SFU fan-out lands in M1) plus the `WebSocket` to the gateway,
- * and exposes a tiny surface the dock/controls render from: `{ status, participants, muted, videoOn,
- * speaking, localStream, remoteStreams, toggleMute, toggleVideo, leave }`.
+ * `use-huddle` — the huddle media engine (huddle plan §5.4, §6, §7). It branches on the huddle KIND
+ * (from the minted ticket) to select the media path, preserving the working 1:1 exactly:
+ *
+ *   - a `dm` huddle keeps the M0/M2 P2P path UNCHANGED: exactly ONE `RTCPeerConnection`, deterministic
+ *     initiator, offer/answer/ice relayed through the gateway, tracks added up front.
+ *   - a `channel` huddle uses the mediasoup SFU (§6): NO `RTCPeerConnection` — instead a `Device` +
+ *     send/recv `WebRtcTransport`s produce the local tracks and consume each remote producer. That
+ *     lifecycle lives in `use-sfu-transport`; the hook feeds it every inbound SFU envelope and maps
+ *     `newProducer`/`producerClosed`/`peer.left` onto the SAME `remoteStreams`/`participants` state the
+ *     M2 grid + tiles already render. There is no mid-call P2P↔SFU upgrade — the kind is fixed at join.
+ *
+ * Both paths share the `WebSocket` to the gateway and expose one surface the dock/controls render from:
+ * `{ status, participants, muted, videoOn, speaking, localStream, remoteStreams, toggleMute,
+ * toggleVideo, leave }`.
  *
  * M2 adds video over the SAME peer connection: `getUserMedia` requests audio AND video up front, both
  * tracks are added at setup so the single offer/answer negotiates once, and toggling the camera flips
@@ -132,6 +144,14 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
   const huddleIdRef = useRef<string | null>(null);
   // The single 1:1 peer's normalized email, so `ontrack` can key the remote stream by who it's from.
   const peerEmailRef = useRef<string | null>(null);
+  // The mediasoup SFU session for a CHANNEL huddle (null for a DM — the P2P path never builds one).
+  const sfuRef = useRef<SfuSession | null>(null);
+  // A ref mirror of `remoteStreams` so the SFU audio-bind microtask reads the latest stream without
+  // re-subscribing (state closures would be stale by the time the deferred play() runs).
+  const remoteStreamsRef = useRef(remoteStreams);
+  useEffect(() => {
+    remoteStreamsRef.current = remoteStreams;
+  }, [remoteStreams]);
   const myEmailRef = useRef(myEmail);
   useEffect(() => {
     myEmailRef.current = myEmail;
@@ -142,12 +162,16 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
     videoAvailableRef.current = videoAvailable;
   }, [videoAvailable]);
 
-  /** Send a client→server envelope (join/mute/leave/signal.*). No-op if the socket isn't open. */
-  const send = useCallback((type: HuddleSignalType, payload: unknown) => {
+  /**
+   * Send a client→server envelope (join/mute/leave/signal.* and the SFU RPCs). No-op if the socket
+   * isn't open. For plain relays the gateway injects id/ts + huddleId, so the client supplies only
+   * type + payload; the SFU RPCs pass an explicit `id` the gateway ECHOES back in its reply, which the
+   * `use-sfu-transport` session correlates against to resolve the pending request.
+   */
+  const send = useCallback((type: HuddleSignalType, payload: unknown, id?: string) => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== ws.OPEN) return;
-    // The gateway injects id/ts + huddleId on relay; the client only supplies type + payload.
-    ws.send(JSON.stringify({ v: 1, type, payload }));
+    ws.send(JSON.stringify(id ? { v: 1, type, id, payload } : { v: 1, type, payload }));
   }, []);
 
   /** Tear down every browser handle exactly once. Safe to call from unmount, leave, and error paths. */
@@ -158,6 +182,10 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
     }
     audioCtxRef.current?.close().catch(() => {});
     audioCtxRef.current = null;
+    // Channel huddles: close the SFU session (producers/consumers/transports/device) BEFORE stopping
+    // the local tracks it was publishing. A DM huddle never built one, so this is a no-op there.
+    sfuRef.current?.close();
+    sfuRef.current = null;
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
     localStreamRef.current = null;
     setLocalStream(null);
@@ -201,6 +229,10 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
       const next = !prev;
       const track = localStreamRef.current?.getAudioTracks()[0];
       if (track) track.enabled = !next;
+      // Channel huddle: pause/resume the audio PRODUCER too, so the SFU stops forwarding our mic
+      // (not just muting the local track). No-op for a DM (no SFU session) — the P2P peer relies on
+      // `track.enabled` + the relayed `mute` envelope, both unchanged.
+      sfuRef.current?.setAudioPaused(next);
       send('mute', { muted: next });
       // Reflect our own mute on our roster tile immediately (peers get the `mute` relay).
       setParticipants((rows) => rows.map((r) => (r.isSelf ? { ...r, muted: next } : r)));
@@ -216,6 +248,8 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
       // Flip the local video track like mute flips audio — NO renegotiation (§7). Track already added.
       const track = localStreamRef.current?.getVideoTracks()[0];
       if (track) track.enabled = next;
+      // Channel huddle: pause/resume the video PRODUCER (mirror of mute). No-op for a DM.
+      sfuRef.current?.setVideoPaused(!next);
       send('video', { on: next });
       // Reflect our own video on our roster tile immediately (peers get the `video` relay).
       setParticipants((rows) => rows.map((r) => (r.isSelf ? { ...r, video: next } : r)));
@@ -228,6 +262,77 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
     if (!ticket) return;
     let cancelled = false;
     setStatus('connecting');
+
+    // The media path is fixed at join by the huddle KIND (§6): a DM keeps the P2P `RTCPeerConnection`;
+    // a channel runs through the mediasoup SFU. There is NO mid-call upgrade.
+    const isChannel = ticket.kind === 'channel';
+
+    /**
+     * Attach a freshly-consumed remote SFU track to its peer's `MediaStream` (mic + cam accumulate into
+     * ONE stream per peer, so the tile's single `<video>` shows video and the hidden `<audio>` plays
+     * audio). Channel-only — the P2P path uses `attachRemoteStream` with a whole browser-built stream.
+     */
+    const attachRemoteSfuTrack = (
+      userEmail: string,
+      _kind: HuddleMediaKind,
+      track: MediaStreamTrack,
+    ): void => {
+      setRemoteStreams((prev) => {
+        const next = new Map(prev);
+        const existing = next.get(userEmail);
+        const stream = existing ?? new MediaStream();
+        // Replace any prior track of the same kind so a re-produce doesn't stack duplicates.
+        for (const t of track.kind === 'audio'
+          ? stream.getAudioTracks()
+          : stream.getVideoTracks()) {
+          stream.removeTrack(t);
+        }
+        stream.addTrack(track);
+        next.set(userEmail, stream);
+        return next;
+      });
+      playRemoteAudio(userEmail);
+    };
+
+    /**
+     * Ensure the peer's audio is audible: bind a hidden autoplay `<audio>` to the peer's accumulating
+     * stream. One shared element is fine for 1:1; for a channel every peer's audio track lives in its
+     * own stream, so bind the most-recently-updated one (the tiles render video; audio just needs to
+     * play). Reads `remoteStreams` via the ref-free setter above, so we look it up on the next tick.
+     */
+    const playRemoteAudio = (userEmail: string): void => {
+      let el = audioElRef.current;
+      if (!el) {
+        el = document.createElement('audio');
+        el.autoplay = true;
+        el.setAttribute('data-huddle-remote', 'true');
+        document.body.appendChild(el);
+        audioElRef.current = el;
+      }
+      // Defer to a microtask so the just-updated stream is readable; guarded for jsdom/teardown.
+      queueMicrotask(() => {
+        const stream = remoteStreamsRef.current.get(userEmail);
+        if (!stream || !audioElRef.current) return;
+        try {
+          audioElRef.current.srcObject = stream;
+          void audioElRef.current.play?.()?.catch(() => {});
+        } catch {
+          // best-effort — never break the render on a media error
+        }
+      });
+    };
+
+    /** A remote SFU producer closed: drop that kind's track from the peer's stream. */
+    const dropRemoteSfuTrack = (userEmail: string, kind: HuddleMediaKind): void => {
+      setRemoteStreams((prev) => {
+        const stream = prev.get(userEmail);
+        if (!stream) return prev;
+        for (const t of kind === 'audio' ? stream.getAudioTracks() : stream.getVideoTracks()) {
+          stream.removeTrack(t);
+        }
+        return new Map(prev);
+      });
+    };
 
     /**
      * Attach the local mic AND camera to the (already-created) peer connection and start speaking
@@ -342,7 +447,9 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
      */
     const upsertParticipant = (email: string, isSelf: boolean, remoteMuted = false): void => {
       const key = email.trim().toLowerCase();
-      if (!isSelf) peerEmailRef.current = key;
+      // `peerEmailRef` names the SINGLE P2P peer for `ontrack` stream-keying — a DM-only concern. A
+      // channel huddle has N peers and keys remote streams by the SFU producer's `userEmail` instead.
+      if (!isSelf && !isChannel) peerEmailRef.current = key;
       setParticipants((rows) => {
         if (rows.some((r) => r.email === key)) return rows;
         const video = isSelf ? videoAvailableRef.current : true;
@@ -358,20 +465,28 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
         return; // ignore malformed frames — the gateway only ever sends JSON envelopes
       }
       if (env.huddleId) huddleIdRef.current = env.huddleId;
+
+      // Channel huddle: the SFU session owns the transport/producer/consumer negotiation. Feed it every
+      // envelope so it can resolve its correlated RPC replies and react to newProducer/producerClosed.
+      // The roster/lifecycle envelopes below still run for BOTH paths (tiles are shared).
+      if (isChannel) sfuRef.current?.onSignal(env);
+
       switch (env.type) {
         case 'welcome': {
           const p = env.payload as WelcomePayload;
           upsertParticipant(myEmailRef.current, true);
           for (const peer of p.peers) {
             upsertParticipant(peer.userEmail, false);
-            void maybeOffer(peer.userEmail);
+            // P2P only: the deterministic initiator offers. A channel peer publishes to the SFU instead
+            // and consumes each `newProducer`, so there is no per-peer offer.
+            if (!isChannel) void maybeOffer(peer.userEmail);
           }
           break;
         }
         case 'peer.joined': {
           const p = env.payload as PeerJoinedPayload;
           upsertParticipant(p.userEmail, false);
-          void maybeOffer(p.userEmail);
+          if (!isChannel) void maybeOffer(p.userEmail);
           break;
         }
         case 'peer.left': {
@@ -458,14 +573,39 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
         setVideoAvailable(false);
         setVideoOn(false);
       }
+      // Channel huddle: build the SFU session now (inert until `start`), wiring its remote-track and
+      // producer-closed callbacks onto the SAME `remoteStreams`/`participants` state the tiles render.
+      // A DM never constructs one — the P2P `RTCPeerConnection` path below is completely unchanged.
+      if (isChannel) {
+        sfuRef.current = createSfuSession({
+          send,
+          onRemoteTrack: attachRemoteSfuTrack,
+          onProducerClosed: dropRemoteSfuTrack,
+          onError: () => {
+            if (!cancelled) setStatus('failed');
+          },
+        });
+      }
+
       const ws = new WebSocket(`${ticket.wsUrl}?token=${encodeURIComponent(ticket.token)}`);
       wsRef.current = ws;
       ws.onopen = () => {
-        send('join', {});
+        // The gateway trusts the persisted huddle kind, but sending it keeps the wire self-describing.
+        send('join', { kind: ticket.kind });
         // When we fell back to audio-only, announce camera-off up front (ordered after `join` on the
         // one socket) so peers render our avatar, not a permanent blank <video> box for a track we
         // never sent. Without this the remote tile assumes video:true and binds a track-less stream.
         if (!hasVideo) send('video', { on: false });
+        // Channel huddle: once the socket is open, load the Device + transports and start publishing.
+        // On success the huddle is live (no P2P `connectionstatechange` to flip `status` for the SFU).
+        if (isChannel && sfuRef.current) {
+          void sfuRef.current.start(stream).then(() => {
+            if (!cancelled) setStatus((s) => (s === 'connecting' ? 'connected' : s));
+          });
+          // Speaking detection rides the local mic for the SFU path too (the P2P path starts it when
+          // it attaches local media to the peer connection, which never happens for a channel).
+          startSpeakingDetection(stream);
+        }
       };
       ws.onmessage = onMessage;
       ws.onerror = () => {

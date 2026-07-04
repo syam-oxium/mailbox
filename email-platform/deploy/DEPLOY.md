@@ -38,6 +38,24 @@ locally: no inbound SSH from GitHub, no firewall changes.
 - `/opt/email-platform/deploy/compose/.env` holds the real production config (excluded from rsync).
 - Self-hosted runner installed + online.
 
+## Huddle media firewall (M1 — SFU + TURN)
+
+Huddles run media OUTSIDE Caddy's 443: the mediasoup SFU and the coturn relay need their own UDP/TCP
+ports directly reachable. Open these on the Hostinger VPS firewall (host ports; both the VPS panel and
+any local `ufw`/`nftables` must allow them). Ranges must match `deploy/compose/.env` — the defaults below
+are the compose defaults.
+
+| Port(s)              | Proto   | Service    | Why                                                                 |
+|----------------------|---------|------------|---------------------------------------------------------------------|
+| `3478`               | UDP+TCP | coturn     | STUN (direct-path discovery) **and** TURN relay control/allocation. |
+| `40000-40100`        | UDP+TCP | huddle-sfu | mediasoup `rtcMinPort`–`rtcMaxPort` (`HUDDLE_RTC_MIN/MAX_PORT`).     |
+| `49160-49200`        | UDP     | coturn     | TURN relay allocation range (`TURN_RELAY_MIN/MAX_PORT`).             |
+| `5349`               | TCP     | coturn     | TURNS (TLS). **Follow-up — not enabled yet** (needs Caddy cert mount). |
+
+Already open from M0: `3478/udp+tcp` (STUN). M1 adds the two ranges above and the TURN relay on 3478.
+`HUDDLE_EXTERNAL_IP` in `.env` MUST be the VPS public IP (`187.127.189.84`) — it is both coturn's
+`--external-ip` and the SFU's mediasoup `announcedIp`; wrong value = no media (the #1 self-hosting bug).
+
 ## Secrets / variables
 
 The self-hosted flow needs **no SSH secrets**. `VPS_HOST/USER/SSH_KEY/SSH_PORT` secrets remain set but are

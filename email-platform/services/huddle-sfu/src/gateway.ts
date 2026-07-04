@@ -20,19 +20,29 @@ import {
   SequentialIds,
   SystemClock,
   errorEvent,
+  newProducerEvent,
   peerJoinedEvent,
   peerLeftEvent,
   peerMutedEvent,
   peerVideoEvent,
+  producerClosedEvent,
   welcomeEvent,
   type Authz,
+  type ConnectTransportPayload,
+  type ConsumeRequestPayload,
+  type CreateTransportRequestPayload,
   type HuddleKind,
   type HuddleSignalEnvelope,
+  type ProduceRequestPayload,
+  type ResumeConsumerPayload,
   type SignalMeta,
 } from '@email-platform/huddle';
 import { verifyGatewayTicket, type VerifiedTicket } from './ticket-verify';
-import { Rooms, type RoomConn } from './room';
+import { Rooms, MAX_CHANNEL_ROOM_SIZE, MAX_ROOM_SIZE, type RoomConn } from './room';
 import { HttpChatBridge } from './chat-bridge';
+import { SfuRooms } from './mediasoup/sfu-rooms';
+import { SfuWorkerPool, MediasoupWorkerFactory, loadSfuConfig } from './mediasoup/worker';
+import type { RoomProducer } from './mediasoup/sfu-room';
 
 /** The WS path the gateway listens on; anything else is rejected during the upgrade. */
 const WS_PATH = '/huddle/ws';
@@ -58,6 +68,10 @@ function requireEnv(name: string): string {
 interface ConnState {
   ticket: VerifiedTicket;
   huddleId?: string;
+  /** The huddle's kind, learned on `join`; selects the media path (P2P relay for DM, SFU for channel). */
+  kind?: HuddleKind;
+  /** Stable per-connection key used as the SFU peer id (channel huddles only). */
+  peerId: string;
   conn: RoomConn;
 }
 
@@ -74,10 +88,19 @@ export class HuddleGateway {
   private readonly clock = new SystemClock();
   private readonly rooms = new Rooms();
   private readonly states = new WeakMap<WebSocket, ConnState>();
+  /** Monotonic per-connection id, used as the SFU peer key for channel huddles. */
+  private peerSeq = 0;
 
   constructor(
     private readonly service: HuddleService,
     private readonly authz: Authz,
+    /**
+     * The mediasoup SFU registry for CHANNEL huddles. Optional so the M0 relay tests (and any
+     * deployment without a native worker) construct the gateway without it — in that case a channel
+     * `join` degrades to the P2P relay path and the SFU RPCs return an `error`. In production it is
+     * always wired (see `startGateway`).
+     */
+    private readonly sfu?: SfuRooms,
   ) {}
 
   /** A fresh envelope id + server timestamp for a gateway-minted signal. */
@@ -112,7 +135,8 @@ export class HuddleGateway {
         if (ws.readyState === ws.OPEN) ws.send(data);
       },
     };
-    this.states.set(ws, { ticket: verified.ticket, conn });
+    this.peerSeq += 1;
+    this.states.set(ws, { ticket: verified.ticket, conn, peerId: `peer-${this.peerSeq}` });
     ws.on('message', (raw) => {
       void this.handleMessage(ws, raw.toString());
     });
@@ -143,6 +167,18 @@ export class HuddleGateway {
         return this.onMute(ws, state, env);
       case 'video':
         return this.onVideo(ws, state, env);
+      case 'getRouterRtpCapabilities':
+        return this.onGetRouterRtpCapabilities(ws, state, env);
+      case 'createWebRtcTransport':
+        return this.onCreateTransport(ws, state, env);
+      case 'connectWebRtcTransport':
+        return this.onConnectTransport(ws, state, env);
+      case 'produce':
+        return this.onProduce(ws, state, env);
+      case 'consume':
+        return this.onConsume(ws, state, env);
+      case 'resumeConsumer':
+        return this.onResumeConsumer(ws, state, env);
       case 'leave':
         return this.onLeave(ws);
       default:
@@ -164,7 +200,9 @@ export class HuddleGateway {
     const kind = kindFromPayload(env.payload);
 
     // Capacity pre-check: if a huddle already exists for this conversation and its signaling room is
-    // at the M0 1:1 cap, reject BEFORE startOrJoin so we never PERSIST a participant who can't signal.
+    // at capacity (per-kind cap set when the room was created), reject BEFORE startOrJoin so we never
+    // PERSIST a participant who can't signal. DM huddles cap at 2 (P2P relay, unchanged M0); CHANNEL
+    // huddles fan out through the SFU and allow up to MAX_CHANNEL_ROOM_SIZE.
     const existing = await this.service.activeForConversation(state.ticket.conversationId);
     if (existing && this.rooms.isFull(existing.id)) {
       this.sendEnvelope(ws, errorEvent(this.meta(), 'FULL', 'huddle is full', existing.id));
@@ -172,6 +210,7 @@ export class HuddleGateway {
     }
 
     let huddleId: string;
+    let huddleKind: HuddleKind;
     try {
       const huddle = await this.service.startOrJoin(
         state.ticket.conversationId,
@@ -180,11 +219,14 @@ export class HuddleGateway {
         this.authz,
       );
       huddleId = huddle.id;
+      // Trust the persisted kind (an existing huddle's kind wins over the client's join payload).
+      huddleKind = huddle.kind;
     } catch (err) {
       this.sendEnvelope(ws, errorEvent(this.meta(), 'JOIN_DENIED', errorMessage(err)));
       return;
     }
-    const result = this.rooms.join(huddleId, state.conn);
+    const roomCap = huddleKind === 'channel' ? MAX_CHANNEL_ROOM_SIZE : MAX_ROOM_SIZE;
+    const result = this.rooms.join(huddleId, state.conn, roomCap);
     if (!result.ok) {
       // Rare race: another peer filled the room between the pre-check and here. Roll back the join we
       // just persisted so the huddle roster never includes a peer that cannot participate in signaling.
@@ -193,6 +235,28 @@ export class HuddleGateway {
       return;
     }
     state.huddleId = huddleId;
+    state.kind = huddleKind;
+
+    // CHANNEL huddles: bring up (or reuse) the mediasoup Router for this huddle and register the peer,
+    // then tell the newcomer about producers already live in the room so it can consume them. DM
+    // huddles skip all of this and stay on the pure P2P relay path below.
+    if (huddleKind === 'channel' && this.sfu) {
+      try {
+        const sfuRoom = await this.sfu.ensure(huddleId);
+        sfuRoom.addPeer(state.peerId, state.ticket.userEmail);
+        for (const rp of sfuRoom.existingProducers()) {
+          if (rp.peerId === state.peerId) continue;
+          this.sendEnvelope(ws, this.newProducerEnvelope(huddleId, rp));
+        }
+      } catch (err) {
+        console.error('[huddle-sfu] SFU room setup failed:', errorMessage(err));
+        this.sendEnvelope(
+          ws,
+          errorEvent(this.meta(), 'SFU_UNAVAILABLE', errorMessage(err), huddleId),
+        );
+      }
+    }
+
     this.sendEnvelope(
       ws,
       welcomeEvent(
@@ -202,6 +266,18 @@ export class HuddleGateway {
       ),
     );
     this.broadcast(huddleId, peerJoinedEvent(this.meta(), huddleId, state.ticket.userEmail));
+  }
+
+  /** Build the `newProducer` fan-out envelope for a room producer. */
+  private newProducerEnvelope(huddleId: string, rp: RoomProducer): HuddleSignalEnvelope {
+    return newProducerEvent(
+      this.meta(),
+      huddleId,
+      rp.producer.id,
+      rp.userEmail,
+      rp.kind,
+      rp.appData,
+    );
   }
 
   /** `signal.*` (§5.2 step 3): relay the RAW frame verbatim to the other peer, never to the sender. */
@@ -253,6 +329,172 @@ export class HuddleGateway {
     );
   }
 
+  // ── M1 (SFU) RPC handlers — CHANNEL huddles only (huddle plan §6) ─────────────────────────────
+  // Each request echoes the client's correlation id back in the response envelope's `id` so the
+  // mediasoup-client can await it. All of them require the socket to be in a CHANNEL huddle with a
+  // live SFU room; `requireSfuRoom` centralizes that guard and emits a typed error otherwise.
+
+  /**
+   * Resolve the socket's SFU room, or send a typed error + return null. Guards: the socket has joined
+   * (`huddleId` set), the huddle is a CHANNEL huddle, and the SFU registry has a live room for it.
+   */
+  private requireSfuRoom(ws: WebSocket, state: ConnState, env: HuddleSignalEnvelope) {
+    if (!state.huddleId) {
+      this.sendReply(ws, env, errorEvent(this.meta(), 'NOT_JOINED', 'join the huddle first'));
+      return null;
+    }
+    if (state.kind !== 'channel' || !this.sfu) {
+      this.sendReply(
+        ws,
+        env,
+        errorEvent(
+          this.meta(),
+          'NOT_SFU',
+          'SFU signaling is only for channel huddles',
+          state.huddleId,
+        ),
+      );
+      return null;
+    }
+    const room = this.sfu.get(state.huddleId);
+    if (!room) {
+      this.sendReply(
+        ws,
+        env,
+        errorEvent(this.meta(), 'SFU_UNAVAILABLE', 'no SFU room for this huddle', state.huddleId),
+      );
+      return null;
+    }
+    return room;
+  }
+
+  /** `getRouterRtpCapabilities` → the Router's RTP capabilities, for `Device.load(...)`. */
+  private async onGetRouterRtpCapabilities(
+    ws: WebSocket,
+    state: ConnState,
+    env: HuddleSignalEnvelope,
+  ): Promise<void> {
+    const room = this.requireSfuRoom(ws, state, env);
+    if (!room) return;
+    this.sendReply(ws, env, {
+      routerRtpCapabilities: room.getRouterRtpCapabilities(),
+    });
+  }
+
+  /** `createWebRtcTransport{direction}` → transport params for the client to build its transport. */
+  private async onCreateTransport(
+    ws: WebSocket,
+    state: ConnState,
+    env: HuddleSignalEnvelope,
+  ): Promise<void> {
+    const room = this.requireSfuRoom(ws, state, env);
+    if (!room) return;
+    const direction =
+      (env.payload as CreateTransportRequestPayload)?.direction === 'recv' ? 'recv' : 'send';
+    try {
+      const params = await room.createWebRtcTransport(state.peerId, direction);
+      this.sendReply(ws, env, params);
+    } catch (err) {
+      this.sendReply(
+        ws,
+        env,
+        errorEvent(this.meta(), 'TRANSPORT_FAILED', errorMessage(err), state.huddleId),
+      );
+    }
+  }
+
+  /** `connectWebRtcTransport{transportId,dtlsParameters}` → completes the DTLS handshake. */
+  private async onConnectTransport(
+    ws: WebSocket,
+    state: ConnState,
+    env: HuddleSignalEnvelope,
+  ): Promise<void> {
+    const room = this.requireSfuRoom(ws, state, env);
+    if (!room) return;
+    const payload = env.payload as ConnectTransportPayload;
+    try {
+      await room.connectWebRtcTransport(state.peerId, payload.transportId, payload.dtlsParameters);
+      this.sendReply(ws, env, { connected: true });
+    } catch (err) {
+      this.sendReply(
+        ws,
+        env,
+        errorEvent(this.meta(), 'CONNECT_FAILED', errorMessage(err), state.huddleId),
+      );
+    }
+  }
+
+  /**
+   * `produce{transportId,kind,rtpParameters,appData}` → creates a producer, replies `{producerId}`,
+   * then broadcasts `newProducer` to every OTHER peer in the room so they can consume it.
+   */
+  private async onProduce(
+    ws: WebSocket,
+    state: ConnState,
+    env: HuddleSignalEnvelope,
+  ): Promise<void> {
+    const room = this.requireSfuRoom(ws, state, env);
+    if (!room) return;
+    const payload = env.payload as ProduceRequestPayload;
+    try {
+      const { producerId, roomProducer } = await room.produce(state.peerId, payload);
+      this.sendReply(ws, env, { producerId });
+      this.broadcastExcept(
+        state.huddleId!,
+        state.conn,
+        this.newProducerEnvelope(state.huddleId!, roomProducer),
+      );
+    } catch (err) {
+      this.sendReply(
+        ws,
+        env,
+        errorEvent(this.meta(), 'PRODUCE_FAILED', errorMessage(err), state.huddleId),
+      );
+    }
+  }
+
+  /** `consume{producerId,rtpCapabilities}` → creates a paused consumer, replies with its params. */
+  private async onConsume(
+    ws: WebSocket,
+    state: ConnState,
+    env: HuddleSignalEnvelope,
+  ): Promise<void> {
+    const room = this.requireSfuRoom(ws, state, env);
+    if (!room) return;
+    const payload = env.payload as ConsumeRequestPayload;
+    try {
+      const params = await room.consume(state.peerId, payload);
+      this.sendReply(ws, env, params);
+    } catch (err) {
+      this.sendReply(
+        ws,
+        env,
+        errorEvent(this.meta(), 'CONSUME_FAILED', errorMessage(err), state.huddleId),
+      );
+    }
+  }
+
+  /** `resumeConsumer{consumerId}` → resumes a consumer the client paused-on-create. */
+  private async onResumeConsumer(
+    ws: WebSocket,
+    state: ConnState,
+    env: HuddleSignalEnvelope,
+  ): Promise<void> {
+    const room = this.requireSfuRoom(ws, state, env);
+    if (!room) return;
+    const payload = env.payload as ResumeConsumerPayload;
+    try {
+      await room.resumeConsumer(state.peerId, payload.consumerId);
+      this.sendReply(ws, env, { resumed: true });
+    } catch (err) {
+      this.sendReply(
+        ws,
+        env,
+        errorEvent(this.meta(), 'RESUME_FAILED', errorMessage(err), state.huddleId),
+      );
+    }
+  }
+
   /** Explicit `leave`: run the leave lifecycle and close the socket. */
   private async onLeave(ws: WebSocket): Promise<void> {
     await this.handleClose(ws);
@@ -270,6 +512,17 @@ export class HuddleGateway {
     this.states.delete(ws);
     const huddleId = state.huddleId;
     if (!huddleId) return;
+
+    // CHANNEL huddles: tear down this peer's SFU transports/producers/consumers and tell the room to
+    // drop the consumers of every producer that just closed. Done BEFORE `peer.left` so remote tiles
+    // stop rendering stale media. DM huddles have no SFU state — this is a no-op for them.
+    if (state.kind === 'channel' && this.sfu) {
+      const closedProducerIds = this.sfu.removePeer(huddleId, state.peerId);
+      for (const producerId of closedProducerIds) {
+        this.broadcast(huddleId, producerClosedEvent(this.meta(), huddleId, producerId));
+      }
+    }
+
     this.rooms.remove(huddleId, state.conn);
     try {
       await this.service.leave(huddleId, state.ticket.userEmail);
@@ -283,6 +536,41 @@ export class HuddleGateway {
   private broadcast(huddleId: string, env: HuddleSignalEnvelope): void {
     this.rooms.get(huddleId)?.broadcast(JSON.stringify(env));
   }
+
+  /** Broadcast to every connection EXCEPT the sender (used for `newProducer` fan-out). */
+  private broadcastExcept(huddleId: string, sender: RoomConn, env: HuddleSignalEnvelope): void {
+    this.rooms.get(huddleId)?.relay(sender, JSON.stringify(env));
+  }
+
+  /**
+   * Send a response envelope that ECHOES the request's correlation id, so the mediasoup-client can
+   * await it. Non-error payloads are wrapped in a generic envelope reusing the request's `type` and
+   * `huddleId`; an already-built `error` envelope is sent as-is (it carries its own type/id).
+   */
+  private sendReply(ws: WebSocket, req: HuddleSignalEnvelope, payload: unknown): void {
+    if (isEnvelope(payload)) {
+      this.sendEnvelope(ws, { ...payload, id: req.id });
+      return;
+    }
+    this.sendEnvelope(ws, {
+      v: 1,
+      type: req.type,
+      id: req.id,
+      ts: this.clock.now().toISOString(),
+      ...(req.huddleId ? { huddleId: req.huddleId } : {}),
+      payload,
+    });
+  }
+}
+
+/** Whether a value is already a built signal envelope (e.g. an `errorEvent`), vs a raw payload. */
+function isEnvelope(value: unknown): value is HuddleSignalEnvelope {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    (value as { v?: unknown }).v === 1 &&
+    typeof (value as { type?: unknown }).type === 'string'
+  );
 }
 
 /** Read the huddle `kind` from a `join` payload, defaulting to `channel` for anything unexpected. */
@@ -339,7 +627,19 @@ export function startGateway(): void {
 
   const chat = new HttpChatBridge({ webmailInternalUrl, bridgeSecret });
   const { service } = createHuddle({ repo: new FileHuddleRepo(storeDir), chat });
-  const gateway = new HuddleGateway(service, TICKET_AUTHZ);
+
+  // CHANNEL huddles run through a mediasoup SFU: one worker pool (sized to os.cpus by default), a
+  // Router per channel huddle. Built here and injected; DM huddles never touch it (they keep the P2P
+  // relay). Workers are created lazily on first channel join, so booting the gateway does not require
+  // the native worker to be reachable until a channel huddle actually starts.
+  const sfuConfig = loadSfuConfig();
+  const workerPool = new SfuWorkerPool(new MediasoupWorkerFactory(sfuConfig), sfuConfig.numWorkers);
+  const sfu = new SfuRooms(workerPool);
+  const gateway = new HuddleGateway(service, TICKET_AUTHZ, sfu);
+  console.log(
+    `[huddle-sfu] mediasoup: ${sfuConfig.numWorkers} worker(s), announcedIp=${sfuConfig.announcedIp}, ` +
+      `rtcPorts=${sfuConfig.rtcMinPort}-${sfuConfig.rtcMaxPort}`,
+  );
 
   const httpServer = createServer((_req, res) => {
     res.writeHead(426, { 'content-type': 'text/plain' });

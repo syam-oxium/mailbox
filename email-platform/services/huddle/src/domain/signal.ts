@@ -30,7 +30,20 @@ export type HuddleSignalType =
   | 'signal.answer'
   | 'signal.ice'
   | 'huddle.lifecycle'
-  | 'error';
+  | 'error'
+  // ── M1 (SFU) — mediasoup transport/producer/consumer negotiation (huddle plan §2.2, §6) ──────
+  // These are ADDITIVE: DM huddles never send them (they keep the M0 P2P `signal.*` path). A CHANNEL
+  // huddle publishes to / subscribes from the mediasoup Router via these RPCs. Client→server RPCs are
+  // request/response (the client correlates by envelope `id`); the trailing three are server→client
+  // notifications fanned out to the room.
+  | 'getRouterRtpCapabilities'
+  | 'createWebRtcTransport'
+  | 'connectWebRtcTransport'
+  | 'produce'
+  | 'consume'
+  | 'resumeConsumer'
+  | 'newProducer'
+  | 'producerClosed';
 
 export interface HuddleSignalEnvelope<T = unknown> {
   /** Envelope schema version; bumped only on a breaking wire change. */
@@ -91,6 +104,102 @@ export interface HuddleLifecyclePayload {
 export interface ErrorPayload {
   code: string;
   message: string;
+}
+
+// ── M1 (SFU) payload shapes ──────────────────────────────────────────────────────────────────────
+// The pure domain must not import mediasoup (native worker; keeps this package dependency-free and
+// browser-safe). The mediasoup wire objects — RtpCapabilities, RtpParameters, DtlsParameters,
+// IceParameters, IceCandidate — are opaque, JSON-serializable blobs here; the SFU adapter and the
+// mediasoup-client on the browser own their concrete types. `MediasoupBlob` documents that intent.
+export type MediasoupBlob = unknown;
+
+/** The direction a WebRtcTransport carries media: `send` publishes up, `recv` subscribes down. */
+export type TransportDirection = 'send' | 'recv';
+
+/** The media kind of a producer/consumer track. Matches mediasoup's `MediaKind`. */
+export type HuddleMediaKind = 'audio' | 'video';
+
+/** `getRouterRtpCapabilities` → the Router's RTP capabilities, for `Device.load(...)` on the client. */
+export interface RouterRtpCapabilitiesPayload {
+  routerRtpCapabilities: MediasoupBlob;
+}
+
+/** `createWebRtcTransport{direction}` request payload. */
+export interface CreateTransportRequestPayload {
+  direction: TransportDirection;
+}
+
+/**
+ * `createWebRtcTransport` response — the transport parameters the client feeds to
+ * `device.createSendTransport(...)` / `createRecvTransport(...)`.
+ */
+export interface CreateTransportResponsePayload {
+  id: string;
+  direction: TransportDirection;
+  iceParameters: MediasoupBlob;
+  iceCandidates: MediasoupBlob;
+  dtlsParameters: MediasoupBlob;
+}
+
+/** `connectWebRtcTransport{transportId,dtlsParameters}` — completes the DTLS handshake server-side. */
+export interface ConnectTransportPayload {
+  transportId: string;
+  dtlsParameters: MediasoupBlob;
+}
+
+/** `produce{transportId,kind,rtpParameters,appData}` — publishes a local track to the Router. */
+export interface ProduceRequestPayload {
+  transportId: string;
+  kind: HuddleMediaKind;
+  rtpParameters: MediasoupBlob;
+  /** e.g. `{ source: 'mic' | 'cam' | 'screen' }` — carried through to consumers. */
+  appData?: Record<string, unknown>;
+}
+
+/** `produce` response — the server-assigned producer id. */
+export interface ProduceResponsePayload {
+  producerId: string;
+}
+
+/** `consume{producerId,rtpCapabilities}` — asks the Router to forward a remote producer to us. */
+export interface ConsumeRequestPayload {
+  producerId: string;
+  rtpCapabilities: MediasoupBlob;
+}
+
+/**
+ * `consume` response — the consumer parameters the client feeds to `recvTransport.consume(...)`.
+ * The consumer is created PAUSED server-side (mediasoup best practice); the client resumes it via
+ * `resumeConsumer` once the `<audio>`/`<video>` element is wired, avoiding an initial keyframe race.
+ */
+export interface ConsumeResponsePayload {
+  id: string;
+  producerId: string;
+  kind: HuddleMediaKind;
+  rtpParameters: MediasoupBlob;
+  appData?: Record<string, unknown>;
+}
+
+/** `resumeConsumer{consumerId}` — resumes a consumer the client paused-on-create. */
+export interface ResumeConsumerPayload {
+  consumerId: string;
+}
+
+/**
+ * server→client `newProducer` — a room peer started publishing. The receiver calls `consume` with
+ * the `producerId`. Carries the publisher's identity + kind so the client can lay out the tile before
+ * the media arrives.
+ */
+export interface NewProducerPayload {
+  producerId: string;
+  userEmail: string;
+  kind: HuddleMediaKind;
+  appData?: Record<string, unknown>;
+}
+
+/** server→client `producerClosed` — a producer went away (peer left / stopped a track). */
+export interface ProducerClosedPayload {
+  producerId: string;
 }
 
 /** Common id/ts inputs injected by the application (kept out of the pure factories' concerns). */
@@ -183,4 +292,42 @@ export function errorEvent(
   huddleId?: string,
 ): HuddleSignalEnvelope<ErrorPayload> {
   return envelope('error', meta, huddleId, { code, message });
+}
+
+// ── M1 (SFU) server→client factories ─────────────────────────────────────────────────────────────
+// Pure like the M0 ones: the caller injects id/ts and the huddle scope. The request/response RPCs
+// (getRouterRtpCapabilities/createWebRtcTransport/produce/consume/…) are answered inline by the
+// gateway using the generic `envelope` helper (they echo the client's correlation id), so only the
+// two fan-out notifications get a dedicated factory here — the exact analogue of `peerJoinedEvent`.
+
+/**
+ * `newProducer` — broadcast to the room when a peer starts publishing a track. Every OTHER peer
+ * reacts by `consume`-ing `producerId`. Mirrors `peerJoinedEvent`: a pure server→client fan-out.
+ */
+export function newProducerEvent(
+  meta: SignalMeta,
+  huddleId: string,
+  producerId: string,
+  userEmail: string,
+  kind: HuddleMediaKind,
+  appData?: Record<string, unknown>,
+): HuddleSignalEnvelope<NewProducerPayload> {
+  return envelope('newProducer', meta, huddleId, {
+    producerId,
+    userEmail,
+    kind,
+    ...(appData ? { appData } : {}),
+  });
+}
+
+/**
+ * `producerClosed` — broadcast when a producer is closed (peer left / stopped a track). Each peer
+ * drops the matching consumer and removes the tile. Mirrors `peerLeftEvent`.
+ */
+export function producerClosedEvent(
+  meta: SignalMeta,
+  huddleId: string,
+  producerId: string,
+): HuddleSignalEnvelope<ProducerClosedPayload> {
+  return envelope('producerClosed', meta, huddleId, { producerId });
 }

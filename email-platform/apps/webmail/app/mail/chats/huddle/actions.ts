@@ -1,9 +1,10 @@
 'use server';
 
+import { createHmac } from 'node:crypto';
 import { platform } from '@app/lib/platform';
 import { getActor } from '@app/lib/session';
 import { canSee } from '@email-platform/chat';
-import { buildClaims, signTicket } from '@email-platform/huddle';
+import { buildClaims, signTicket, type HuddleKind } from '@email-platform/huddle';
 
 /**
  * Huddle server actions (huddle plan §2.1 / §5.3) — the auth seam between the cookie-holding webmail
@@ -21,9 +22,24 @@ const TICKET_TTL_MS = 120_000;
 const DEFAULT_STUN_HOST = 'localhost';
 const DEFAULT_WS_URL = '/huddle/ws';
 
-/** A single ICE server entry (`{ urls: '…' }`) as consumed by `RTCPeerConnection({ iceServers })`. */
+/**
+ * TURN credential TTL. The coturn ephemeral-credential (REST) scheme encodes the expiry directly in the
+ * username (`<unixExpiry>:<email>`); coturn rejects the cred once that timestamp passes. Kept short
+ * (10 min) — long enough to outlast the join handshake and re-ICE, short enough that a leaked cred is
+ * near-useless. Independent of the ~120s ticket TTL: TURN creds must survive the whole call, the ticket
+ * only the WS open.
+ */
+const TURN_CRED_TTL_MS = 600_000;
+
+/**
+ * A single ICE server entry as consumed by `RTCPeerConnection({ iceServers })`. STUN entries carry only
+ * `urls`; TURN entries additionally carry the time-limited `username`/`credential` pair (§6). The two
+ * cred fields are optional so a plain STUN entry stays `{ urls }`.
+ */
 export interface IceServer {
   urls: string;
+  username?: string;
+  credential?: string;
 }
 
 /** What the client needs to open the huddle WS and start a P2P `RTCPeerConnection` (M0: STUN only). */
@@ -31,6 +47,13 @@ export interface HuddleTicket {
   token: string;
   wsUrl: string;
   iceServers: IceServer[];
+  /**
+   * The conversation's kind, resolved server-side (huddle plan §6 architecture decision). It selects
+   * the client media path: a `dm` huddle keeps the M0/M2 P2P `RTCPeerConnection` UNCHANGED; a `channel`
+   * huddle runs through the mediasoup SFU. Sent verbatim in the `join` payload — the gateway trusts the
+   * persisted huddle kind over this, so the two never diverge.
+   */
+  kind: HuddleKind;
 }
 
 /** The badge payload for the header/sidebar: whether a huddle is live here + its active-participant count. */
@@ -49,10 +72,42 @@ function ticketSecret(): string {
   return secret;
 }
 
-/** M0 ICE config: a single STUN server derived from `HUDDLE_STUN_HOST` (TURN is added in M1, §5.7). */
-function iceServers(): IceServer[] {
+/**
+ * Derive a coturn ephemeral (REST) TURN credential for `userEmail`, valid until `now + TURN_CRED_TTL_MS`
+ * (§6). This is the standard coturn `--use-auth-secret` scheme: `username = <unixExpiry>:<userEmail>`
+ * and `credential = base64(HMAC-SHA1(TURN_SECRET, username))`. coturn recomputes the same HMAC from its
+ * `--static-auth-secret` and accepts the relay if they match and the expiry is in the future — so no
+ * static TURN password ever reaches the browser. Note the digest is base64 (NOT base64url) and SHA1, per
+ * the coturn spec — deliberately different from the ticket's base64url/SHA256.
+ */
+function turnCredential(
+  secret: string,
+  userEmail: string,
+  nowMs: number,
+): { username: string; credential: string } {
+  const expiry = Math.floor((nowMs + TURN_CRED_TTL_MS) / 1000);
+  const username = `${expiry}:${userEmail}`;
+  const credential = createHmac('sha1', secret).update(username).digest('base64');
+  return { username, credential };
+}
+
+/**
+ * ICE config for the browser. Always includes the STUN server (direct-path discovery). When `TURN_SECRET`
+ * is configured (M1), it ALSO appends a TURN relay entry with per-user, time-limited HMAC creds so
+ * restrictive-NAT clients get a working media path; the relay host is the same coturn box as STUN. If
+ * `TURN_SECRET` is absent (M0-only / dev), the TURN entry is omitted and behaviour is unchanged.
+ */
+function iceServers(userEmail: string, nowMs: number): IceServer[] {
   const host = process.env.HUDDLE_STUN_HOST?.trim() || DEFAULT_STUN_HOST;
-  return [{ urls: `stun:${host}:3478` }];
+  const servers: IceServer[] = [{ urls: `stun:${host}:3478` }];
+
+  const turnHost = process.env.HUDDLE_TURN_HOST?.trim() || host;
+  const turnSecret = process.env.TURN_SECRET?.trim();
+  if (turnSecret) {
+    const { username, credential } = turnCredential(turnSecret, userEmail, nowMs);
+    servers.push({ urls: `turn:${turnHost}:3478`, username, credential });
+  }
+  return servers;
 }
 
 /** The gateway WebSocket URL the client opens with `?token=<ticket>` (Caddy `/huddle/ws` by default). */
@@ -78,9 +133,18 @@ export async function mintHuddleTicket(
     if (!conversation || !canSee(conversation, actor.email)) {
       return { ok: false, message: 'You cannot join this huddle.' };
     }
-    const claims = buildClaims(actor.email, conversationId, Date.now(), TICKET_TTL_MS);
+    const now = Date.now();
+    const claims = buildClaims(actor.email, conversationId, now, TICKET_TTL_MS);
     const token = signTicket(claims, ticketSecret());
-    return { ok: true, ticket: { token, wsUrl: wsUrl(), iceServers: iceServers() } };
+    return {
+      ok: true,
+      ticket: {
+        token,
+        wsUrl: wsUrl(),
+        iceServers: iceServers(actor.email, now),
+        kind: conversation.kind,
+      },
+    };
   } catch {
     // Never surface the secret-config error text to the client — a generic failure is enough.
     return { ok: false, message: 'Could not start the huddle.' };

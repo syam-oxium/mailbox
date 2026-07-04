@@ -1,19 +1,41 @@
 # syntax=docker/dockerfile:1.7
-# Huddle signaling gateway (services/huddle-sfu/src/gateway.ts). Runs the WS signaling server on
-# HUDDLE_WS_PORT at path /huddle/ws (fronted by Caddy at wss://<host>/huddle/ws). M0 is a dumb P2P
-# relay: verify the webmail-minted ticket, maintain per-huddle rosters, relay signal.* verbatim, and
-# post the "🎧 Huddle started"/"Huddle ended" system messages back into webmail via a signed HTTP call.
-# Mirrors Dockerfile.daemon: pnpm workspace build context, run the entrypoint with `pnpm exec tsx`.
+# Huddle signaling gateway + mediasoup SFU (services/huddle-sfu/src/gateway.ts). Runs the WS signaling
+# server on HUDDLE_WS_PORT at path /huddle/ws (fronted by Caddy at wss://<host>/huddle/ws).
+#   - DM huddles: a dumb P2P relay (verify the webmail-minted ticket, keep per-huddle rosters, relay
+#     signal.* verbatim), unchanged from M0.
+#   - CHANNEL huddles (M1): a mediasoup SFU — one Worker pool (sized to os.cpus), a Router per channel
+#     huddle, WebRtcTransports/Producers/Consumers. mediasoup compiles a NATIVE C++ worker at install
+#     time, so the build stage needs a full toolchain (python3, make, g++/linux-headers). The compiled
+#     worker binary (node_modules/mediasoup/worker/out/Release/mediasoup-worker) is carried into the
+#     runtime image with the rest of the workspace.
+# Mirrors Dockerfile.daemon's run command (pnpm exec tsx), multi-staged like Dockerfile.next so the
+# heavy build toolchain never ships in the runtime image.
 ARG NODE_VERSION=20-alpine
 
 FROM node:${NODE_VERSION} AS base
 RUN apk add --no-cache libc6-compat
 RUN corepack enable
 WORKDIR /repo
+
+FROM base AS build
+# mediasoup's native worker is compiled from source on musl/alpine (no prebuilt binary): it needs
+# python3 + make + a C/C++ toolchain + linux-headers at install time. These live ONLY in this stage.
+RUN apk add --no-cache python3 make g++ linux-headers
+# mediasoup builds the worker during `pnpm install` (postinstall). Pin its build to the local toolchain.
+ENV MEDIASOUP_BUILDTYPE=Release
+# Context is the repo root; .dockerignore keeps node_modules/.next/.git out.
 COPY . .
 RUN pnpm install --frozen-lockfile
+# Fail the build loudly if the native worker binary did not get produced.
+RUN test -x node_modules/.pnpm/mediasoup@*/node_modules/mediasoup/worker/out/Release/mediasoup-worker \
+    || test -x node_modules/mediasoup/worker/out/Release/mediasoup-worker
 
+FROM base AS runtime
 ENV NODE_ENV=production
 ENV HUDDLE_WS_PORT=4100
+# The whole installed workspace (including the compiled mediasoup worker binary) comes from the build
+# stage; the runtime image adds no toolchain. libc6-compat (from base) satisfies the worker's glibc-ish
+# dynamic linking on musl.
+COPY --from=build /repo /repo
 EXPOSE 4100
 CMD ["pnpm", "exec", "tsx", "services/huddle-sfu/src/gateway.ts"]

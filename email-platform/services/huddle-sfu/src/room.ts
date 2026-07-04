@@ -15,20 +15,31 @@ export interface RoomConn {
   userEmail: string;
 }
 
-/** The room cap in M0: a 1:1 P2P huddle is exactly two peers. */
+/** The DM room cap: a 1:1 P2P huddle is exactly two peers (M0, unchanged). */
 export const MAX_ROOM_SIZE = 2;
+
+/**
+ * The CHANNEL room cap (huddle plan §6): multi-party huddles fan out through the mediasoup SFU, so the
+ * signaling room holds up to 16 connections. (Video is bandwidth-capped separately at ~8 in M2.)
+ */
+export const MAX_CHANNEL_ROOM_SIZE = 16;
 
 export type JoinResult = { ok: true; peers: RoomConn[] } | { ok: false; code: 'FULL' };
 
 /**
- * A single huddle's live connections. Small by construction (≤2 in M0); a `Set` keeps membership
- * de-duplicated and relay O(n). Immutability is preserved at the message level (frames are never
- * mutated, only forwarded); the connection Set is internal mutable state owned entirely by this room.
+ * A single huddle's live connections. `Set` keeps membership de-duplicated and relay O(n). The cap is
+ * per-room: 2 for DM huddles (P2P relay, unchanged M0 behavior), 16 for CHANNEL huddles (SFU). It
+ * defaults to `MAX_ROOM_SIZE` so existing callers/tests keep the 1:1 cap. Immutability is preserved at
+ * the message level (frames are never mutated, only forwarded); the connection Set is internal mutable
+ * state owned entirely by this room.
  */
 export class Room {
   private readonly conns = new Set<RoomConn>();
 
-  constructor(readonly huddleId: string) {}
+  constructor(
+    readonly huddleId: string,
+    private readonly maxSize: number = MAX_ROOM_SIZE,
+  ) {}
 
   /** The other connections already in the room — the roster a joiner is welcomed with. */
   peersExcluding(conn: RoomConn): RoomConn[] {
@@ -41,7 +52,7 @@ export class Room {
    * On success returns the peers that were already present (for the `welcome` roster).
    */
   join(conn: RoomConn): JoinResult {
-    if (!this.conns.has(conn) && this.conns.size >= MAX_ROOM_SIZE) {
+    if (!this.conns.has(conn) && this.conns.size >= this.maxSize) {
       return { ok: false, code: 'FULL' };
     }
     const peers = this.peersExcluding(conn);
@@ -59,9 +70,9 @@ export class Room {
     return this.conns.size === 0;
   }
 
-  /** True when the room already holds the M0 cap — used to reject a 3rd BEFORE any state mutation. */
+  /** True when the room already holds its cap — used to reject an over-cap join BEFORE any mutation. */
   isFull(): boolean {
-    return this.conns.size >= MAX_ROOM_SIZE;
+    return this.conns.size >= this.maxSize;
   }
 
   /** Every current connection (for lifecycle broadcasts like `peer.joined`/`peer.left`/`peer.muted`). */
@@ -94,11 +105,11 @@ export class Room {
 export class Rooms {
   private readonly rooms = new Map<string, Room>();
 
-  /** Get the existing room or create an empty one for `huddleId`. */
-  private ensure(huddleId: string): Room {
+  /** Get the existing room or create an empty one for `huddleId` with the given cap (default DM=2). */
+  private ensure(huddleId: string, maxSize: number = MAX_ROOM_SIZE): Room {
     let room = this.rooms.get(huddleId);
     if (!room) {
-      room = new Room(huddleId);
+      room = new Room(huddleId, maxSize);
       this.rooms.set(huddleId, room);
     }
     return room;
@@ -115,11 +126,13 @@ export class Rooms {
   }
 
   /**
-   * Join `conn` into `huddleId`'s room, creating it on demand. On `FULL` the (freshly created) empty
-   * room is discarded so a rejected first-and-only join never leaks a room.
+   * Join `conn` into `huddleId`'s room, creating it on demand with `maxSize` (default DM cap of 2;
+   * channel huddles pass `MAX_CHANNEL_ROOM_SIZE`). On `FULL` the (freshly created) empty room is
+   * discarded so a rejected first-and-only join never leaks a room. The cap is fixed at creation, so
+   * a huddle's kind is bound the first time anyone joins.
    */
-  join(huddleId: string, conn: RoomConn): JoinResult {
-    const room = this.ensure(huddleId);
+  join(huddleId: string, conn: RoomConn, maxSize: number = MAX_ROOM_SIZE): JoinResult {
+    const room = this.ensure(huddleId, maxSize);
     const result = room.join(conn);
     if (!result.ok && room.isEmpty()) this.rooms.delete(huddleId);
     return result;

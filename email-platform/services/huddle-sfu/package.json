@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@email-platform/huddle": "workspace:*",
+    "mediasoup": "^3.21.0",
     "ws": "^8.18.0"
   },
   "devDependencies": {

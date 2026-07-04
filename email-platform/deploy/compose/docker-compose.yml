@@ -84,6 +84,11 @@ services:
       HUDDLE_TICKET_SECRET: ${HUDDLE_TICKET_SECRET:?set in .env}
       HUDDLE_CHAT_BRIDGE_SECRET: ${HUDDLE_CHAT_BRIDGE_SECRET:?set in .env}
       HUDDLE_STUN_HOST: ${WEBMAIL_DOMAIN:?set WEBMAIL_DOMAIN in .env}
+      # M1 TURN relay host (coturn) + the SAME static secret coturn uses. mintHuddleTicket derives
+      # short-lived HMAC creds from TURN_SECRET; the secret itself never leaves the server. coturn runs on
+      # the host network and advertises HUDDLE_EXTERNAL_IP, so the browser reaches turn: at that public IP.
+      HUDDLE_TURN_HOST: ${HUDDLE_EXTERNAL_IP:?set the VPS public IP in .env}
+      TURN_SECRET: ${TURN_SECRET:?set in .env}
     volumes:
       - appdata:/data
     expose:
@@ -133,9 +138,16 @@ services:
     expose:
       - '587'
 
-  # Huddle signaling gateway (chat audio). Standalone Node WS process on :4100, mirrors the inbound
-  # daemon pattern (Dockerfile.huddle → tsx src/gateway.ts). M0 is signaling-only (P2P audio); mediasoup
-  # lands here in M1. Sits behind Caddy at /huddle/ws — no host port. See §5.7.
+  # Huddle signaling gateway + mediasoup SFU (chat audio/video). Standalone Node WS process on :4100,
+  # mirrors the inbound daemon pattern (Dockerfile.huddle → tsx src/gateway.ts). M0 was signaling-only
+  # (P2P audio); M1 embeds mediasoup here (§6) so CHANNEL huddles forward RTP through the SFU (DM huddles
+  # stay P2P). WS still sits behind Caddy at /huddle/ws (no host port), but the SFU's RTC transports need
+  # their UDP/TCP media ports directly reachable from the browser — mediasoup binds rtcMinPort..rtcMaxPort
+  # and advertises MEDIASOUP_ANNOUNCED_IP (the VPS public IP). We publish that range on host ports (UDP+TCP)
+  # rather than host-networking the container, so the control port (4100) stays private behind Caddy and
+  # only the media range is exposed. The range MUST match rtcMinPort/rtcMaxPort AND be opened in the VPS
+  # firewall (see DEPLOY.md). RTC media is DTLS-SRTP-encrypted end-to-end; restrictive NATs fall back to
+  # the coturn TURN relay below. Keep the range small (100 ports) — one worker per CPU shares it.
   huddle-sfu:
     build:
       context: ../..
@@ -149,16 +161,34 @@ services:
       HUDDLE_CHAT_BRIDGE_SECRET: ${HUDDLE_CHAT_BRIDGE_SECRET:?set in .env}
       WEBMAIL_INTERNAL_URL: http://webmail:3000
       HUDDLE_STORE_DIR: /data/huddle
+      # mediasoup (M1) — the public IP the SFU advertises in ICE candidates (the #1 self-hosting bug if
+      # wrong) + the RTC port range its WebRtcTransports bind. The published range below MUST equal these.
+      MEDIASOUP_ANNOUNCED_IP: ${HUDDLE_EXTERNAL_IP:?set the VPS public IP in .env}
+      MEDIASOUP_RTC_MIN_PORT: ${HUDDLE_RTC_MIN_PORT:-40000}
+      MEDIASOUP_RTC_MAX_PORT: ${HUDDLE_RTC_MAX_PORT:-40019}
     volumes:
       - appdata:/data # shares the durable volume for /data/huddle
     expose:
       - '4100' # WS behind Caddy; no host port
+    # Publish the mediasoup RTC media range on host ports (UDP + TCP). This is the ONLY directly-reachable
+    # media path; it must exactly match MEDIASOUP_RTC_MIN_PORT..MAX_PORT and be opened in the VPS firewall.
+    # Docker Compose expands a `start-end` range to one host<->container mapping per port on `up`.
+    ports:
+      - '${HUDDLE_RTC_MIN_PORT:-40000}-${HUDDLE_RTC_MAX_PORT:-40019}:${HUDDLE_RTC_MIN_PORT:-40000}-${HUDDLE_RTC_MAX_PORT:-40019}/udp'
+      - '${HUDDLE_RTC_MIN_PORT:-40000}-${HUDDLE_RTC_MAX_PORT:-40019}:${HUDDLE_RTC_MIN_PORT:-40000}-${HUDDLE_RTC_MAX_PORT:-40019}/tcp'
     depends_on:
       - webmail
 
-  # NAT traversal for huddle media. M0 uses STUN only (:3478) so browsers discover direct P2P paths;
-  # TURN relay range + TURNS(5349) are added in M1. Runs on the host network because the relay needs the
-  # real host ports/IP, and advertises the VPS public IP (external-ip — the #1 self-hosting bug). See §5.7.
+  # NAT traversal for huddle media. Serves BOTH STUN (direct-path discovery, ~70–85% of clients) and,
+  # from M1, a TURN relay for the restrictive-NAT fallback (§6). Runs on the host network because the
+  # relay must bind the real host ports/IP and advertise the VPS public IP (external-ip — the #1
+  # self-hosting bug). TURN auth uses coturn's ephemeral-credential (REST) scheme: --use-auth-secret with
+  # --static-auth-secret=$TURN_SECRET. The browser NEVER sees this secret — webmail's mintHuddleTicket
+  # derives short-lived HMAC creds (username=<expiry>:<email>, credential=base64(HMAC-SHA1(secret,user)))
+  # from the SAME TURN_SECRET, and coturn validates them against the secret at relay time.
+  # The relay port range (--min-port/--max-port) must be opened in the VPS firewall (see DEPLOY.md).
+  # TURNS (TLS on 5349/tcp) is a documented follow-up: it needs Caddy's Let's Encrypt cert mounted in
+  # here (--cert/--pkey) — not wired yet; turn: (3478) is the working M1 relay.
   coturn:
     image: coturn/coturn:latest
     <<: *public-dns
@@ -175,7 +205,14 @@ services:
       - --static-auth-secret=${TURN_SECRET:?set in .env}
       - --realm=${WEBMAIL_DOMAIN:?set WEBMAIL_DOMAIN in .env}
       - --external-ip=${HUDDLE_EXTERNAL_IP:?set the VPS public IP in .env} # #1 self-hosting bug (master §4.10)
-      # M0: STUN is enough (3478). TURN relay range + TURNS(5349) added in M1.
+      # M1: enable the TURN relay. STUN keeps working on the same 3478 listener; TURN adds the relay so
+      # symmetric-NAT clients get a working media path. The relay allocates from this UDP port range —
+      # open 49160-49200/udp in the VPS firewall to match.
+      - --min-port=${TURN_RELAY_MIN_PORT:-49160}
+      - --max-port=${TURN_RELAY_MAX_PORT:-49200}
+      # Follow-up (TURNS 5349/tcp, TLS): mount Caddy's cert and add
+      #   --tls-listening-port=5349 --cert=/certs/fullchain.pem --pkey=/certs/privkey.pem
+      # for the always-works, firewall-friendly path. Not enabled yet — turn:3478 is the M1 relay.
 
   # ---------- optional infra (future AI / search / scale) — `--profile infra` ----------
   postgres:

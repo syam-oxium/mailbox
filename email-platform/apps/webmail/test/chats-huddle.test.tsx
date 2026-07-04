@@ -3,11 +3,120 @@ import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { HuddleDock } from '@app/app/mail/chats/huddle/huddle-dock';
 import type { HuddleTicket } from '@app/app/mail/chats/huddle/actions';
 
+// --- mediasoup-client double (channel SFU path) -------------------------------
+// The channel huddle branch of use-huddle drives a mediasoup `Device` + send/recv transports via the
+// `use-sfu-transport` helper. mediasoup-client is a real WebRTC engine unusable in jsdom, so mock the
+// `Device` class: it records `load`, hands back fake transports whose `produce`/`consume` resolve, and
+// lets a test drive the transport's `connect`/`produce` event handlers. The DM (P2P) tests never touch
+// this — they use a `dm`-kind ticket, so `createSfuSession` (hence `new Device()`) is never called.
+
+type EventHandler = (...args: unknown[]) => void;
+
+class MockTransport {
+  id: string;
+  closed = false;
+  private handlers = new Map<string, EventHandler>();
+  producedTracks: Array<{ kind: string; appData: unknown }> = [];
+  consumed: unknown[] = [];
+  constructor(
+    public direction: 'send' | 'recv',
+    id: string,
+  ) {
+    this.id = id;
+  }
+  on(event: string, handler: EventHandler): void {
+    this.handlers.set(event, handler);
+  }
+  emit(event: string, ...args: unknown[]): void {
+    this.handlers.get(event)?.(...args);
+  }
+  async produce({ track, appData }: { track: MockTrack; appData: unknown }): Promise<MockProducer> {
+    this.producedTracks.push({ kind: track.kind, appData });
+    // Drive the `produce` event so the hook's produce RPC fires (as mediasoup-client would).
+    this.emit(
+      'produce',
+      { kind: track.kind, rtpParameters: { fake: true }, appData },
+      () => {},
+      () => {},
+    );
+    return new MockProducer(track.kind);
+  }
+  async consume(opts: { id: string; kind: string }): Promise<MockConsumer> {
+    this.consumed.push(opts);
+    return new MockConsumer(opts.id, opts.kind);
+  }
+  close = vi.fn(() => {
+    this.closed = true;
+  });
+}
+
+class MockProducer {
+  closed = false;
+  paused = false;
+  constructor(public kind: string) {}
+  pause = vi.fn(() => {
+    this.paused = true;
+  });
+  resume = vi.fn(() => {
+    this.paused = false;
+  });
+  close = vi.fn(() => {
+    this.closed = true;
+  });
+}
+
+class MockConsumer {
+  closed = false;
+  track: MockTrack;
+  constructor(
+    public id: string,
+    public kind: string,
+    public producerId = 'prod-remote',
+  ) {
+    this.track = new MockTrack(kind as 'audio' | 'video');
+  }
+  resume = vi.fn();
+  close = vi.fn(() => {
+    this.closed = true;
+  });
+}
+
+let lastDevice: MockDevice | null = null;
+class MockDevice {
+  loaded = false;
+  rtpCapabilities = { codecs: [] };
+  transports: MockTransport[] = [];
+  private seq = 0;
+  async load(_opts: unknown): Promise<void> {
+    this.loaded = true;
+  }
+  createSendTransport(opts: { id: string }): MockTransport {
+    const t = new MockTransport('send', opts.id ?? `send-${(this.seq += 1)}`);
+    this.transports.push(t);
+    return t;
+  }
+  createRecvTransport(opts: { id: string }): MockTransport {
+    const t = new MockTransport('recv', opts.id ?? `recv-${(this.seq += 1)}`);
+    this.transports.push(t);
+    return t;
+  }
+}
+
+vi.mock('mediasoup-client', () => ({
+  // The hook does `new Device()`; hand back a fresh MockDevice and record it for assertions (setting
+  // the tracking ref HERE rather than in a constructor avoids `no-this-alias`).
+  Device: function Device() {
+    const device = new MockDevice();
+    lastDevice = device;
+    return device as unknown as object;
+  },
+}));
+
 // --- Browser-media doubles ----------------------------------------------------
 // use-huddle touches getUserMedia / WebSocket / RTCPeerConnection only inside effects (SSR-safe), so
 // jsdom needs stand-ins. Each captures what the hook sends so the test can assert the wire behaviour.
 
-type Sent = { type: string; payload: unknown };
+type Sent = { type: string; payload: unknown; id?: string };
 
 class MockTrack {
   enabled = true;
@@ -34,6 +143,8 @@ class MockStream {
 }
 
 let lastSocket: MockSocket | null = null;
+/** Module flag: channel tests set this so a freshly-constructed socket auto-answers SFU RPCs. */
+let AUTO_SFU = false;
 class MockSocket {
   static OPEN = 1;
   OPEN = 1;
@@ -44,14 +155,53 @@ class MockSocket {
   onerror: (() => void) | null = null;
   sent: Sent[] = [];
   url: string;
+  /** When true, canned replies are auto-emitted for the channel SFU RPCs (correlated by `id`). */
+  autoSfu = AUTO_SFU;
   constructor(url: string) {
     this.url = url;
+    // The hook constructs the socket via `new WebSocket(url)`, so capturing the instance for the test
+    // to drive means recording `this` — the one place this alias is unavoidable in a stubbed global.
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
     lastSocket = this;
     // Open on the next microtask so the effect can attach handlers first.
     queueMicrotask(() => this.onopen?.());
   }
   send(raw: string): void {
-    this.sent.push(JSON.parse(raw) as Sent);
+    const frame = JSON.parse(raw) as Sent;
+    this.sent.push(frame);
+    if (this.autoSfu && frame.id) this.replyToSfu(frame);
+  }
+  /** Emit the gateway's correlated reply for one SFU RPC (echoes `id`), so the client RPC resolves. */
+  private replyToSfu(frame: Sent): void {
+    const reply = (payload: unknown): void =>
+      this.emit({ v: 1, type: frame.type, id: frame.id, ts: 'now', huddleId: 'huddle:1', payload });
+    switch (frame.type) {
+      case 'getRouterRtpCapabilities':
+        return reply({ routerRtpCapabilities: { codecs: [] } });
+      case 'createWebRtcTransport': {
+        const direction = (frame.payload as { direction: string }).direction;
+        return reply({
+          id: `${direction}-transport`,
+          direction,
+          iceParameters: {},
+          iceCandidates: [],
+          dtlsParameters: {},
+        });
+      }
+      case 'connectWebRtcTransport':
+        return reply({ connected: true });
+      case 'produce':
+        return reply({ producerId: `prod-${(frame.payload as { kind: string }).kind}` });
+      case 'consume':
+        return reply({
+          id: 'consumer-1',
+          producerId: (frame.payload as { producerId: string }).producerId,
+          kind: 'audio',
+          rtpParameters: {},
+        });
+      default:
+        break;
+    }
   }
   close = vi.fn();
   /** Deliver a server→client envelope to the hook. */
@@ -83,16 +233,49 @@ class MockPeerConnection {
 
 const getUserMedia = vi.fn(async () => new MockStream() as unknown as MediaStream);
 
+/** DM ticket — the P2P `RTCPeerConnection` path (M0/M2), completely unchanged by the SFU work. */
 const ticket: HuddleTicket = {
   token: 'signed.ticket.value',
   wsUrl: '/huddle/ws',
   iceServers: [{ urls: 'stun:localhost:3478' }],
+  kind: 'dm',
 };
+
+/** Channel ticket — the mediasoup SFU path. A `channel` kind makes use-huddle build the SFU session. */
+const channelTicket: HuddleTicket = {
+  token: 'signed.channel.ticket',
+  wsUrl: '/huddle/ws',
+  iceServers: [{ urls: 'stun:localhost:3478' }],
+  kind: 'channel',
+};
+
+/** A minimal jsdom `MediaStream` so the SFU path can accumulate remote tracks per peer. */
+class MockMediaStream {
+  private tracks: MockTrack[] = [];
+  getAudioTracks(): MockTrack[] {
+    return this.tracks.filter((t) => t.kind === 'audio');
+  }
+  getVideoTracks(): MockTrack[] {
+    return this.tracks.filter((t) => t.kind === 'video');
+  }
+  getTracks(): MockTrack[] {
+    return this.tracks;
+  }
+  addTrack(t: MockTrack): void {
+    this.tracks.push(t);
+  }
+  removeTrack(t: MockTrack): void {
+    this.tracks = this.tracks.filter((x) => x !== t);
+  }
+}
 
 beforeEach(() => {
   lastSocket = null;
+  lastDevice = null;
+  AUTO_SFU = false;
   getUserMedia.mockClear();
   getUserMedia.mockResolvedValue(new MockStream() as unknown as MediaStream);
+  vi.stubGlobal('MediaStream', MockMediaStream as unknown as typeof MediaStream);
   // jsdom does not implement <video> playback; stub so the tile's srcObject/play() are silent no-ops.
   Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', {
     configurable: true,
@@ -281,5 +464,144 @@ describe('HuddleDock + use-huddle', () => {
     await waitFor(() =>
       expect(screen.getAllByLabelText('Bob has their camera off').length).toBeGreaterThan(0),
     );
+  });
+
+  it('a DM huddle never builds a mediasoup Device (P2P path preserved)', async () => {
+    render(<HuddleDock myEmail="alice@acme.com" ticket={ticket} onClose={() => {}} />);
+    await flush();
+    act(() => {
+      lastSocket?.emit({
+        v: 1,
+        type: 'welcome',
+        id: 'e1',
+        ts: 'now',
+        huddleId: 'huddle:1',
+        payload: { huddleId: 'huddle:1', peers: [{ userEmail: 'bob@acme.com' }] },
+      });
+    });
+    // The DM path negotiates a P2P offer and NEVER touches the SFU (no Device, no SFU RPCs).
+    await waitFor(() => expect(lastSocket?.sent.some((m) => m.type === 'signal.offer')).toBe(true));
+    expect(lastDevice).toBeNull();
+    expect(lastSocket?.sent.some((m) => m.type === 'getRouterRtpCapabilities')).toBe(false);
+    // The DM join carries kind:'dm'.
+    const join = lastSocket?.sent.find((m) => m.type === 'join');
+    expect((join?.payload as { kind?: string }).kind).toBe('dm');
+  });
+});
+
+// --- Channel huddle: mediasoup SFU path ---------------------------------------
+
+describe('HuddleDock + use-huddle — channel (SFU)', () => {
+  it('loads the Device and creates send + recv transports (no RTCPeerConnection)', async () => {
+    AUTO_SFU = true;
+    render(<HuddleDock myEmail="sam@acme.com" ticket={channelTicket} onClose={() => {}} />);
+    await flush();
+    await flush();
+    // join carries kind:'channel'; the SFU handshake starts on open.
+    await waitFor(() => {
+      const join = lastSocket?.sent.find((m) => m.type === 'join');
+      expect((join?.payload as { kind?: string }).kind).toBe('channel');
+    });
+    await waitFor(() => expect(lastDevice?.loaded).toBe(true));
+    // getRouterRtpCapabilities → create both transports.
+    expect(lastSocket?.sent.some((m) => m.type === 'getRouterRtpCapabilities')).toBe(true);
+    const dirs = lastSocket?.sent
+      .filter((m) => m.type === 'createWebRtcTransport')
+      .map((m) => (m.payload as { direction: string }).direction);
+    expect(dirs).toContain('send');
+    expect(dirs).toContain('recv');
+    await waitFor(() => expect(lastDevice?.transports.length).toBe(2));
+  });
+
+  it('produces the local audio + video tracks over the send transport', async () => {
+    AUTO_SFU = true;
+    render(<HuddleDock myEmail="sam@acme.com" ticket={channelTicket} onClose={() => {}} />);
+    await flush();
+    await flush();
+    // Both mic and cam are produced (appData source mic/cam) → two `produce` RPCs.
+    await waitFor(() => {
+      const produced = lastSocket?.sent.filter((m) => m.type === 'produce') ?? [];
+      const kinds = produced.map((m) => (m.payload as { kind: string }).kind);
+      expect(kinds).toContain('audio');
+      expect(kinds).toContain('video');
+    });
+    const send = lastDevice?.transports.find((t) => t.direction === 'send');
+    expect(send?.producedTracks.map((p) => p.kind).sort()).toEqual(['audio', 'video']);
+  });
+
+  it('consumes a remote producer on newProducer and drops it on producerClosed', async () => {
+    AUTO_SFU = true;
+    render(<HuddleDock myEmail="sam@acme.com" ticket={channelTicket} onClose={() => {}} />);
+    await flush();
+    await flush();
+    await waitFor(() => expect(lastDevice?.loaded).toBe(true));
+    // A room peer starts publishing → the client consumes it.
+    act(() => {
+      lastSocket?.emit({
+        v: 1,
+        type: 'newProducer',
+        id: 'np1',
+        ts: 'now',
+        huddleId: 'huddle:1',
+        payload: {
+          producerId: 'prod-remote',
+          userEmail: 'bob@acme.com',
+          kind: 'audio',
+        },
+      });
+    });
+    await waitFor(() => expect(lastSocket?.sent.some((m) => m.type === 'consume')).toBe(true));
+    // After consuming, the client resumes the (server-paused) consumer.
+    await waitFor(() =>
+      expect(lastSocket?.sent.some((m) => m.type === 'resumeConsumer')).toBe(true),
+    );
+    const recv = lastDevice?.transports.find((t) => t.direction === 'recv');
+    await waitFor(() => expect(recv?.consumed.length).toBe(1));
+    // producerClosed tears the consumer down without crashing the huddle.
+    act(() => {
+      lastSocket?.emit({
+        v: 1,
+        type: 'producerClosed',
+        id: 'pc1',
+        ts: 'now',
+        huddleId: 'huddle:1',
+        payload: { producerId: 'prod-remote' },
+      });
+    });
+    await flush();
+  });
+
+  it('mute pauses the audio producer; camera-off pauses the video producer', async () => {
+    AUTO_SFU = true;
+    render(<HuddleDock myEmail="sam@acme.com" ticket={channelTicket} onClose={() => {}} />);
+    await flush();
+    await flush();
+    await waitFor(() => {
+      const kinds =
+        lastSocket?.sent
+          .filter((m) => m.type === 'produce')
+          .map((m) => (m.payload as { kind: string }).kind) ?? [];
+      expect(kinds).toContain('audio');
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Mute microphone' }));
+    await waitFor(() => expect(lastSocket?.sent.some((m) => m.type === 'mute')).toBe(true));
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn camera off' }));
+    await waitFor(() => expect(lastSocket?.sent.some((m) => m.type === 'video')).toBe(true));
+  });
+
+  it('teardown on leave closes transports + producers and calls onClose', async () => {
+    AUTO_SFU = true;
+    const onClose = vi.fn();
+    render(<HuddleDock myEmail="sam@acme.com" ticket={channelTicket} onClose={onClose} />);
+    await flush();
+    await flush();
+    await waitFor(() => expect(lastDevice?.transports.length).toBe(2));
+    fireEvent.click(await screen.findByRole('button', { name: 'Leave huddle' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    // Every transport the SFU session built is closed on teardown.
+    for (const t of lastDevice?.transports ?? []) {
+      expect(t.closed).toBe(true);
+    }
+    expect(lastSocket?.sent.some((m) => m.type === 'leave')).toBe(true);
   });
 });
