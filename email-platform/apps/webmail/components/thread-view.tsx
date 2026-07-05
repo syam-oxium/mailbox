@@ -37,7 +37,7 @@ import { MessageBody } from '@app/components/message-body';
 import { ThreadLabelBar } from '@app/components/thread-label-bar';
 import { useCollapseQuotes } from '@app/lib/use-collapse-quotes';
 import { InlineReply } from '@app/components/inline-reply';
-import { MessageAttachments } from '@app/components/message-attachments';
+import { ThreadAttachmentBar } from '@app/components/thread-attachment-bar';
 import { EventInviteCard } from '@app/components/event-invite-card';
 import type { CalendarInviteVM } from '@app/lib/calendar-invite';
 import type { MessageAttachmentView } from '@app/lib/attachment-view';
@@ -171,6 +171,10 @@ export function ThreadView({
     });
 
   const lastMessage = thread.messages[thread.messages.length - 1];
+
+  // Real attachments across the whole conversation, docked in one tray at the bottom of the pane.
+  // Inline/signature images are already filtered out server-side (they render in the body).
+  const threadAttachments = thread.messages.flatMap((m) => m.attachments ?? []);
 
   const replySubject = (mode: 'reply' | 'forward') =>
     mode === 'reply'
@@ -409,10 +413,6 @@ export function ThreadView({
                 {m.invites?.map((invite) => (
                   <EventInviteCard key={invite.attachmentId} messageId={m.id} invite={invite} />
                 ))}
-
-                {m.attachments && m.attachments.length > 0 && (
-                  <MessageAttachments items={m.attachments} />
-                )}
               </section>
             ))}
           </div>
@@ -455,6 +455,9 @@ export function ThreadView({
           </div>
         </div>
       </div>
+
+      {/* Attachment tray docked at the bottom of the pane (always reachable, not scrolled away). */}
+      <ThreadAttachmentBar items={threadAttachments} />
     </article>
   );
 }

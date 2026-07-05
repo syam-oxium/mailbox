@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import type { AttachmentMeta } from '@email-platform/mailbox';
 import { sanitizeEmailHtml, RichTextEditor } from '@email-platform/ui';
-import { rewriteCidReferences } from '@app/lib/attachment-view';
+import { rewriteCidReferences, visibleAttachmentViews } from '@app/lib/attachment-view';
 import { SafeHtml } from '@app/components/safe-html';
 
 /**
@@ -51,6 +51,44 @@ describe('rewriteCidReferences (inline cid → serving URL)', () => {
     const body = '<img src="https://x/y.png" alt="a"><img src="data:image/png;base64,AA" alt="b">';
     const out = rewriteCidReferences(body, 'm', [att({ contentId: 'logo' })]);
     expect(out).toBe(body);
+  });
+});
+
+describe('visibleAttachmentViews (inline images are NOT listed as attachments)', () => {
+  it('excludes an inline image whose contentId the body references via cid:', () => {
+    const body = '<p>Hi</p><img src="cid:logo@sig" alt="logo">';
+    const views = visibleAttachmentViews('m1', body, [
+      att({ id: 'att_logo', contentId: 'logo@sig' }),
+    ]);
+    expect(views).toHaveLength(0);
+  });
+
+  it('keeps a real attachment that the body does not reference', () => {
+    const body = '<p>See attached</p>';
+    const views = visibleAttachmentViews('m1', body, [
+      att({ id: 'att_doc', filename: 'report.pdf', contentType: 'application/pdf' }),
+    ]);
+    expect(views).toHaveLength(1);
+    expect(views[0]!.filename).toBe('report.pdf');
+  });
+
+  it('lists an inline-flagged image that is NOT referenced (so it stays reachable)', () => {
+    const body = '<p>no images here</p>';
+    const views = visibleAttachmentViews('m1', body, [
+      att({ id: 'att_x', inline: true, contentId: 'orphan@x' }),
+    ]);
+    expect(views).toHaveLength(1);
+  });
+
+  it('drops ids named in excludeIds (e.g. calendar .ics shown as an invite card)', () => {
+    const body = '<p>invite</p>';
+    const views = visibleAttachmentViews(
+      'm1',
+      body,
+      [att({ id: 'att_ics', filename: 'invite.ics', contentType: 'text/calendar' })],
+      new Set(['att_ics']),
+    );
+    expect(views).toHaveLength(0);
   });
 });
 

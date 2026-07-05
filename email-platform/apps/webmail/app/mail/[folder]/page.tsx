@@ -19,7 +19,7 @@ import { ListSort } from '@app/components/list-sort';
 import { ListFilters } from '@app/components/list-filters';
 import { ListRefresh } from '@app/components/list-refresh';
 import { formatListTime, formatFullTime, dateGroup } from '@app/lib/ui-helpers';
-import { toAttachmentView } from '@app/lib/attachment-view';
+import { visibleAttachmentViews, rewriteCidReferences } from '@app/lib/attachment-view';
 import { invitesForAttachments } from '@app/lib/calendar-invite';
 
 export const dynamic = 'force-dynamic';
@@ -160,16 +160,27 @@ export default async function FolderPage({
   // Build the reading-pane messages (including any calendar-invite cards) once, off the open thread.
   const readingMessages = openThread
     ? await Promise.all(
-        openThread.messages.map(async (m) => ({
-          id: m.id,
-          from: m.from,
-          to: m.to,
-          receivedAt: m.receivedAt,
-          time: formatFullTime(m.receivedAt),
-          body: m.body,
-          attachments: (m.attachments ?? []).map((a) => toAttachmentView(m.id, a)),
-          invites: await invitesForAttachments(platform.blobs, m.attachments, platform.owner, now),
-        })),
+        openThread.messages.map(async (m) => {
+          const invites = await invitesForAttachments(
+            platform.blobs,
+            m.attachments,
+            platform.owner,
+            now,
+          );
+          const inviteIds = new Set(invites.map((i) => i.attachmentId));
+          return {
+            id: m.id,
+            from: m.from,
+            to: m.to,
+            receivedAt: m.receivedAt,
+            time: formatFullTime(m.receivedAt),
+            // Resolve inline cid: images to serving URLs so they render in the body.
+            body: rewriteCidReferences(m.body, m.id, m.attachments),
+            // Real attachments only — inline images and invite .ics parts are excluded.
+            attachments: visibleAttachmentViews(m.id, m.body, m.attachments, inviteIds),
+            invites,
+          };
+        }),
       )
     : [];
 

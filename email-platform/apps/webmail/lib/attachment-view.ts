@@ -37,6 +37,38 @@ function normalizeContentId(raw: string): string {
   return raw.trim().replace(/^<|>$/g, '').toLowerCase();
 }
 
+/** Content-IDs actually referenced by a `cid:` image src in the body (normalized). */
+export function referencedContentIds(body: string): Set<string> {
+  const set = new Set<string>();
+  if (!body) return set;
+  for (const m of body.matchAll(/src\s*=\s*(["'])cid:([^"']+)\1/gi)) {
+    set.add(normalizeContentId(String(m[2])));
+  }
+  return set;
+}
+
+/**
+ * The attachments to surface in the reading pane's attachment tray — i.e. REAL attachments only.
+ * Inline images that the body renders (their Content-ID is referenced by a `cid:` src, e.g. a
+ * signature logo or an embedded screenshot) are NOT attachments to the reader, so they are excluded
+ * here — otherwise they'd appear twice (inline AND as a paperclip attachment). Anything named in
+ * `excludeIds` (e.g. calendar `.ics` parts already shown as invite cards) is dropped too.
+ */
+export function visibleAttachmentViews(
+  messageId: string,
+  body: string,
+  attachments: readonly AttachmentMeta[] | undefined,
+  excludeIds?: ReadonlySet<string>,
+): MessageAttachmentView[] {
+  const list = attachments ?? [];
+  if (list.length === 0) return [];
+  const referenced = referencedContentIds(body);
+  return list
+    .filter((a) => !excludeIds?.has(a.id))
+    .filter((a) => !(a.contentId && referenced.has(normalizeContentId(a.contentId))))
+    .map((a) => toAttachmentView(messageId, a));
+}
+
 /**
  * Rewrite `cid:<content-id>` image references in a received HTML body to the attachment-serving URL
  * (`/api/attachments/<messageId>/<attachmentId>`) for the matching inline attachment. Inline images

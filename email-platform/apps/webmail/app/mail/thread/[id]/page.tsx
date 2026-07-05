@@ -3,7 +3,7 @@ import { resolveSignature } from '@email-platform/mailbox';
 import { platform } from '@app/lib/platform';
 import { ThreadView } from '@app/components/thread-view';
 import { formatFullTime } from '@app/lib/ui-helpers';
-import { toAttachmentView, rewriteCidReferences } from '@app/lib/attachment-view';
+import { visibleAttachmentViews, rewriteCidReferences } from '@app/lib/attachment-view';
 import { invitesForAttachments } from '@app/lib/calendar-invite';
 
 export const dynamic = 'force-dynamic';
@@ -33,17 +33,22 @@ export default async function ThreadPage({ params }: { params: { id: string } })
   const viewer = platform.owner;
   const now = new Date();
   const messages = await Promise.all(
-    thread.messages.map(async (m) => ({
-      id: m.id,
-      from: m.from,
-      to: m.to,
-      receivedAt: m.receivedAt,
-      time: formatFullTime(m.receivedAt),
-      // Rewrite cid: inline-image references to attachment-serving URLs before render.
-      body: rewriteCidReferences(m.body, m.id, m.attachments),
-      attachments: (m.attachments ?? []).map((a) => toAttachmentView(m.id, a)),
-      invites: await invitesForAttachments(platform.blobs, m.attachments, viewer, now),
-    })),
+    thread.messages.map(async (m) => {
+      const invites = await invitesForAttachments(platform.blobs, m.attachments, viewer, now);
+      const inviteIds = new Set(invites.map((i) => i.attachmentId));
+      return {
+        id: m.id,
+        from: m.from,
+        to: m.to,
+        receivedAt: m.receivedAt,
+        time: formatFullTime(m.receivedAt),
+        // Rewrite cid: inline-image references to attachment-serving URLs before render.
+        body: rewriteCidReferences(m.body, m.id, m.attachments),
+        // Real attachments only — inline images (rendered in the body) and invite .ics are excluded.
+        attachments: visibleAttachmentViews(m.id, m.body, m.attachments, inviteIds),
+        invites,
+      };
+    }),
   );
 
   return (
