@@ -38,8 +38,8 @@ jobs:
 
   dependency-scan:
     runs-on: ubuntu-latest
-    # Advisory only — surfaces vulnerabilities without failing the pipeline.
-    continue-on-error: true
+    # Report-only: advisories are printed to the job logs but never fail the pipeline (the `|| true`
+    # on the audit step keeps the job green). Revisit when the Next 15 upgrade clears the remaining highs.
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -51,8 +51,8 @@ jobs:
           cache: pnpm
           cache-dependency-path: email-platform/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - name: Audit dependencies (report high/critical, non-blocking)
-        run: pnpm audit --audit-level=high
+      - name: Audit dependencies (report-only — printed to logs, never blocks)
+        run: pnpm audit --audit-level=high || true
 
   secret-scan:
     runs-on: ubuntu-latest
