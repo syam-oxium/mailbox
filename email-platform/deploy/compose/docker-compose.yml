@@ -50,6 +50,9 @@ services:
     image: caddy:2-alpine
     <<: *public-dns
     restart: unless-stopped
+    # Reach the host-networked huddle-sfu gateway (:4100) — host.docker.internal maps to the host.
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
     ports:
       - '80:80'
       - '443:443'
@@ -93,6 +96,10 @@ services:
       - appdata:/data
     expose:
       - '3000'
+    # Host-loopback publish so the host-networked huddle-sfu can POST the huddle system-message bridge to
+    # http://127.0.0.1:3000. Bound to loopback only — Caddy still reaches webmail on the bridge (webmail:3000).
+    ports:
+      - '127.0.0.1:3000:3000'
 
   admin:
     build:
@@ -152,30 +159,28 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.huddle
-    <<: *public-dns
     restart: unless-stopped
+    # HOST networking (like coturn) is REQUIRED for mediasoup: docker-proxy source-NATs incoming UDP, so
+    # mediasoup's ICE sees every client as the proxy and connectivity never completes → NO audio/video.
+    # On the host network the SFU binds the RTC range (40000-40019) + the WS port directly on the host —
+    # no docker-proxy. Caddy reaches the WS via host.docker.internal; the system-message bridge reaches
+    # webmail via its host-loopback published port (127.0.0.1:3000). The RTC range + WS + 3478 must be
+    # open in the VPS firewall.
+    network_mode: host
     environment:
       NODE_ENV: production
       HUDDLE_WS_PORT: '4100'
       HUDDLE_TICKET_SECRET: ${HUDDLE_TICKET_SECRET:?set in .env}
       HUDDLE_CHAT_BRIDGE_SECRET: ${HUDDLE_CHAT_BRIDGE_SECRET:?set in .env}
-      WEBMAIL_INTERNAL_URL: http://webmail:3000
+      WEBMAIL_INTERNAL_URL: http://127.0.0.1:3000
       HUDDLE_STORE_DIR: /data/huddle
       # mediasoup (M1) — the public IP the SFU advertises in ICE candidates (the #1 self-hosting bug if
-      # wrong) + the RTC port range its WebRtcTransports bind. The published range below MUST equal these.
+      # wrong) + the RTC port range its WebRtcTransports bind directly on the host network.
       MEDIASOUP_ANNOUNCED_IP: ${HUDDLE_EXTERNAL_IP:?set the VPS public IP in .env}
       MEDIASOUP_RTC_MIN_PORT: ${HUDDLE_RTC_MIN_PORT:-40000}
       MEDIASOUP_RTC_MAX_PORT: ${HUDDLE_RTC_MAX_PORT:-40019}
     volumes:
       - appdata:/data # shares the durable volume for /data/huddle
-    expose:
-      - '4100' # WS behind Caddy; no host port
-    # Publish the mediasoup RTC media range on host ports (UDP + TCP). This is the ONLY directly-reachable
-    # media path; it must exactly match MEDIASOUP_RTC_MIN_PORT..MAX_PORT and be opened in the VPS firewall.
-    # Docker Compose expands a `start-end` range to one host<->container mapping per port on `up`.
-    ports:
-      - '${HUDDLE_RTC_MIN_PORT:-40000}-${HUDDLE_RTC_MAX_PORT:-40019}:${HUDDLE_RTC_MIN_PORT:-40000}-${HUDDLE_RTC_MAX_PORT:-40019}/udp'
-      - '${HUDDLE_RTC_MIN_PORT:-40000}-${HUDDLE_RTC_MAX_PORT:-40019}:${HUDDLE_RTC_MIN_PORT:-40000}-${HUDDLE_RTC_MAX_PORT:-40019}/tcp'
     depends_on:
       - webmail
 

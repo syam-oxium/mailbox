@@ -7,8 +7,10 @@
 {$WEBMAIL_DOMAIN} {
 	encode gzip
 	# Huddle signaling WS — Caddy transparently handles the upgrade so wss://<host>/huddle/ws reaches the
-	# huddle-sfu container. Must come BEFORE the catch-all webmail proxy (first matching route wins).
-	reverse_proxy /huddle/ws huddle-sfu:4100
+	# huddle-sfu gateway. huddle-sfu runs on HOST networking (mediasoup needs the real UDP ports), so we
+	# reach its :4100 via host.docker.internal (mapped to host-gateway on the caddy service in compose).
+	# Must come BEFORE the catch-all webmail proxy (first matching route wins).
+	reverse_proxy /huddle/ws host.docker.internal:4100
 	reverse_proxy webmail:3000
 }
 
