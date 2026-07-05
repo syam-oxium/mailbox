@@ -42,7 +42,7 @@ export class S3AttachmentBlobStore implements AttachmentBlobStore {
     return `${this.prefix}${id}`;
   }
 
-  async put(bytes: Uint8Array, meta: { contentType: string; filename: string }) {
+  async put(bytes: Uint8Array, meta: { contentType: string; filename: string; owner?: string }) {
     const id = `att_${randomBytes(24).toString('base64url')}`;
     const body = Uint8Array.from(bytes);
     const sha256 = createHash('sha256').update(body).digest('hex');
@@ -52,8 +52,12 @@ export class S3AttachmentBlobStore implements AttachmentBlobStore {
         Key: this.key(id),
         Body: body,
         ContentType: meta.contentType,
-        // S3 user metadata must be US-ASCII; encode so unicode filenames round-trip safely.
-        Metadata: { filename: encodeURIComponent(meta.filename) },
+        // S3 user metadata must be US-ASCII; encode so unicode filenames/owners round-trip safely.
+        Metadata: {
+          filename: encodeURIComponent(meta.filename),
+          // Only set `owner` when provided — legacy objects simply lack it (read back as un-owned).
+          ...(meta.owner ? { owner: encodeURIComponent(meta.owner) } : {}),
+        },
       }),
     );
     return { id, size: body.byteLength, sha256 };
@@ -68,11 +72,13 @@ export class S3AttachmentBlobStore implements AttachmentBlobStore {
       if (!res.Body) return null;
       const bytes = await res.Body.transformToByteArray();
       const encoded = res.Metadata?.filename;
+      const encodedOwner = res.Metadata?.owner;
       return {
         bytes,
         contentType: res.ContentType ?? 'application/octet-stream',
         filename: encoded ? decodeURIComponent(encoded) : 'attachment',
         size: bytes.byteLength,
+        ...(encodedOwner ? { owner: decodeURIComponent(encodedOwner) } : {}),
       };
     } catch (err: unknown) {
       if (isNotFound(err)) return null;

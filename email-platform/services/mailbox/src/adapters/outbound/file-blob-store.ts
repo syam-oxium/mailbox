@@ -47,7 +47,7 @@ export class FileAttachmentBlobStore implements AttachmentBlobStore {
 
   async put(
     bytes: Uint8Array,
-    meta: { contentType: string; filename: string },
+    meta: { contentType: string; filename: string; owner?: string },
   ): Promise<{ id: string; size: number; sha256: string }> {
     const id = `att_${randomBytes(24).toString('base64url')}`;
     const body = Uint8Array.from(bytes);
@@ -56,32 +56,50 @@ export class FileAttachmentBlobStore implements AttachmentBlobStore {
     // Sidecar first, then the bytes: a visible `<id>` always has its `<id>.json` metadata.
     await this.writeAtomic(
       this.metaPath(id),
-      JSON.stringify({ contentType: meta.contentType, filename: meta.filename }),
+      JSON.stringify({
+        contentType: meta.contentType,
+        filename: meta.filename,
+        // Only persist `owner` when set — legacy sidecars simply omit it (read back as un-owned).
+        ...(meta.owner ? { owner: meta.owner } : {}),
+      }),
     );
     await this.writeAtomic(this.path(id), body);
     return { id, size: body.byteLength, sha256 };
   }
 
-  async get(
-    id: string,
-  ): Promise<{ bytes: Uint8Array; contentType: string; filename: string; size: number } | null> {
+  async get(id: string): Promise<{
+    bytes: Uint8Array;
+    contentType: string;
+    filename: string;
+    size: number;
+    owner?: string;
+  } | null> {
     // A malformed id is simply "not found" — never a thrown 500, never a filesystem touch.
     if (!BLOB_ID.test(id)) return null;
     try {
       const bytes = await fs.readFile(this.path(id));
       let contentType = 'application/octet-stream';
       let filename = 'attachment';
+      let owner: string | undefined;
       try {
         const meta = JSON.parse(await fs.readFile(this.metaPath(id), 'utf8')) as {
           contentType?: string;
           filename?: string;
+          owner?: string;
         };
         contentType = meta.contentType ?? contentType;
         filename = meta.filename ?? filename;
+        owner = meta.owner;
       } catch (err: unknown) {
         if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
       }
-      return { bytes: Uint8Array.from(bytes), contentType, filename, size: bytes.byteLength };
+      return {
+        bytes: Uint8Array.from(bytes),
+        contentType,
+        filename,
+        size: bytes.byteLength,
+        ...(owner ? { owner } : {}),
+      };
     } catch (err: unknown) {
       if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
       throw err;

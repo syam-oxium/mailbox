@@ -32,7 +32,7 @@ const postJson = (body: unknown) =>
 beforeEach(() => {
   getActor.mockReset();
   blobPut.mockReset();
-  getActor.mockReturnValue({ userId: 'me@acme.com', roles: [] });
+  getActor.mockReturnValue({ userId: 'me@acme.com', email: 'me@acme.com', roles: [] });
   blobPut.mockResolvedValue({ id: 'att_img1', size: 3, sha256: 'abc' });
 });
 
@@ -54,7 +54,20 @@ describe('POST /api/images', () => {
     const body = await res.json();
     expect(body).toEqual({ url: '/api/images/att_img1', id: 'att_img1' });
     expect(blobPut).toHaveBeenCalledOnce();
-    expect(blobPut.mock.calls[0][1]).toMatchObject({ contentType: 'image/png' });
+    // Binds the blob to its uploader so the serve route can enforce per-user isolation.
+    expect(blobPut.mock.calls[0][1]).toMatchObject({
+      contentType: 'image/png',
+      owner: 'me@acme.com',
+    });
+  });
+
+  it('binds a normalized owner (trims + lowercases the actor email)', async () => {
+    getActor.mockReturnValue({ userId: 'me@acme.com', email: '  Me@Acme.com ', roles: [] });
+    const res = await postFile(
+      new File([new Uint8Array([1, 2, 3])], 'a.png', { type: 'image/png' }),
+    );
+    expect(res.status).toBe(201);
+    expect(blobPut.mock.calls[0][1]).toMatchObject({ owner: 'me@acme.com' });
   });
 
   it('415 for a disallowed type (SVG rejected)', async () => {

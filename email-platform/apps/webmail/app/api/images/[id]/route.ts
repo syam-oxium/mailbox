@@ -1,14 +1,18 @@
 import { getActor } from '@app/lib/session';
 import { platform, ensureSeeded } from '@app/lib/platform';
+import { normalizeEmail } from '@app/lib/email';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
  * Serve an editor-uploaded image blob by its opaque id. These blobs are not tied to a message, so we
- * serve by id alone — but only for an authenticated actor, and only when the STORED content-type is a
- * safe raster image. Anything else 404s rather than being echoed (the stored type is treated as
- * untrusted). nosniff + a locked-down CSP block content sniffing / script execution.
+ * serve by id alone — but ONLY the signed-in actor's OWN editor images: the blob must carry an `owner`
+ * that matches the actor (bound at upload time). This closes a BOLA / confused-deputy hole — the blob
+ * store is shared by mail, calendar, chat and editor images, so serving any blob by raw id would let
+ * one user read another's (or a mail/chat) blob given only its opaque key. We also require the STORED
+ * content-type to be a safe raster image; anything else 404s rather than being echoed (the stored type
+ * is treated as untrusted). nosniff + a locked-down CSP block content sniffing / script execution.
  */
 
 const IMAGE_ID = /^[A-Za-z0-9_-]+$/;
@@ -35,6 +39,12 @@ export async function GET(
 
   const blob = await platform.blobs.get(id);
   if (!blob) return notFound();
+
+  // BOLA guard: serve ONLY the actor's own editor images. A blob with no owner (legacy editor image,
+  // or a mail/calendar/chat blob that never sets one) or a different owner is indistinguishable from
+  // "not found" here — it is never leaked across users or subsystems. Legacy owner-less editor images
+  // therefore 404 until re-uploaded (accepted tradeoff; see PR).
+  if (!blob.owner || blob.owner !== normalizeEmail(actor.email)) return notFound();
 
   // Force image/* only: normalize the stored type and reject anything not on the raster allowlist.
   const contentType = (blob.contentType || '').split(';')[0]!.trim().toLowerCase();

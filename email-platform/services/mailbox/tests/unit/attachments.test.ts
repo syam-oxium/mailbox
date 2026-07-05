@@ -24,6 +24,21 @@ describe('mailbox / attachments (SYS-MBX-003)', () => {
     expect((await store.get(id))!.bytes[0]).toBe('hello'.charCodeAt(0)); // …store is unaffected
   });
 
+  it('round-trips an optional owner, and omits it when unset', async () => {
+    const store = new InMemoryAttachmentBlobStore();
+    const { id: owned } = await store.put(bytes('mine'), {
+      contentType: 'image/png',
+      filename: 'm.png',
+      owner: 'me@acme.com',
+    });
+    expect((await store.get(owned))!.owner).toBe('me@acme.com');
+    const { id: anon } = await store.put(bytes('x'), {
+      contentType: 'image/png',
+      filename: 'x.png',
+    });
+    expect((await store.get(anon))!.owner).toBeUndefined();
+  });
+
   it('stores inbound attachments and finds them via has:attachment', async () => {
     const { service, blobs } = setup();
     const withAtt = await service.receive({
