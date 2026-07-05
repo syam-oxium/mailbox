@@ -17,5 +17,9 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts', 'tests/unit/**/*.test.ts'],
     passWithNoTests: true,
+    // Crypto-heavy tests (e.g. 2048-bit RSA/DKIM keygen) can exceed the 5s default on shared CI
+    // runners; give them headroom so they don't flake (and force-kill workers → native segfaults).
+    testTimeout: 20000,
+    hookTimeout: 20000,
   },
 });
