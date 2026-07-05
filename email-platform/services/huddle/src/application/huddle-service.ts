@@ -6,6 +6,7 @@ import {
   withMute,
   withParticipantJoined,
   withParticipantLeft,
+  withScreenshare,
   withVideo,
   type Huddle,
   type HuddleKind,
@@ -16,6 +17,7 @@ import {
   peerJoinedEvent,
   peerLeftEvent,
   peerMutedEvent,
+  peerScreenshareEvent,
   peerVideoEvent,
   type SignalMeta,
 } from '../domain/signal';
@@ -177,6 +179,22 @@ export class HuddleService {
     const next = withVideo(huddle, me, on);
     await this.deps.repo.save(next);
     this.deps.realtime.publish(peerVideoEvent(this.signalMeta(), next.id, me, on));
+    return next;
+  }
+
+  /**
+   * Set a participant's screen-share state (M3) via the immutable `withScreenshare` helper. Mirrors
+   * {@link setVideo} exactly: persists the new copy and publishes `peer.screenshare` so every peer's
+   * dock can pivot to the presenting layout (a large screen tile + a filmstrip) and badge the sharer.
+   * The screen media itself rides the P2P `replaceTrack` (DM) or a separate SFU producer with
+   * `appData.source = 'screen'` (channel); this only relays the on/off intent.
+   */
+  async setScreenshare(huddleId: string, userEmail: string, on: boolean): Promise<Huddle> {
+    const me = normalizeEmail(userEmail);
+    const huddle = await this.requireHuddle(huddleId);
+    const next = withScreenshare(huddle, me, on);
+    await this.deps.repo.save(next);
+    this.deps.realtime.publish(peerScreenshareEvent(this.signalMeta(), next.id, me, on));
     return next;
   }
 

@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { signTicket, buildClaims, peerMutedEvent, peerVideoEvent } from '@email-platform/huddle';
+import {
+  signTicket,
+  buildClaims,
+  peerMutedEvent,
+  peerScreenshareEvent,
+  peerVideoEvent,
+} from '@email-platform/huddle';
 import { Room, Rooms, MAX_ROOM_SIZE, type RoomConn } from '../../src/room';
 import { verifyGatewayTicket } from '../../src/ticket-verify';
 
@@ -175,6 +181,29 @@ describe('Room broadcast (M0 mute + M2 video state fan-out)', () => {
     };
     expect(parsed.type).toBe('peer.video');
     expect(parsed.payload).toEqual({ userEmail: 'a@example.com', on: false });
+  });
+
+  it('broadcasts a peer.screenshare frame to the room, mirroring the video path exactly (M3)', () => {
+    const room = new Room('huddle-screen');
+    const a = fakeConn('a@example.com');
+    const b = fakeConn('b@example.com');
+    room.join(a);
+    room.join(b);
+
+    // The screen-share toggle relays as a peer.screenshare broadcast — the mirror of video -> peer.video.
+    const frame = JSON.stringify(
+      peerScreenshareEvent(meta, 'huddle-screen', 'a@example.com', true),
+    );
+    room.broadcast(frame);
+
+    expect(a.received).toEqual([frame]);
+    expect(b.received).toEqual([frame]);
+    const parsed = JSON.parse(b.received[0]!) as {
+      type: string;
+      payload: { userEmail: string; on: boolean };
+    };
+    expect(parsed.type).toBe('peer.screenshare');
+    expect(parsed.payload).toEqual({ userEmail: 'a@example.com', on: true });
   });
 });
 

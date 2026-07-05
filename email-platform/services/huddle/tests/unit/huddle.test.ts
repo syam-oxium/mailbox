@@ -12,6 +12,7 @@ import {
   withMute,
   withParticipantJoined,
   withParticipantLeft,
+  withScreenshare,
   withVideo,
   buildClaims,
   verifyClaims,
@@ -139,6 +140,17 @@ describe('huddle / domain — pure helpers', () => {
     // A left participant is not touched.
     const left = withParticipantLeft(next, 'a@acme.com', AT_2);
     expect(withVideo(left, 'a@acme.com', false)).toEqual(left);
+  });
+
+  it('withScreenshare flips only the target active participant, immutably (M3)', () => {
+    const h = withParticipantJoined(baseHuddle(), 'b@acme.com', AT_2);
+    const next = withScreenshare(h, 'A@acme.com', true);
+    expect(next).not.toBe(h);
+    expect(next.participants.find((p) => p.email === 'a@acme.com')?.screensharing).toBe(true);
+    expect(next.participants.find((p) => p.email === 'b@acme.com')?.screensharing).toBe(false);
+    // A left participant is not touched.
+    const left = withParticipantLeft(next, 'a@acme.com', AT_2);
+    expect(withScreenshare(left, 'a@acme.com', false)).toEqual(left);
   });
 
   it('normalizeHuddle fills legacy defaults and normalizes emails (back-compat)', () => {
@@ -298,6 +310,29 @@ describe('huddle / service — lifecycle', () => {
   it('setVideo on an unknown huddle throws NotFound (M2)', async () => {
     const { service } = createHuddle();
     await expect(service.setVideo('huddle-missing', 'a@acme.com', true)).rejects.toThrow(
+      /not found/,
+    );
+  });
+
+  it('setScreenshare publishes peer.screenshare and persists the flag (M3)', async () => {
+    const clock = new FakeClock(Date.parse(AT_1));
+    const { service, realtime } = createHuddle({ clock });
+    const events: HuddleSignalEnvelope[] = [];
+    (realtime as InProcessHuddleRealtime).subscribe((e) => events.push(e));
+    const created = await service.startOrJoin(CONV, 'a@acme.com', 'channel', new FakeAuthz());
+    const on = await service.setScreenshare(created.id, 'a@acme.com', true);
+    expect(on.participants[0]?.screensharing).toBe(true);
+    const off = await service.setScreenshare(created.id, 'a@acme.com', false);
+    expect(off.participants[0]?.screensharing).toBe(false);
+    const share = events.filter((e) => e.type === 'peer.screenshare');
+    expect(share).toHaveLength(2);
+    expect((share[0]?.payload as { on: boolean }).on).toBe(true);
+    expect((share[1]?.payload as { on: boolean }).on).toBe(false);
+  });
+
+  it('setScreenshare on an unknown huddle throws NotFound (M3)', async () => {
+    const { service } = createHuddle();
+    await expect(service.setScreenshare('huddle-missing', 'a@acme.com', true)).rejects.toThrow(
       /not found/,
     );
   });

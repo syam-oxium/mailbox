@@ -34,14 +34,39 @@ import type {
  * the factory is invoked.
  */
 
+/**
+ * The producer's logical source, carried through `appData.source` from `produce` all the way to the
+ * consumer so the hook can route a remote track to the right tile: a `'cam'` video track binds to the
+ * peer's participant tile, a `'screen'` video track binds to the LARGE presenting tile (M3). `'mic'`
+ * is audio. Anything unexpected is treated as `'cam'` (the M2 default) so an old peer never breaks.
+ */
+export type SfuSource = 'mic' | 'cam' | 'screen';
+
+/** Coerce an unknown `appData.source` into a known `SfuSource`, defaulting to the M2 cam/mic split. */
+export function sfuSourceOf(kind: HuddleMediaKind, appData: unknown): SfuSource {
+  const source = (appData as { source?: unknown } | undefined)?.source;
+  if (source === 'screen') return 'screen';
+  if (source === 'mic') return 'mic';
+  if (source === 'cam') return 'cam';
+  return kind === 'audio' ? 'mic' : 'cam';
+}
+
 /** How the session tells the hook to attach a freshly-consumed remote track to a peer's tile. */
 export interface SfuSessionCallbacks {
   /** Send a correlated (or fire-and-forget) client→server envelope over the huddle socket. */
   send: (type: HuddleSignalType, payload: unknown, id?: string) => void;
-  /** A remote peer's track arrived (mic or cam) — attach it to that peer's tile keyed by email. */
-  onRemoteTrack: (userEmail: string, kind: HuddleMediaKind, track: MediaStreamTrack) => void;
+  /**
+   * A remote peer's track arrived — attach it to that peer's tile keyed by email. `source` routes it:
+   * `'mic'`/`'cam'` feed the participant tile, `'screen'` (M3) feeds the large presenting tile.
+   */
+  onRemoteTrack: (
+    userEmail: string,
+    kind: HuddleMediaKind,
+    source: SfuSource,
+    track: MediaStreamTrack,
+  ) => void;
   /** A remote producer closed (peer left / stopped a track) — drop its track from the tile. */
-  onProducerClosed: (userEmail: string, kind: HuddleMediaKind) => void;
+  onProducerClosed: (userEmail: string, kind: HuddleMediaKind, source: SfuSource) => void;
   /** A hard SFU failure (device load / transport) — the hook settles the huddle to 'failed'. */
   onError: (message: string) => void;
 }
@@ -80,6 +105,14 @@ export interface SfuSession {
   setAudioPaused(paused: boolean): void;
   /** Mirror a camera toggle onto the video producer (pause/resume). */
   setVideoPaused(paused: boolean): void;
+  /**
+   * Start sharing the screen (M3): produce a SEPARATE video producer with `appData.source = 'screen'`
+   * so the shared screen is its own presenting tile, distinct from the camera producer. No-op if the
+   * send transport isn't up or a screen producer already exists.
+   */
+  startScreenShare(track: MediaStreamTrack): Promise<void>;
+  /** Stop sharing: close the screen producer so its `producerClosed` fans out to the room (M3). */
+  stopScreenShare(): void;
   /** Close every producer/consumer/transport + the device. Safe to call multiple times. */
   close(): void;
 }
@@ -97,13 +130,18 @@ export function createSfuSession(callbacks: SfuSessionCallbacks): SfuSession {
   let recvTransport: Transport | null = null;
   let audioProducer: Producer | null = null;
   let videoProducer: Producer | null = null;
-  // consumerId -> { consumer, peer, kind } so producerClosed/teardown can find and drop each one.
+  // The separate screen-share producer (M3), coexisting with the camera producer. Null when not sharing.
+  let screenProducer: Producer | null = null;
+  // consumerId -> { consumer, peer, kind, source } so producerClosed/teardown can find and drop each.
   const consumers = new Map<
     string,
-    { consumer: Consumer; userEmail: string; kind: HuddleMediaKind }
+    { consumer: Consumer; userEmail: string; kind: HuddleMediaKind; source: SfuSource }
   >();
   // producerId -> the peer that owns it, learned from `newProducer`, so `producerClosed` maps back.
-  const producerOwners = new Map<string, { userEmail: string; kind: HuddleMediaKind }>();
+  const producerOwners = new Map<
+    string,
+    { userEmail: string; kind: HuddleMediaKind; source: SfuSource }
+  >();
 
   const pending = new Map<string, Pending>();
   let rpcSeq = 0;
@@ -193,9 +231,10 @@ export function createSfuSession(callbacks: SfuSessionCallbacks): SfuSession {
     producerId: string,
     userEmail: string,
     kind: HuddleMediaKind,
+    source: SfuSource,
   ): Promise<void> => {
     if (!recvTransport) return;
-    producerOwners.set(producerId, { userEmail, kind });
+    producerOwners.set(producerId, { userEmail, kind, source });
     let res: ConsumeResponsePayload;
     try {
       res = await rpc<ConsumeResponsePayload>('consume', {
@@ -208,14 +247,22 @@ export function createSfuSession(callbacks: SfuSessionCallbacks): SfuSession {
       return;
     }
     if (closed) return;
+    // The consume reply echoes the producer's `appData` (e.g. `{ source: 'screen' }`); prefer it over
+    // the newProducer hint so a screen track always routes to the presenting tile even if they differ.
+    const resolvedSource = sfuSourceOf(res.kind as HuddleMediaKind, res.appData);
     const consumer = await recvTransport.consume({
       id: res.id,
       producerId: res.producerId,
       kind: res.kind as HuddleMediaKind,
       rtpParameters: res.rtpParameters as never,
     });
-    consumers.set(consumer.id, { consumer, userEmail, kind: res.kind as HuddleMediaKind });
-    onRemoteTrack(userEmail, res.kind as HuddleMediaKind, consumer.track);
+    consumers.set(consumer.id, {
+      consumer,
+      userEmail,
+      kind: res.kind as HuddleMediaKind,
+      source: resolvedSource,
+    });
+    onRemoteTrack(userEmail, res.kind as HuddleMediaKind, resolvedSource, consumer.track);
     // The server created the consumer paused (avoids the initial keyframe race); resume once attached.
     consumer.resume();
     send('resumeConsumer', { consumerId: consumer.id });
@@ -230,13 +277,13 @@ export function createSfuSession(callbacks: SfuSessionCallbacks): SfuSession {
       if (entry.consumer.producerId !== producerId) continue;
       entry.consumer.close();
       consumers.delete(consumerId);
-      onProducerClosed(entry.userEmail, entry.kind);
+      onProducerClosed(entry.userEmail, entry.kind, entry.source);
       notified = true;
     }
     // Only fall back to the owner notify when NO consumer matched (raced newProducer→producerClosed
     // before we consumed it) — otherwise the loop already told the hook, and a second call would
     // wrongly clear a still-live track for that peer/kind.
-    if (owner && !notified) onProducerClosed(owner.userEmail, owner.kind);
+    if (owner && !notified) onProducerClosed(owner.userEmail, owner.kind, owner.source);
   };
 
   const start = async (localStream: MediaStream): Promise<void> => {
@@ -277,8 +324,18 @@ export function createSfuSession(callbacks: SfuSessionCallbacks): SfuSession {
       return;
     }
     if (env.type === 'newProducer') {
-      const p = env.payload as { producerId: string; userEmail: string; kind: HuddleMediaKind };
-      void consumeProducer(p.producerId, p.userEmail.trim().toLowerCase(), p.kind);
+      const p = env.payload as {
+        producerId: string;
+        userEmail: string;
+        kind: HuddleMediaKind;
+        appData?: unknown;
+      };
+      void consumeProducer(
+        p.producerId,
+        p.userEmail.trim().toLowerCase(),
+        p.kind,
+        sfuSourceOf(p.kind, p.appData),
+      );
     } else if (env.type === 'producerClosed') {
       const p = env.payload as { producerId: string };
       dropProducer(p.producerId);
@@ -297,6 +354,23 @@ export function createSfuSession(callbacks: SfuSessionCallbacks): SfuSession {
     else videoProducer.resume();
   };
 
+  const startScreenShare = async (track: MediaStreamTrack): Promise<void> => {
+    if (closed || !sendTransport || screenProducer) return;
+    // A SEPARATE producer from the camera (its own presenting tile). `appData.source = 'screen'` is
+    // echoed through `newProducer`/`consume` so every peer routes it to the large presenting tile.
+    screenProducer = await sendTransport.produce({
+      track,
+      appData: { source: 'screen' },
+    });
+  };
+
+  const stopScreenShare = (): void => {
+    if (!screenProducer) return;
+    // Closing the producer makes the gateway fan out `producerClosed`, so every peer drops the tile.
+    screenProducer.close();
+    screenProducer = null;
+  };
+
   const close = (): void => {
     if (closed) return;
     closed = true;
@@ -307,13 +381,23 @@ export function createSfuSession(callbacks: SfuSessionCallbacks): SfuSession {
     producerOwners.clear();
     audioProducer?.close();
     videoProducer?.close();
+    screenProducer?.close();
     audioProducer = null;
     videoProducer = null;
+    screenProducer = null;
     sendTransport?.close();
     recvTransport?.close();
     sendTransport = null;
     recvTransport = null;
   };
 
-  return { start, onSignal, setAudioPaused, setVideoPaused, close };
+  return {
+    start,
+    onSignal,
+    setAudioPaused,
+    setVideoPaused,
+    startScreenShare,
+    stopScreenShare,
+    close,
+  };
 }

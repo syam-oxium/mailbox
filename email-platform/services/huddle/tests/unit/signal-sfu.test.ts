@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
   newProducerEvent,
+  peerScreenshareEvent,
   producerClosedEvent,
   type HuddleSignalEnvelope,
   type NewProducerPayload,
+  type PeerScreensharePayload,
   type ProducerClosedPayload,
   type SignalMeta,
 } from '../../src/index';
@@ -61,5 +63,24 @@ describe('signal / M1 SFU factories — producerClosed', () => {
       huddleId: 'huddle-9',
       payload: { producerId: 'prod-42' },
     });
+  });
+});
+
+describe('signal / M3 factory — peer.screenshare (mirror of peer.video)', () => {
+  it('builds a versioned peer.screenshare envelope with the sharer + on state', () => {
+    const env = peerScreenshareEvent(meta, 'huddle-1', 'a@example.com', true);
+    expect(env).toEqual<HuddleSignalEnvelope<PeerScreensharePayload>>({
+      v: 1,
+      type: 'peer.screenshare',
+      id: 'sig-1',
+      ts: '2026-07-05T00:00:00.000Z',
+      huddleId: 'huddle-1',
+      payload: { userEmail: 'a@example.com', on: true },
+    });
+  });
+
+  it('carries on:false when the sharer stops presenting', () => {
+    const env = peerScreenshareEvent(meta, 'h', 'a@x.com', false);
+    expect(env.payload).toEqual({ userEmail: 'a@x.com', on: false });
   });
 });

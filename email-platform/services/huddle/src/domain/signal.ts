@@ -24,8 +24,10 @@ export type HuddleSignalType =
   | 'peer.left'
   | 'peer.muted'
   | 'peer.video'
+  | 'peer.screenshare'
   | 'mute'
   | 'video'
+  | 'screenshare'
   | 'signal.offer'
   | 'signal.answer'
   | 'signal.ice'
@@ -81,6 +83,11 @@ export interface PeerMutedPayload {
 }
 /** A peer toggled their camera (M2). `on` is the new video state; mirrors `PeerMutedPayload`. */
 export interface PeerVideoPayload {
+  userEmail: string;
+  on: boolean;
+}
+/** A peer started/stopped presenting their screen (M3). `on` is the new state; mirrors `PeerVideoPayload`. */
+export interface PeerScreensharePayload {
   userEmail: string;
   on: boolean;
 }
@@ -265,6 +272,21 @@ export function peerVideoEvent(
   on: boolean,
 ): HuddleSignalEnvelope<PeerVideoPayload> {
   return envelope('peer.video', meta, huddleId, { userEmail, on });
+}
+
+/**
+ * A peer's screen-share toggle (M3), broadcast to the room so the presenting layout (large tile +
+ * filmstrip) can pivot and the sharer's tile shows a presenting badge. Mirrors `peerVideoEvent`
+ * exactly: the media itself rides the P2P `replaceTrack` (DM) or a separate SFU producer (channel);
+ * this only relays the on/off intent.
+ */
+export function peerScreenshareEvent(
+  meta: SignalMeta,
+  huddleId: string,
+  userEmail: string,
+  on: boolean,
+): HuddleSignalEnvelope<PeerScreensharePayload> {
+  return envelope('peer.screenshare', meta, huddleId, { userEmail, on });
 }
 
 /**

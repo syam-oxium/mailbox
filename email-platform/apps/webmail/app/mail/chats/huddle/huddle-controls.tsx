@@ -1,7 +1,7 @@
 'use client';
 
 import { Button, cn } from '@email-platform/ui';
-import { Mic, MicOff, PhoneOff, Video, VideoOff } from 'lucide-react';
+import { Mic, MicOff, Monitor, MonitorOff, PhoneOff, Video, VideoOff } from 'lucide-react';
 
 export interface HuddleControlsProps {
   muted: boolean;
@@ -12,6 +12,10 @@ export interface HuddleControlsProps {
   videoAvailable?: boolean;
   /** Flip the local camera on/off ("audio-only mode" = off). Omitted keeps the button out of the row. */
   onToggleVideo?: () => void;
+  /** True while THIS user is presenting their screen (M3). */
+  screensharing?: boolean;
+  /** Start/stop presenting the screen (M3). Omitted keeps the Monitor button out of the row. */
+  onToggleScreenshare?: () => void;
   onLeave: () => void;
 }
 
@@ -27,6 +31,8 @@ export function HuddleControls({
   videoOn = false,
   videoAvailable = true,
   onToggleVideo,
+  screensharing = false,
+  onToggleScreenshare,
   onLeave,
 }: HuddleControlsProps) {
   return (
@@ -64,6 +70,24 @@ export function HuddleControls({
             <VideoOff className="size-4" aria-hidden="true" />
           )}
           {videoOn ? 'Stop video' : 'Start video'}
+        </Button>
+      )}
+      {onToggleScreenshare && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-pressed={screensharing}
+          aria-label={screensharing ? 'Stop sharing your screen' : 'Share your screen'}
+          onClick={onToggleScreenshare}
+          className={cn('gap-1.5', screensharing && 'border-primary/50 text-primary')}
+        >
+          {screensharing ? (
+            <MonitorOff className="size-4" aria-hidden="true" />
+          ) : (
+            <Monitor className="size-4" aria-hidden="true" />
+          )}
+          {screensharing ? 'Stop sharing' : 'Share screen'}
         </Button>
       )}
       <Button

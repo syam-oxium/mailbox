@@ -124,6 +124,15 @@ export function withVideo(h: Huddle, email: string, video: boolean): Huddle {
   return { ...h, participants };
 }
 
+/** Immutably set the screensharing flag on an active participant (M3). No-op for an unknown/left email. */
+export function withScreenshare(h: Huddle, email: string, screensharing: boolean): Huddle {
+  const me = normalizeEmail(email);
+  const participants = h.participants.map((p) =>
+    p.email === me && p.leftAt == null ? { ...p, screensharing } : p,
+  );
+  return { ...h, participants };
+}
+
 /**
  * Pure read-time upgrader: fill defaults for any missing/legacy field on a raw huddle so downstream
  * code never has to branch on absence, and normalize the participant emails. Returns a NEW object —

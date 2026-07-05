@@ -121,7 +121,15 @@ type Sent = { type: string; payload: unknown; id?: string };
 class MockTrack {
   enabled = true;
   stop = vi.fn();
+  private listeners = new Map<string, EventHandler>();
   constructor(public kind: 'audio' | 'video' = 'audio') {}
+  addEventListener(event: string, handler: EventHandler): void {
+    this.listeners.set(event, handler);
+  }
+  /** Test hook: fire the browser-native "Stop sharing" (the screen track's `ended` event, M3). */
+  fireEnded(): void {
+    this.listeners.get('ended')?.();
+  }
 }
 
 /** A stream with an audio + a video track (M2). `withVideo=false` models the audio-only fallback. */
@@ -192,13 +200,19 @@ class MockSocket {
         return reply({ connected: true });
       case 'produce':
         return reply({ producerId: `prod-${(frame.payload as { kind: string }).kind}` });
-      case 'consume':
+      case 'consume': {
+        // Mirror the gateway: the consume reply echoes the producer's kind + appData so the client can
+        // route the track (M3: a `prod-screen` producer echoes appData.source:'screen' + kind video).
+        const producerId = (frame.payload as { producerId: string }).producerId;
+        const isScreen = producerId.includes('screen');
         return reply({
-          id: 'consumer-1',
-          producerId: (frame.payload as { producerId: string }).producerId,
-          kind: 'audio',
+          id: `consumer-${producerId}`,
+          producerId,
+          kind: isScreen ? 'video' : 'audio',
           rtpParameters: {},
+          ...(isScreen ? { appData: { source: 'screen' } } : {}),
         });
+      }
       default:
         break;
     }
@@ -210,6 +224,15 @@ class MockSocket {
   }
 }
 
+/** A minimal RTCRtpSender: records replaceTrack calls so the DM screenshare path can be asserted (M3). */
+class MockSender {
+  replaceTrack = vi.fn(async (track: MockTrack | null) => {
+    this.track = track;
+  });
+  constructor(public track: MockTrack | null) {}
+}
+
+let lastPc: MockPeerConnection | null = null;
 class MockPeerConnection {
   iceServers: unknown;
   ontrack: ((e: RTCTrackEvent) => void) | null = null;
@@ -217,10 +240,22 @@ class MockPeerConnection {
   onconnectionstatechange: (() => void) | null = null;
   connectionState = 'new';
   localDescription: unknown = null;
+  senders: MockSender[] = [];
   constructor(config: { iceServers: unknown }) {
     this.iceServers = config.iceServers;
+    // Capture the instance so the DM screenshare test can assert replaceTrack on the video sender —
+    // recording `this` is unavoidable for a stubbed global constructor (same as MockSocket above).
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    lastPc = this;
   }
-  addTrack = vi.fn();
+  addTrack = vi.fn((track: MockTrack) => {
+    const sender = new MockSender(track);
+    this.senders.push(sender);
+    return sender;
+  });
+  getSenders(): MockSender[] {
+    return this.senders;
+  }
   createOffer = vi.fn(async () => ({ type: 'offer', sdp: 'OFFER_SDP' }));
   createAnswer = vi.fn(async () => ({ type: 'answer', sdp: 'ANSWER_SDP' }));
   setLocalDescription = vi.fn(async (d: unknown) => {
@@ -232,6 +267,27 @@ class MockPeerConnection {
 }
 
 const getUserMedia = vi.fn(async () => new MockStream() as unknown as MediaStream);
+
+/** A screen-capture stream (video-only) with a track a test can `fireEnded()` on (native stop bar, M3). */
+class MockScreenStream {
+  video = new MockTrack('video');
+  getVideoTracks(): MockTrack[] {
+    return [this.video];
+  }
+  getAudioTracks(): MockTrack[] {
+    return [];
+  }
+  getTracks(): MockTrack[] {
+    return [this.video];
+  }
+}
+
+let lastScreenStream: MockScreenStream | null = null;
+const getDisplayMedia = vi.fn(async () => {
+  const s = new MockScreenStream();
+  lastScreenStream = s;
+  return s as unknown as MediaStream;
+});
 
 /** DM ticket — the P2P `RTCPeerConnection` path (M0/M2), completely unchanged by the SFU work. */
 const ticket: HuddleTicket = {
@@ -272,9 +328,17 @@ class MockMediaStream {
 beforeEach(() => {
   lastSocket = null;
   lastDevice = null;
+  lastPc = null;
+  lastScreenStream = null;
   AUTO_SFU = false;
   getUserMedia.mockClear();
   getUserMedia.mockResolvedValue(new MockStream() as unknown as MediaStream);
+  getDisplayMedia.mockClear();
+  getDisplayMedia.mockImplementation(async () => {
+    const s = new MockScreenStream();
+    lastScreenStream = s;
+    return s as unknown as MediaStream;
+  });
   vi.stubGlobal('MediaStream', MockMediaStream as unknown as typeof MediaStream);
   // jsdom does not implement <video> playback; stub so the tile's srcObject/play() are silent no-ops.
   Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', {
@@ -283,7 +347,7 @@ beforeEach(() => {
     get: () => null,
   });
   HTMLMediaElement.prototype.play = vi.fn(async () => {});
-  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
+  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia, getDisplayMedia } });
   vi.stubGlobal('WebSocket', MockSocket as unknown as typeof WebSocket);
   vi.stubGlobal('RTCPeerConnection', MockPeerConnection as unknown as typeof RTCPeerConnection);
   // No AudioContext in jsdom — leaving it undefined makes speaking-detection a no-op (guarded).
@@ -466,6 +530,72 @@ describe('HuddleDock + use-huddle', () => {
     );
   });
 
+  it('screen share (DM): replaceTrack swaps the camera sender for the screen track + relays screenshare (M3)', async () => {
+    render(<HuddleDock myEmail="alice@acme.com" ticket={ticket} onClose={() => {}} />);
+    await flush();
+    // Bring up the peer connection (as the initiator) so a video sender exists to replaceTrack on.
+    act(() => {
+      lastSocket?.emit({
+        v: 1,
+        type: 'welcome',
+        id: 'e1',
+        ts: 'now',
+        huddleId: 'huddle:1',
+        payload: { huddleId: 'huddle:1', peers: [{ userEmail: 'bob@acme.com' }] },
+      });
+    });
+    await waitFor(() => expect(lastSocket?.sent.some((m) => m.type === 'signal.offer')).toBe(true));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Share your screen' }));
+    await waitFor(() => expect(getDisplayMedia).toHaveBeenCalledTimes(1));
+    // The screen track replaced the outgoing camera track on the video sender (no renegotiation).
+    const videoSender = lastPc?.getSenders().find((s) => s.track?.kind === 'video' || !s.track);
+    await waitFor(() => expect(videoSender?.replaceTrack).toHaveBeenCalled());
+    const screenTrack = lastScreenStream?.video;
+    expect(videoSender?.track).toBe(screenTrack);
+    // And the sharing intent relayed to the room.
+    await waitFor(() => {
+      const s = lastSocket?.sent.find((m) => m.type === 'screenshare');
+      expect((s?.payload as { on: boolean }).on).toBe(true);
+    });
+    expect(screen.getByRole('button', { name: 'Stop sharing your screen' })).toBeInTheDocument();
+
+    // The browser's native "Stop sharing" (the track's `ended` event) tears the share down + restores.
+    act(() => screenTrack?.fireEnded());
+    await waitFor(() => {
+      const offFrame = lastSocket?.sent.filter((m) => m.type === 'screenshare').pop();
+      expect((offFrame?.payload as { on: boolean }).on).toBe(false);
+    });
+    expect(screenTrack?.stop).toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: 'Share your screen' })).toBeInTheDocument();
+  });
+
+  it('shows a remote presenting badge when peer.screenshare{on:true} arrives (M3)', async () => {
+    render(<HuddleDock myEmail="alice@acme.com" ticket={ticket} onClose={() => {}} />);
+    await flush();
+    act(() => {
+      lastSocket?.emit({
+        v: 1,
+        type: 'welcome',
+        id: 'e1',
+        ts: 'now',
+        huddleId: 'huddle:1',
+        payload: { huddleId: 'huddle:1', peers: [{ userEmail: 'bob@acme.com' }] },
+      });
+      lastSocket?.emit({
+        v: 1,
+        type: 'peer.screenshare',
+        id: 'e2',
+        ts: 'now',
+        huddleId: 'huddle:1',
+        payload: { userEmail: 'bob@acme.com', on: true },
+      });
+    });
+    await waitFor(() =>
+      expect(screen.getAllByLabelText('Bob is presenting').length).toBeGreaterThan(0),
+    );
+  });
+
   it('a DM huddle never builds a mediasoup Device (P2P path preserved)', async () => {
     render(<HuddleDock myEmail="alice@acme.com" ticket={ticket} onClose={() => {}} />);
     await flush();
@@ -587,6 +717,93 @@ describe('HuddleDock + use-huddle — channel (SFU)', () => {
     await waitFor(() => expect(lastSocket?.sent.some((m) => m.type === 'mute')).toBe(true));
     fireEvent.click(await screen.findByRole('button', { name: 'Turn camera off' }));
     await waitFor(() => expect(lastSocket?.sent.some((m) => m.type === 'video')).toBe(true));
+  });
+
+  it('screen share (channel): produces a separate screen producer (appData source:screen) + relays (M3)', async () => {
+    AUTO_SFU = true;
+    render(<HuddleDock myEmail="sam@acme.com" ticket={channelTicket} onClose={() => {}} />);
+    await flush();
+    await flush();
+    // Wait until the cam + mic producers are up so the send transport is ready for a 3rd producer.
+    await waitFor(() => {
+      const kinds =
+        lastSocket?.sent
+          .filter((m) => m.type === 'produce')
+          .map((m) => (m.payload as { kind: string }).kind) ?? [];
+      expect(kinds).toContain('video');
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Share your screen' }));
+    await waitFor(() => expect(getDisplayMedia).toHaveBeenCalledTimes(1));
+    // A SEPARATE screen producer is produced over the send transport with appData.source === 'screen'.
+    const send = lastDevice?.transports.find((t) => t.direction === 'send');
+    await waitFor(() =>
+      expect(
+        send?.producedTracks.some((p) => (p.appData as { source?: string })?.source === 'screen'),
+      ).toBe(true),
+    );
+    // And the sharing intent relayed to the room.
+    await waitFor(() => {
+      const s = lastSocket?.sent.find((m) => m.type === 'screenshare');
+      expect((s?.payload as { on: boolean }).on).toBe(true);
+    });
+
+    // Stopping closes the screen producer (native stop bar via the track's `ended` event).
+    const screenTrack = lastScreenStream?.video;
+    act(() => screenTrack?.fireEnded());
+    await waitFor(() => {
+      const offFrame = lastSocket?.sent.filter((m) => m.type === 'screenshare').pop();
+      expect((offFrame?.payload as { on: boolean }).on).toBe(false);
+    });
+    expect(screenTrack?.stop).toHaveBeenCalled();
+  });
+
+  it('routes a remote screen producer to the presenting tile (appData source:screen) (M3)', async () => {
+    AUTO_SFU = true;
+    render(<HuddleDock myEmail="sam@acme.com" ticket={channelTicket} onClose={() => {}} />);
+    await flush();
+    await flush();
+    await waitFor(() => expect(lastDevice?.loaded).toBe(true));
+    // Bob is in the room (roster) so a presenting tile can be attributed to him.
+    act(() => {
+      lastSocket?.emit({
+        v: 1,
+        type: 'peer.joined',
+        id: 'pj1',
+        ts: 'now',
+        huddleId: 'huddle:1',
+        payload: { userEmail: 'bob@acme.com' },
+      });
+    });
+    // A peer's SCREEN producer arrives; the consume reply echoes appData.source:'screen', so the hook
+    // routes it to the large presenting tile + shows the presenting layout for that peer.
+    act(() => {
+      lastSocket?.emit({
+        v: 1,
+        type: 'peer.screenshare',
+        id: 'ps1',
+        ts: 'now',
+        huddleId: 'huddle:1',
+        payload: { userEmail: 'bob@acme.com', on: true },
+      });
+      lastSocket?.emit({
+        v: 1,
+        type: 'newProducer',
+        id: 'np-screen',
+        ts: 'now',
+        huddleId: 'huddle:1',
+        payload: {
+          producerId: 'prod-screen',
+          userEmail: 'bob@acme.com',
+          kind: 'video',
+          appData: { source: 'screen' },
+        },
+      });
+    });
+    await waitFor(() => expect(lastSocket?.sent.some((m) => m.type === 'consume')).toBe(true));
+    // The presenting tile labels the remote presenter's screen.
+    await waitFor(() =>
+      expect(screen.getByLabelText("Bob's screen presentation")).toBeInTheDocument(),
+    );
   });
 
   it('teardown on leave closes transports + producers and calls onClose', async () => {

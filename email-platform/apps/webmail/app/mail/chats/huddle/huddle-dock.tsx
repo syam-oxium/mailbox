@@ -5,6 +5,7 @@ import { cn } from '@email-platform/ui';
 import { Headphones, Loader2 } from 'lucide-react';
 import { useHuddle, type HuddleParticipantView } from './use-huddle';
 import { ParticipantTile } from './participant-tile';
+import { ScreenTile } from './screen-tile';
 import { HuddleControls } from './huddle-controls';
 import type { HuddleTicket } from './actions';
 
@@ -52,8 +53,12 @@ export function HuddleDock({ myEmail, ticket, onClose }: HuddleDockProps) {
     speaking,
     localStream,
     remoteStreams,
+    screensharing,
+    localScreenStream,
+    remoteScreenStreams,
     toggleMute,
     toggleVideo,
+    toggleScreenshare,
     leave,
   } = useHuddle({ myEmail, ticket });
 
@@ -71,32 +76,70 @@ export function HuddleDock({ myEmail, ticket, onClose }: HuddleDockProps) {
     [localStream, remoteStreams],
   );
 
+  /** The shared-screen stream for a presenter: the local capture for self, a remote screen for a peer. */
+  const screenFor = useCallback(
+    (p: HuddleParticipantView): MediaStream | null =>
+      p.isSelf ? localScreenStream : (remoteScreenStreams.get(p.email) ?? null),
+    [localScreenStream, remoteScreenStreams],
+  );
+
   if (!ticket) return null;
 
   const connecting = status === 'connecting';
   const failed = status === 'failed';
+  // Presenting (M3): the FIRST participant whose screen stream is live drives the large presenting tile
+  // and demotes the participant tiles to a filmstrip. Falls back to the M2 grid when nobody is sharing.
+  const presenter = participants.find((p) => p.screensharing && screenFor(p) != null) ?? null;
   // Video-first (Slack) once anyone's camera is on: show the responsive tile GRID. When everyone is
   // audio-only the M0 compact strip layout is preserved unchanged.
   const anyVideo = participants.some((p) => p.video && streamFor(p) != null);
 
   return (
     <div aria-label="Huddle" className="border-b border-border bg-accent/40">
-      {anyVideo && (
-        <div className="grid grid-cols-2 gap-2 px-4 pt-3 md:px-6">
-          {participants.map((p) => (
-            <div
-              key={p.email}
-              className="flex aspect-video items-center justify-center overflow-hidden rounded-xl bg-background/60 p-1 ring-1 ring-border"
-            >
-              <ParticipantTile
-                participant={p}
-                speaking={p.email === selfEmail && speaking}
-                stream={streamFor(p)}
-                fill
-              />
-            </div>
-          ))}
+      {presenter ? (
+        // Presenting layout (M3): one LARGE screen tile with the participants demoted to a filmstrip.
+        <div className="flex flex-col gap-2 px-4 pt-3 md:px-6">
+          <div className="flex h-64 min-h-0">
+            <ScreenTile
+              presenterEmail={presenter.email}
+              isSelf={presenter.email === selfEmail}
+              stream={screenFor(presenter)}
+            />
+          </div>
+          <div className="flex items-center gap-2 overflow-x-auto scrollbar-soft pb-1">
+            {participants.map((p) => (
+              <div
+                key={p.email}
+                className="flex aspect-video w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-background/60 p-1 ring-1 ring-border"
+              >
+                <ParticipantTile
+                  participant={p}
+                  speaking={p.email === selfEmail && speaking}
+                  stream={streamFor(p)}
+                  fill
+                />
+              </div>
+            ))}
+          </div>
         </div>
+      ) : (
+        anyVideo && (
+          <div className="grid grid-cols-2 gap-2 px-4 pt-3 md:px-6">
+            {participants.map((p) => (
+              <div
+                key={p.email}
+                className="flex aspect-video items-center justify-center overflow-hidden rounded-xl bg-background/60 p-1 ring-1 ring-border"
+              >
+                <ParticipantTile
+                  participant={p}
+                  speaking={p.email === selfEmail && speaking}
+                  stream={streamFor(p)}
+                  fill
+                />
+              </div>
+            ))}
+          </div>
+        )
       )}
 
       <div className="flex items-center gap-3 px-4 py-2 md:px-6">
@@ -120,9 +163,10 @@ export function HuddleDock({ myEmail, ticket, onClose }: HuddleDockProps) {
           </p>
         </div>
 
-        {/* The M0 audio-only strip: small avatar tiles. When any camera is on the video GRID above
-            takes over instead, so tiles are never rendered twice. A spacer keeps the controls right. */}
-        {anyVideo ? (
+        {/* The M0 audio-only strip: small avatar tiles. When any camera is on (the video GRID) or
+            someone is presenting (the M3 filmstrip) the tiles render above instead, so they are never
+            drawn twice. A spacer keeps the controls right. */}
+        {anyVideo || presenter ? (
           <div className="min-w-0 flex-1" />
         ) : (
           <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-soft">
@@ -143,6 +187,8 @@ export function HuddleDock({ myEmail, ticket, onClose }: HuddleDockProps) {
           videoOn={videoOn}
           videoAvailable={videoAvailable}
           onToggleVideo={toggleVideo}
+          screensharing={screensharing}
+          onToggleScreenshare={toggleScreenshare}
           onLeave={leaveAndClose}
         />
       </div>

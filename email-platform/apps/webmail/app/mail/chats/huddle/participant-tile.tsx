@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { Avatar, AvatarFallback, cn } from '@email-platform/ui';
-import { MicOff, VideoOff } from 'lucide-react';
+import { MicOff, MonitorUp, VideoOff } from 'lucide-react';
 import { avatarClass, displayName, initials } from '@app/lib/ui-helpers';
 import type { HuddleParticipantView } from './use-huddle';
 
@@ -120,6 +120,14 @@ export function ParticipantTile({
             aria-label={`${name} has their camera off`}
           >
             <VideoOff className="size-2.5" aria-hidden="true" />
+          </span>
+        )}
+        {participant.screensharing && (
+          <span
+            className="absolute -right-0.5 -top-0.5 flex size-4 items-center justify-center rounded-full bg-background text-primary ring-1 ring-border"
+            aria-label={`${name} is presenting`}
+          >
+            <MonitorUp className="size-2.5" aria-hidden="true" />
           </span>
         )}
       </span>

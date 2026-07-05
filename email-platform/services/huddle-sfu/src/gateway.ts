@@ -24,6 +24,7 @@ import {
   peerJoinedEvent,
   peerLeftEvent,
   peerMutedEvent,
+  peerScreenshareEvent,
   peerVideoEvent,
   producerClosedEvent,
   welcomeEvent,
@@ -167,6 +168,8 @@ export class HuddleGateway {
         return this.onMute(ws, state, env);
       case 'video':
         return this.onVideo(ws, state, env);
+      case 'screenshare':
+        return this.onScreenshare(ws, state, env);
       case 'getRouterRtpCapabilities':
         return this.onGetRouterRtpCapabilities(ws, state, env);
       case 'createWebRtcTransport':
@@ -326,6 +329,34 @@ export class HuddleGateway {
     this.broadcast(
       state.huddleId,
       peerVideoEvent(this.meta(), state.huddleId, state.ticket.userEmail, on),
+    );
+  }
+
+  /**
+   * `screenshare` (M3): update state via `setScreenshare`, then broadcast `peer.screenshare` to the
+   * room — the exact mirror of `onVideo`/`peer.video`. The screen media itself rides the P2P
+   * `replaceTrack` (DM) or a separate SFU producer with `appData.source = 'screen'` (channel); this
+   * only relays the on/off intent so each peer's dock can pivot to the presenting layout.
+   */
+  private async onScreenshare(
+    ws: WebSocket,
+    state: ConnState,
+    env: HuddleSignalEnvelope,
+  ): Promise<void> {
+    if (!state.huddleId) return;
+    const on = screenshareOnFromPayload(env.payload);
+    try {
+      await this.service.setScreenshare(state.huddleId, state.ticket.userEmail, on);
+    } catch (err) {
+      this.sendEnvelope(
+        ws,
+        errorEvent(this.meta(), 'SCREENSHARE_FAILED', errorMessage(err), state.huddleId),
+      );
+      return;
+    }
+    this.broadcast(
+      state.huddleId,
+      peerScreenshareEvent(this.meta(), state.huddleId, state.ticket.userEmail, on),
     );
   }
 
@@ -603,6 +634,18 @@ function videoOnFromPayload(payload: unknown): boolean {
     return (payload as { on: boolean }).on;
   }
   return true;
+}
+
+/** Read the boolean `on` flag from a `screenshare` payload (defaults to `false` — the safe intent). */
+function screenshareOnFromPayload(payload: unknown): boolean {
+  if (
+    payload &&
+    typeof payload === 'object' &&
+    typeof (payload as { on?: unknown }).on === 'boolean'
+  ) {
+    return (payload as { on: boolean }).on;
+  }
+  return false;
 }
 
 /** Best-effort human message from an unknown thrown value. */

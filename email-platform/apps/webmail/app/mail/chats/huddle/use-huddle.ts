@@ -10,11 +10,12 @@ import type {
   PeerLeftPayload,
   PeerMutedPayload,
   PeerVideoPayload,
+  PeerScreensharePayload,
   SdpPayload,
   IcePayload,
 } from '@email-platform/huddle';
 import type { HuddleTicket } from './actions';
-import { createSfuSession, type SfuSession } from './use-sfu-transport';
+import { createSfuSession, type SfuSession, type SfuSource } from './use-sfu-transport';
 
 /**
  * `use-huddle` — the huddle media engine (huddle plan §5.4, §6, §7). It branches on the huddle KIND
@@ -58,6 +59,12 @@ export interface HuddleParticipantView {
    * tile renders a `<video>` (paired with the participant's stream) or the avatar-on-gradient.
    */
   video: boolean;
+  /**
+   * True when this participant is presenting their screen (M3). For self it tracks the local
+   * `screensharing` toggle; for a peer it tracks the last `peer.screenshare` broadcast. Drives the
+   * presenting badge on the tile and the dock's pivot to the large-presenting-tile layout.
+   */
+  screensharing: boolean;
   /** True for the signed-in user's own tile so the UI can label/style it. */
   isSelf: boolean;
 }
@@ -84,9 +91,22 @@ export interface UseHuddleResult {
   localStream: MediaStream | null;
   /** Remote peers' streams keyed by normalized `userEmail` — for the peer video tiles. */
   remoteStreams: Map<string, MediaStream>;
+  /** True while THIS user is presenting their screen (M3). */
+  screensharing: boolean;
+  /** The local screen-capture `MediaStream` (or null when not presenting) — for the self presenting tile. */
+  localScreenStream: MediaStream | null;
+  /** Remote peers' SCREEN streams keyed by normalized `userEmail` (M3) — for the presenting tile. */
+  remoteScreenStreams: Map<string, MediaStream>;
   toggleMute: () => void;
   /** Flip the local camera track on/off (no renegotiation) + relay the state to the peer. No-op if unavailable. */
   toggleVideo: () => void;
+  /**
+   * Start/stop presenting the local screen (M3). On enable it calls `getDisplayMedia`; for a DM it
+   * swaps the outgoing camera sender's track for the screen track (`replaceTrack`, no renegotiation),
+   * for a channel it produces a separate screen producer. Stopping (or the browser's native "Stop
+   * sharing") restores the camera and relays `screenshare{on:false}`.
+   */
+  toggleScreenshare: () => void;
   /** Leave the call: stop tracks, close the peer connection + socket, settle `status` to 'left'. */
   leave: () => void;
 }
@@ -112,6 +132,9 @@ const AV_CONSTRAINTS: MediaStreamConstraints = {
 /** Fallback when the camera is absent/denied: retry audio-only so the huddle never crashes. */
 const AUDIO_CONSTRAINTS: MediaStreamConstraints = { audio: AUDIO_ONLY };
 
+/** M3 getDisplayMedia constraints — video only; the browser owns the surface picker + native stop bar. */
+const SCREEN_CONSTRAINTS: DisplayMediaStreamOptions = { video: true };
+
 /** Lowercase compare so the initiator tie-break is stable regardless of address casing. */
 function isInitiator(myEmail: string, peerEmail: string): boolean {
   return myEmail.trim().toLowerCase() < peerEmail.trim().toLowerCase();
@@ -129,15 +152,32 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
   const [videoOn, setVideoOn] = useState(true);
   const [videoAvailable, setVideoAvailable] = useState(true);
   const [speaking, setSpeaking] = useState(false);
+  const [screensharing, setScreensharing] = useState(false);
   // The local + remote streams are state (not refs) so the tiles re-render when they attach/detach.
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStreams, setRemoteStreams] = useState<Map<string, MediaStream>>(() => new Map());
+  // The local screen-capture stream + each peer's remote screen stream (M3) — separate from the
+  // camera streams above so a shared screen is its OWN large presenting tile in the dock.
+  const [localScreenStream, setLocalScreenStream] = useState<MediaStream | null>(null);
+  const [remoteScreenStreams, setRemoteScreenStreams] = useState<Map<string, MediaStream>>(
+    () => new Map(),
+  );
 
   // All browser handles live in refs so the single connect effect owns their whole lifecycle without
   // re-running on every state change (a re-negotiation must never be triggered by a mute toggle).
   const wsRef = useRef<WebSocket | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  // The active screen-capture stream while presenting (M3); null when not sharing. Kept in a ref so the
+  // stable `toggleScreenshare` + the native "Stop sharing" handler own its whole lifecycle.
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  // True while THIS call is live (set when the connect effect starts, cleared at the top of teardown).
+  // The screen-share picker is modal and can sit open for seconds; after its await resolves we check
+  // this so a capture started after the user already left is stopped instead of leaking indefinitely.
+  const liveRef = useRef(false);
+  // True for a CHANNEL huddle (mirrors the effect's `isChannel`), so the stable screenshare toggle
+  // picks the SFU producer path vs the DM `replaceTrack` path without capturing the effect closure.
+  const isChannelRef = useRef(false);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const speakingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -176,6 +216,7 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
 
   /** Tear down every browser handle exactly once. Safe to call from unmount, leave, and error paths. */
   const teardown = useCallback(() => {
+    liveRef.current = false;
     if (speakingTimerRef.current) {
       clearInterval(speakingTimerRef.current);
       speakingTimerRef.current = null;
@@ -186,6 +227,12 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
     // the local tracks it was publishing. A DM huddle never built one, so this is a no-op there.
     sfuRef.current?.close();
     sfuRef.current = null;
+    // Stop the screen capture (M3) BEFORE the mic/cam so its tracks release the surface promptly.
+    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+    screenStreamRef.current = null;
+    setScreensharing(false);
+    setLocalScreenStream(null);
+    setRemoteScreenStreams(new Map());
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
     localStreamRef.current = null;
     setLocalStream(null);
@@ -257,15 +304,107 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
     });
   }, [send]);
 
+  /**
+   * Stop presenting (M3): restore the DM camera sender / close the SFU screen producer, stop the
+   * screen tracks, clear the presenting state, and relay `screenshare{on:false}`. Idempotent — safe to
+   * call from the toggle, the track's native `ended` event, and teardown. Reads only refs so it stays
+   * a stable callback that never re-creates (and never re-triggers the connect effect).
+   */
+  const stopScreenshare = useCallback(() => {
+    const screen = screenStreamRef.current;
+    if (!screen) return;
+    screenStreamRef.current = null;
+    if (isChannelRef.current) {
+      // Channel: close the separate screen producer so `producerClosed` fans out to the room.
+      sfuRef.current?.stopScreenShare();
+    } else {
+      // DM: swap the outgoing video sender back to the camera track (null when audio-only) — the peer
+      // then sees the camera again (or an empty video tile), with NO renegotiation.
+      const sender = pcRef.current
+        ?.getSenders()
+        .find((s) => s.track?.kind === 'video' || s.track === null);
+      const cameraTrack = localStreamRef.current?.getVideoTracks()[0] ?? null;
+      void sender?.replaceTrack(cameraTrack).catch(() => {});
+    }
+    screen.getTracks().forEach((t) => t.stop());
+    setLocalScreenStream(null);
+    setScreensharing(false);
+    send('screenshare', { on: false });
+    setParticipants((rows) => rows.map((r) => (r.isSelf ? { ...r, screensharing: false } : r)));
+  }, [send]);
+
+  const toggleScreenshare = useCallback(() => {
+    // Already presenting → stop (mirror of the native "Stop sharing" path).
+    if (screenStreamRef.current) {
+      stopScreenshare();
+      return;
+    }
+    void (async () => {
+      let screen: MediaStream;
+      try {
+        screen = await navigator.mediaDevices.getDisplayMedia(SCREEN_CONSTRAINTS);
+      } catch {
+        // User dismissed the picker or the capture failed — stay put, never crash the huddle.
+        return;
+      }
+      const screenTrack = screen.getVideoTracks()[0];
+      if (!screenTrack) {
+        screen.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      // The picker is modal and may have sat open while the user LEFT the call; if the call is no longer
+      // live, stop the just-captured screen and bail — otherwise it keeps capturing with nothing left to
+      // stop it (the privacy leak). Checked BEFORE we wire anything up.
+      if (!liveRef.current) {
+        screen.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      if (isChannelRef.current) {
+        // Channel: produce a SEPARATE screen producer (its own presenting tile), distinct from the cam.
+        screenStreamRef.current = screen;
+        screenTrack.addEventListener('ended', () => stopScreenshare());
+        try {
+          await sfuRef.current?.startScreenShare(screenTrack);
+        } catch {
+          screen.getTracks().forEach((t) => t.stop());
+          screenStreamRef.current = null;
+          return;
+        }
+      } else {
+        // DM: swap the outgoing camera sender's track for the screen track — the peer sees the screen in
+        // the existing video tile, with NO renegotiation (§ M3 replaceTrack path). If the DM fell back to
+        // audio-only there is NO video sender to swap onto, so we can't actually send the screen — bail
+        // rather than flash a misleading "presenting" badge to a peer who'd receive nothing.
+        const sender = pcRef.current
+          ?.getSenders()
+          .find((s) => s.track?.kind === 'video' || s.track === null);
+        if (!sender) {
+          screen.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        screenStreamRef.current = screen;
+        screenTrack.addEventListener('ended', () => stopScreenshare());
+        void sender.replaceTrack(screenTrack).catch(() => {});
+      }
+      setLocalScreenStream(screen);
+      setScreensharing(true);
+      send('screenshare', { on: true });
+      setParticipants((rows) => rows.map((r) => (r.isSelf ? { ...r, screensharing: true } : r)));
+    })();
+  }, [send, stopScreenshare]);
+
   // The one connect effect: runs when a ticket arrives, tears everything down when it changes/unmounts.
   useEffect(() => {
     if (!ticket) return;
     let cancelled = false;
+    liveRef.current = true;
     setStatus('connecting');
 
     // The media path is fixed at join by the huddle KIND (§6): a DM keeps the P2P `RTCPeerConnection`;
     // a channel runs through the mediasoup SFU. There is NO mid-call upgrade.
     const isChannel = ticket.kind === 'channel';
+    // Mirror the kind into a ref so the stable screenshare toggle picks the SFU vs DM path (M3).
+    isChannelRef.current = isChannel;
 
     /**
      * Attach a freshly-consumed remote SFU track to its peer's `MediaStream` (mic + cam accumulate into
@@ -275,8 +414,22 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
     const attachRemoteSfuTrack = (
       userEmail: string,
       _kind: HuddleMediaKind,
+      source: SfuSource,
       track: MediaStreamTrack,
     ): void => {
+      // A remote screen track (M3) accumulates into a SEPARATE per-peer stream so it renders as the
+      // large presenting tile, distinct from that peer's camera stream. mic/cam use the shared stream.
+      if (source === 'screen') {
+        setRemoteScreenStreams((prev) => {
+          const next = new Map(prev);
+          const stream = next.get(userEmail) ?? new MediaStream();
+          for (const t of stream.getVideoTracks()) stream.removeTrack(t);
+          stream.addTrack(track);
+          next.set(userEmail, stream);
+          return next;
+        });
+        return;
+      }
       setRemoteStreams((prev) => {
         const next = new Map(prev);
         const existing = next.get(userEmail);
@@ -322,8 +475,23 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
       });
     };
 
-    /** A remote SFU producer closed: drop that kind's track from the peer's stream. */
-    const dropRemoteSfuTrack = (userEmail: string, kind: HuddleMediaKind): void => {
+    /** A remote SFU producer closed: drop that kind's track from the peer's stream (M3: or the screen). */
+    const dropRemoteSfuTrack = (
+      userEmail: string,
+      kind: HuddleMediaKind,
+      source: SfuSource,
+    ): void => {
+      // A closed screen producer (native "Stop sharing" / stop toggle) empties the peer's screen stream
+      // so the dock drops the presenting tile. `peer.screenshare{on:false}` clears the badge in parallel.
+      if (source === 'screen') {
+        setRemoteScreenStreams((prev) => {
+          if (!prev.has(userEmail)) return prev;
+          const next = new Map(prev);
+          next.delete(userEmail);
+          return next;
+        });
+        return;
+      }
       setRemoteStreams((prev) => {
         const stream = prev.get(userEmail);
         if (!stream) return prev;
@@ -453,7 +621,10 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
       setParticipants((rows) => {
         if (rows.some((r) => r.email === key)) return rows;
         const video = isSelf ? videoAvailableRef.current : true;
-        return [...rows, { email: key, isSelf, muted: isSelf ? false : remoteMuted, video }];
+        return [
+          ...rows,
+          { email: key, isSelf, muted: isSelf ? false : remoteMuted, video, screensharing: false },
+        ];
       });
     };
 
@@ -500,6 +671,13 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
             next.delete(key);
             return next;
           });
+          // Drop any presenting tile that peer was showing (M3).
+          setRemoteScreenStreams((prev) => {
+            if (!prev.has(key)) return prev;
+            const next = new Map(prev);
+            next.delete(key);
+            return next;
+          });
           break;
         }
         case 'peer.muted': {
@@ -515,6 +693,14 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
           const key = p.userEmail.trim().toLowerCase();
           setParticipants((rows) =>
             rows.map((r) => (r.email === key && !r.isSelf ? { ...r, video: p.on } : r)),
+          );
+          break;
+        }
+        case 'peer.screenshare': {
+          const p = env.payload as PeerScreensharePayload;
+          const key = p.userEmail.trim().toLowerCase();
+          setParticipants((rows) =>
+            rows.map((r) => (r.email === key && !r.isSelf ? { ...r, screensharing: p.on } : r)),
           );
           break;
         }
@@ -637,8 +823,12 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
     speaking,
     localStream,
     remoteStreams,
+    screensharing,
+    localScreenStream,
+    remoteScreenStreams,
     toggleMute,
     toggleVideo,
+    toggleScreenshare,
     leave,
   };
 }
