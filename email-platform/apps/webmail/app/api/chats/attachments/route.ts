@@ -16,6 +16,10 @@ export const dynamic = 'force-dynamic';
  * rebuilds the attachment from the verified claims. This is the airtight confused-deputy fix.
  */
 
+/** Hard ceiling on the whole multipart body: the largest per-category cap (25 MB) + slack for the
+ * multipart boundaries and the `conversationId` field. Enforced up front from Content-Length. */
+const MAX_UPLOAD_BODY_BYTES = 26 * 1024 * 1024;
+
 const json = (body: unknown, status: number): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -24,6 +28,15 @@ export async function POST(request: Request): Promise<Response> {
 
   const actor = getActor();
   if (!actor) return json({ error: 'Unauthenticated' }, 401);
+
+  // Reject an over-large body BEFORE `formData()` buffers the whole request into this process's memory
+  // (a memory-exhaustion DoS otherwise: the per-category cap below runs only post-buffer). Content-Length
+  // can be omitted/spoofed on a chunked body, so the post-buffer cap stays authoritative — this cheaply
+  // stops the obvious attack. A Caddy `request_body max_size` is the network-level belt-and-suspenders.
+  const declaredLength = Number(request.headers.get('content-length') ?? '');
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_UPLOAD_BODY_BYTES) {
+    return json({ error: 'File too large' }, 413);
+  }
 
   let form: FormData;
   try {

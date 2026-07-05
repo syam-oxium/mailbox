@@ -87,6 +87,10 @@ export async function GET(
   const message = await platform.chat.getMessageForViewer(messageId, actor.email);
   if (!message) return notFound();
 
+  // A soft-deleted message revokes access to its attachment bytes: the UI already hides them, and this
+  // stops anyone who captured the opaque serve URL from continuing to read the blob after deletion.
+  if (message.deletedAt) return notFound();
+
   const meta = message.attachments?.find((a) => a.id === attachmentId);
   if (!meta || !meta.storageKey) return notFound();
 

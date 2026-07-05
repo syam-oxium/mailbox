@@ -270,6 +270,25 @@ export function normalizeMessage(raw: ChatMessage): ChatMessage {
   };
 }
 
+/**
+ * Project a message for the realtime WIRE: drop each attachment's server-only `storageKey` so the blob
+ * key NEVER reaches a client. The confused-deputy fix rests on the key staying server-side; the HTTP /
+ * server-rendered paths already omit it (via their view-model mappers), and this closes the realtime
+ * (SSE) path to match. Everything else — including the per-attachment `id` the client uses to build the
+ * serve URL — is preserved. Pure + immutable: a new message with a new attachment array of new objects.
+ */
+export function stripAttachmentKeys(message: ChatMessage): ChatMessage {
+  if (!message.attachments || message.attachments.length === 0) return message;
+  return {
+    ...message,
+    attachments: message.attachments.map((a) => {
+      const wire: Attachment = { ...a };
+      delete wire.storageKey;
+      return wire;
+    }),
+  };
+}
+
 /** A single roster entry for mention resolution: an email plus an optional short handle. */
 export interface RosterEntry {
   email: string;

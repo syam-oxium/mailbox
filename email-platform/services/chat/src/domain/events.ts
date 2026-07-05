@@ -4,7 +4,7 @@
  * payload shape and can dedupe by `id`. The domain stays pure: envelope ids and timestamps are
  * injected by the application, exactly like message ids.
  */
-import type { Conversation, ChatMessage } from './conversation';
+import { stripAttachmentKeys, type Conversation, type ChatMessage } from './conversation';
 
 /**
  * The server→client event types. Phase 1 delivers the durable message/reaction/conversation events;
@@ -84,32 +84,43 @@ function envelope<T>(
   };
 }
 
+// Every message-bearing event scrubs the server-only `storageKey` from attachments before it goes on the
+// realtime wire — the key must never reach a client (see `stripAttachmentKeys`). The `conversationId`
+// scope is read before scrubbing (it is unaffected).
 export function messageCreatedEvent(
   meta: EnvelopeMeta,
   message: ChatMessage,
 ): ChatEventEnvelope<MessageCreatedPayload> {
-  return envelope('message.created', meta, message.conversationId, { message });
+  return envelope('message.created', meta, message.conversationId, {
+    message: stripAttachmentKeys(message),
+  });
 }
 
 export function messageUpdatedEvent(
   meta: EnvelopeMeta,
   message: ChatMessage,
 ): ChatEventEnvelope<MessageUpdatedPayload> {
-  return envelope('message.updated', meta, message.conversationId, { message });
+  return envelope('message.updated', meta, message.conversationId, {
+    message: stripAttachmentKeys(message),
+  });
 }
 
 export function messageDeletedEvent(
   meta: EnvelopeMeta,
   message: ChatMessage,
 ): ChatEventEnvelope<MessageDeletedPayload> {
-  return envelope('message.deleted', meta, message.conversationId, { message });
+  return envelope('message.deleted', meta, message.conversationId, {
+    message: stripAttachmentKeys(message),
+  });
 }
 
 export function reactionUpdatedEvent(
   meta: EnvelopeMeta,
   message: ChatMessage,
 ): ChatEventEnvelope<ReactionUpdatedPayload> {
-  return envelope('reaction.updated', meta, message.conversationId, { message });
+  return envelope('reaction.updated', meta, message.conversationId, {
+    message: stripAttachmentKeys(message),
+  });
 }
 
 export function conversationUpdatedEvent(

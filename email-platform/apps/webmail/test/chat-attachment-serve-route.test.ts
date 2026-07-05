@@ -57,6 +57,13 @@ describe('GET /api/chats/attachments/[messageId]/[attachmentId]', () => {
     expect(blobGet).toHaveBeenCalledWith('att_x'); // meta.storageKey, not the URL param
   });
 
+  it('404 for a soft-deleted message — attachment access is revoked, blob never read', async () => {
+    getMessageForViewer.mockResolvedValue({ ...msg(), deletedAt: '2026-01-01T00:00:00.000Z' });
+    const res = await call();
+    expect(res.status).toBe(404);
+    expect(blobGet).not.toHaveBeenCalled();
+  });
+
   it('serves a PNG inline with the hardened headers', async () => {
     getMessageForViewer.mockResolvedValue(msg());
     const res = await call();

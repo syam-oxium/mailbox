@@ -287,6 +287,32 @@ describe('chat / domain back-compat + helpers (Phase 0)', () => {
     expect(await service.getMessageForViewer('msg_nope', 'a@acme.com')).toBeNull(); // missing
   });
 
+  it('realtime message events strip the server-only storageKey (never leaked to the wire)', async () => {
+    const { service } = createChat({ realtime: new InProcessChatRealtime() });
+    const received: ChatEventEnvelope[] = [];
+    service.subscribe((e) => received.push(e));
+    const chan = await service.createChannel('files', 'me@acme.com');
+    await service.sendMessage(chan.id, 'me@acme.com', '', {
+      attachments: [
+        {
+          id: 'att_a',
+          filename: 'p.png',
+          contentType: 'image/png',
+          size: 3,
+          storageKey: 'att_secret',
+          kind: 'image',
+        },
+      ],
+    });
+    const created = received.find((e) => e.type === 'message.created') as ChatEventEnvelope<{
+      message: ChatMessage;
+    }>;
+    const att = created.payload.message.attachments?.[0];
+    expect(att?.id).toBe('att_a'); // the id (used to build the serve URL) is preserved
+    expect(att?.storageKey).toBeUndefined(); // the blob key is NEVER on the wire
+    expect(JSON.stringify(created)).not.toContain('att_secret'); // no trace anywhere in the envelope
+  });
+
   it('isPublic/isMember/canSee matrix incl legacy public, explicit private', () => {
     const legacyPublic: Conversation = {
       id: 'c:leg',
