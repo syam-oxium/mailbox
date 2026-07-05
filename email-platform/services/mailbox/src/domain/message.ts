@@ -49,13 +49,44 @@ export function normalizeSubject(subject: string): string {
 }
 
 /**
- * Determine the thread id for a new message: follow References/In-Reply-To to an existing message,
- * else group by normalized subject within recent history, else start a new thread (Doc-1
- * SYS-MBX-004 conversation threading).
+ * The correspondents of a message from the mailbox owner's point of view: every participant
+ * (sender + recipients) EXCEPT the owner. Two messages belong to the same conversation only when
+ * they share a correspondent — the owner is on every message, so it can't distinguish threads.
+ */
+function correspondents(msg: { from: string; to: string[] }, owner: string): Set<string> {
+  const ownerAddr = owner.trim().toLowerCase();
+  const people = new Set<string>();
+  for (const addr of [msg.from, ...msg.to]) {
+    const normalized = addr.trim().toLowerCase();
+    if (normalized && normalized !== ownerAddr) people.add(normalized);
+  }
+  return people;
+}
+
+function overlaps(a: Set<string>, b: Set<string>): boolean {
+  for (const x of a) if (b.has(x)) return true;
+  return false;
+}
+
+/**
+ * Determine the thread id for a new message (Doc-1 SYS-MBX-004 conversation threading):
+ *   1. Follow References/In-Reply-To to an existing message — the authoritative signal.
+ *   2. Else fall back to a normalized-subject match, but ONLY within the same conversation: the
+ *      correspondents (participants other than the mailbox owner) must overlap. Without this scope,
+ *      two unrelated messages that merely share a subject (e.g. separate "Meeting" mails from
+ *      different people) collapse into one thread — the reported "shows under the wrong thread" bug.
+ *   3. Else start a new thread rooted at this message's id.
  */
 export function resolveThreadId(
-  msg: { messageIdHeader: string; references: string[]; subject: string },
+  msg: {
+    messageIdHeader: string;
+    references: string[];
+    subject: string;
+    from: string;
+    to: string[];
+  },
   existing: StoredMessage[],
+  owner: string,
 ): string {
   for (const ref of msg.references) {
     const match = existing.find((m) => m.messageIdHeader === ref);
@@ -63,7 +94,10 @@ export function resolveThreadId(
   }
   const subj = normalizeSubject(msg.subject);
   if (subj) {
-    const match = existing.find((m) => normalizeSubject(m.subject) === subj);
+    const people = correspondents(msg, owner);
+    const match = existing.find(
+      (m) => normalizeSubject(m.subject) === subj && overlaps(people, correspondents(m, owner)),
+    );
     if (match) return match.threadId;
   }
   return msg.messageIdHeader;

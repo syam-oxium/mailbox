@@ -41,6 +41,8 @@ export interface DeliverableMessage {
   /** HTML body when present, else the plain-text body. */
   body: string;
   messageIdHeader: string;
+  /** Message-IDs this message threads onto (References + In-Reply-To), for conversation grouping. */
+  references: string[];
   attachments: DeliverableAttachment[];
 }
 
@@ -86,6 +88,29 @@ function addresses(field: AddressObject | AddressObject[] | undefined): string[]
 
 function bodyOf(parsed: ParsedMail): string {
   return typeof parsed.html === 'string' ? parsed.html : (parsed.text ?? '');
+}
+
+/** Strip the RFC 5322 angle brackets so stored/compared Message-IDs are canonical (`id@host`). */
+function stripMsgId(id: string): string {
+  return id.trim().replace(/^<|>$/g, '');
+}
+
+/**
+ * Collect the Message-IDs this message threads onto, from the References and In-Reply-To headers.
+ * mailparser hands back a string or string[] for each; we normalize to a de-duplicated,
+ * bracket-free string[] so the mailbox can follow them to an existing conversation (matching our
+ * bracket-free stored Message-IDs) instead of guessing by subject.
+ */
+export function threadingReferences(parsed: ParsedMail): string[] {
+  const refs = new Set<string>();
+  for (const field of [parsed.references, parsed.inReplyTo]) {
+    if (typeof field === 'string') {
+      for (const id of field.split(/\s+/)) if (id) refs.add(stripMsgId(id));
+    } else if (Array.isArray(field)) {
+      for (const id of field) if (id) refs.add(stripMsgId(id));
+    }
+  }
+  return [...refs];
 }
 
 /** Pure mapping from a parsed MIME message to the pipeline's InboundMessage (unit-testable). */
@@ -151,7 +176,8 @@ export async function ingestRaw(
       to: msg.to,
       subject: msg.subject,
       body: msg.body,
-      messageIdHeader: parsed.messageId ?? `${id}@ingest`,
+      messageIdHeader: parsed.messageId ? stripMsgId(parsed.messageId) : `${id}@ingest`,
+      references: threadingReferences(parsed),
       attachments: toDeliverableAttachments(parsed),
     });
   }

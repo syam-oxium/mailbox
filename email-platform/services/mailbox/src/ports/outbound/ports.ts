@@ -53,6 +53,15 @@ export interface OutboundPort {
     bcc?: string[];
     subject: string;
     body: string;
+    /**
+     * RFC 5322 Message-ID for this message (without angle brackets). Set to the mailbox's own stored
+     * `messageIdHeader` so replies from the far side can reference it and thread back correctly.
+     */
+    messageId?: string;
+    /** Message-ID of the message being replied to (In-Reply-To header) — enables conversation threading. */
+    inReplyTo?: string;
+    /** Full References chain this message belongs to (References header). */
+    references?: string[];
     attachments?: OutboundAttachment[];
   }): Promise<void>;
 }

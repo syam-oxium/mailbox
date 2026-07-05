@@ -36,18 +36,30 @@ describe('mailbox / threading (SYS-MBX-004)', () => {
     expect(threads[0]!.messages).toHaveLength(2);
   });
 
-  it('resolveThreadId falls back to subject grouping', () => {
+  it('resolveThreadId falls back to subject grouping for the same correspondent', () => {
     const existing = [
       {
         id: 'x',
         threadId: 't1',
         subject: 'Lunch',
+        from: 'a@x.com',
+        to: ['me@acme.com'],
         messageIdHeader: 'a@x',
         references: [],
       } as never,
     ];
     expect(
-      resolveThreadId({ messageIdHeader: 'b@x', references: [], subject: 'RE: Lunch' }, existing),
+      resolveThreadId(
+        {
+          messageIdHeader: 'b@x',
+          references: [],
+          subject: 'RE: Lunch',
+          from: 'me@acme.com',
+          to: ['a@x.com'],
+        },
+        existing,
+        'me@acme.com',
+      ),
     ).toBe('t1');
   });
 });

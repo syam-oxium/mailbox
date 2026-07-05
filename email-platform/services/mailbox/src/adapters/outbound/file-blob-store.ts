@@ -1,7 +1,16 @@
 import { promises as fs } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve, dirname } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import type { AttachmentBlobStore } from '../../ports/outbound/ports';
+
+/**
+ * The ONLY shape a blob id ever takes: `put` mints `att_<base64url>` and nothing else is a valid key.
+ * Enforcing it at the single filesystem choke point (`path`) makes a `..`/`/`-laced id unable to escape
+ * `dir` — closing the arbitrary-file read (`get`) and delete (`delete`) primitive for EVERY subsystem
+ * that shares this store (mail, editor images, chat). Base64url has no `.`/`/`/`\`, so path traversal is
+ * structurally impossible for any string that matches.
+ */
+const BLOB_ID = /^att_[A-Za-z0-9_-]+$/;
 
 /**
  * Durable, filesystem-backed {@link AttachmentBlobStore} (Doc-1 SYS-MBX-003) for single-server / self-
@@ -18,7 +27,13 @@ export class FileAttachmentBlobStore implements AttachmentBlobStore {
   constructor(private readonly dir: string) {}
 
   private path(id: string): string {
-    return join(this.dir, id);
+    // Hard invariant: refuse any id that is not a minted `att_...` key BEFORE it touches the filesystem.
+    if (!BLOB_ID.test(id)) throw new Error('invalid blob id');
+    const p = join(this.dir, id);
+    // Belt-and-suspenders: even if the regex ever loosened, a resolved path whose parent is not exactly
+    // `dir` (i.e. the id escaped via `..`/separators) is rejected rather than read/deleted.
+    if (dirname(resolve(p)) !== resolve(this.dir)) throw new Error('blob id escapes store dir');
+    return p;
   }
   private metaPath(id: string): string {
     return `${this.path(id)}.json`;
@@ -50,6 +65,8 @@ export class FileAttachmentBlobStore implements AttachmentBlobStore {
   async get(
     id: string,
   ): Promise<{ bytes: Uint8Array; contentType: string; filename: string; size: number } | null> {
+    // A malformed id is simply "not found" — never a thrown 500, never a filesystem touch.
+    if (!BLOB_ID.test(id)) return null;
     try {
       const bytes = await fs.readFile(this.path(id));
       let contentType = 'application/octet-stream';
@@ -72,6 +89,8 @@ export class FileAttachmentBlobStore implements AttachmentBlobStore {
   }
 
   async delete(id: string): Promise<void> {
+    // Ignore a malformed id rather than risk `fs.rm` on an escaped path.
+    if (!BLOB_ID.test(id)) return;
     await fs.rm(this.path(id), { force: true });
     await fs.rm(this.metaPath(id), { force: true });
   }

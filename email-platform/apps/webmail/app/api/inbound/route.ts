@@ -22,6 +22,7 @@ interface InboundPayload {
   subject?: string;
   body?: string;
   messageIdHeader?: string;
+  references?: string[];
   attachments?: InboundAttachmentPayload[];
 }
 
@@ -114,6 +115,9 @@ export async function POST(request: Request): Promise<Response> {
       subject: payload.subject ?? '',
       body: payload.body ?? '',
       messageIdHeader: payload.messageIdHeader ?? `inbound-${Date.now()}@threadmail`,
+      ...(Array.isArray(payload.references) && payload.references.length
+        ? { references: payload.references.filter((r) => typeof r === 'string' && r.trim()) }
+        : {}),
       ...(decoded.attachments.length ? { attachments: decoded.attachments } : {}),
     });
     delivered += 1;

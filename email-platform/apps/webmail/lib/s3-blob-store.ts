@@ -14,6 +14,10 @@ export interface S3BlobStoreConfig {
   prefix?: string;
 }
 
+/** The only valid blob id shape (`put` mints `att_<base64url>`); mirrors the file store's guard so a
+ * malformed id can never build an object key outside the `${prefix}` namespace. */
+const BLOB_ID = /^att_[A-Za-z0-9_-]+$/;
+
 /**
  * S3-backed {@link AttachmentBlobStore} (Doc-1 SYS-MBX-003) so attachment/media bytes are stored
  * durably in a bucket instead of RAM — they survive restarts and don't bloat the box's memory.
@@ -34,6 +38,7 @@ export class S3AttachmentBlobStore implements AttachmentBlobStore {
   }
 
   private key(id: string): string {
+    if (!BLOB_ID.test(id)) throw new Error('invalid blob id');
     return `${this.prefix}${id}`;
   }
 
@@ -55,6 +60,7 @@ export class S3AttachmentBlobStore implements AttachmentBlobStore {
   }
 
   async get(id: string) {
+    if (!BLOB_ID.test(id)) return null;
     try {
       const res = await this.s3.send(
         new GetObjectCommand({ Bucket: this.bucket, Key: this.key(id) }),
@@ -75,6 +81,7 @@ export class S3AttachmentBlobStore implements AttachmentBlobStore {
   }
 
   async delete(id: string) {
+    if (!BLOB_ID.test(id)) return;
     try {
       await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: this.key(id) }));
     } catch (err: unknown) {

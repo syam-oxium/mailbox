@@ -66,4 +66,33 @@ describe('FileAttachmentBlobStore (SYS-MBX-003, durable)', () => {
     got!.bytes[0] = 0; // mutate the returned copy…
     expect((await store.get(id))!.bytes[0]).toBe('hello'.charCodeAt(0)); // …store is unaffected
   });
+
+  // Path-traversal guard: a `..`/separator-laced id must never escape the store dir. Without the
+  // guard, `get`/`delete` over `join(dir, '../secret')` would read/remove an arbitrary file — the
+  // arbitrary-file primitive behind the reverted confused-deputy finding.
+  it('never reads or deletes a file outside the store dir via a traversal id', async () => {
+    const base = tmpDir();
+    const storeDir = join(base, 'blobs');
+    const secretPath = join(base, 'secret.txt');
+    await fs.mkdir(storeDir, { recursive: true });
+    await fs.writeFile(secretPath, 'TOP-SECRET');
+    const store = new FileAttachmentBlobStore(storeDir);
+
+    // Relative-escape ids and separator/dot-laced ids all resolve to "not found", never the secret.
+    for (const evil of [
+      '../secret.txt',
+      'att_/../secret.txt',
+      'att_..%2fsecret',
+      'att_a/b',
+      '..',
+    ]) {
+      expect(await store.get(evil)).toBeNull();
+    }
+    await store.delete('../secret.txt'); // must be a no-op, not an escape-delete
+    expect(await fs.readFile(secretPath, 'utf8')).toBe('TOP-SECRET'); // secret untouched
+
+    // A well-formed minted id still round-trips (the guard only rejects malformed keys).
+    const { id } = await store.put(bytes('ok'), { contentType: 'text/plain', filename: 'ok.txt' });
+    expect((await store.get(id))!.size).toBe(2);
+  });
 });

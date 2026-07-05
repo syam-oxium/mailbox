@@ -101,7 +101,25 @@ describe('ingestRaw (parse → pipeline → conditional delivery)', () => {
     expect(result).toMatchObject({ disposition: 'deliver', delivered: true });
     expect(delivered).toHaveLength(1);
     expect(delivered[0]).toMatchObject({ from: 'ada@partner.com', subject: 'Report' });
-    expect(delivered[0]?.messageIdHeader).toBe('<m1@partner.com>');
+    // Message-IDs are canonicalized bracket-free so they match our stored/threaded ids.
+    expect(delivered[0]?.messageIdHeader).toBe('m1@partner.com');
+  });
+
+  it('propagates References + In-Reply-To (bracket-free) so replies thread', async () => {
+    const REPLY = [
+      'From: Ada <ada@partner.com>',
+      'To: me@acme.com',
+      'Subject: Re: Report',
+      'Message-ID: <m2@partner.com>',
+      'In-Reply-To: <m1@partner.com>',
+      'References: <m0@partner.com> <m1@partner.com>',
+      '',
+      'reply body',
+      '',
+    ].join('\r\n');
+    const { deps, delivered } = fakeDeps('deliver');
+    await ingestRaw(deps, Buffer.from(REPLY), {});
+    expect(delivered[0]?.references).toEqual(['m0@partner.com', 'm1@partner.com']);
   });
 
   it('threads attachment bytes + contentType through to the delivered envelope', async () => {

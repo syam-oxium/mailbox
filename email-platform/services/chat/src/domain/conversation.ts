@@ -62,15 +62,33 @@ export interface Conversation {
 }
 
 /**
- * A file/image attached to a message. `storageKey` points at the shared AttachmentBlobStore (S3 in
- * prod, file locally) — the same store mail uses — so chat never invents its own blob storage.
+ * How an attachment renders (§ chat-attachments-whatsapp-plan A2). A presentational refinement of a
+ * stored blob — a client that doesn't know a variant still renders it as a generic `file`. `image`/
+ * `audio`/`voice` are inferable from `contentType`; `voice` vs `audio` and `event` (a stored `.ics`)
+ * are the only hints a renderer can't derive alone. `undefined` => 'file' (set by `normalizeMessage`).
+ */
+export type AttachmentKind = 'file' | 'image' | 'audio' | 'voice' | 'snippet' | 'canvas' | 'event';
+
+/**
+ * A file/image/audio attached to a message. `storageKey` is the SERVER-MINTED key into the shared
+ * AttachmentBlobStore (S3 in prod, file locally) — the same store mail uses — so chat never invents
+ * its own blob storage. It is minted at upload and never supplied by a client (a client-named key was
+ * the confused-deputy hole); `id` is the per-attachment id used in the serve URL, distinct from the
+ * blob key so the key is never exposed. All the NEW fields are optional and presentational.
  */
 export interface Attachment {
   id: string;
   filename: string;
   contentType: string;
   size: number;
-  storageKey: string;
+  /** Server-minted blob key (`att_...`). Optional so a variant/legacy attachment can omit it. */
+  storageKey?: string;
+  /** Render hint; `undefined` => 'file' (set on read by `normalizeMessage`). */
+  kind?: AttachmentKind;
+  /** Audio/voice playback length in ms (computed client-side pre-upload). */
+  durationMs?: number;
+  /** Voice: ~40–64 peak samples in 0..1 for the static waveform bar (rides on the attachment). */
+  waveform?: number[];
   width?: number;
   height?: number;
 }
@@ -245,7 +263,10 @@ export function normalizeMessage(raw: ChatMessage): ChatMessage {
     threadParentId: raw.threadParentId ?? null,
     replyCount: raw.replyCount ?? 0,
     mentions: raw.mentions ?? [],
-    attachments: raw.attachments ?? [],
+    // Default each attachment's render `kind` to 'file' (a legacy row has none) WITHOUT mutating the
+    // input — a new array of new attachment objects, per the immutability rule. Every other attachment
+    // field is preserved; only the render hint is filled so the UI never has to sniff.
+    attachments: (raw.attachments ?? []).map((a) => ({ ...a, kind: a.kind ?? 'file' })),
   };
 }
 

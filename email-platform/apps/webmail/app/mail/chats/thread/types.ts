@@ -28,6 +28,27 @@ export interface ForwardedFromVM {
 }
 
 /**
+ * A message attachment as the client renders it (§ chat-attachments-whatsapp-plan). Mirrors the server
+ * `AttachmentVM` in `view-models.ts`. The blob key is never present — bytes are fetched only through the
+ * `canSee`-gated `url`. `kind` selects the renderer (image grid / audio-voice player / file card / event).
+ */
+export interface AttachmentVM {
+  id: string;
+  filename: string;
+  contentType: string;
+  size: number;
+  kind: 'file' | 'image' | 'audio' | 'voice' | 'snippet' | 'canvas' | 'event';
+  /** Serve URL for inline render / playback. */
+  url: string;
+  /** The same URL with `?download=1`. */
+  downloadUrl: string;
+  width?: number;
+  height?: number;
+  durationMs?: number;
+  waveform?: number[];
+}
+
+/**
  * One message in the active thread, serialized (ISO timestamps) from the server. A superset of the
  * shell's original inline `MessageVM` — reactions, edit/delete tombstones, and thread metadata are
  * optional so a plain channel message (no reactions, not edited) is still a valid value.
@@ -66,6 +87,8 @@ export interface MessageVM {
   pinned?: boolean;
   /** Present when this message was forwarded from another (§4.2); renders the quote card + attribution. */
   forwardedFrom?: ForwardedFromVM | null;
+  /** Files/images/audio/voice/event attachments, rendered below the body (§ chat-attachments plan). */
+  attachments?: AttachmentVM[];
 }
 
 /** The signed-in user, passed down so rows can label/align "my" messages. */

@@ -10,6 +10,7 @@ import { normalizeEmail } from '@email-platform/chat';
 import { displayName } from '@app/lib/ui-helpers';
 import { ChatsView } from './chats-view';
 import { getActiveHuddle, type ActiveHuddleView } from './huddle/actions';
+import { toAttachmentVM } from './view-models';
 import type { ConversationVM, MessageVM, OrgUserVM, SidebarSectionVM } from './view-models';
 
 export const dynamic = 'force-dynamic';
@@ -123,6 +124,10 @@ function toMessageVM(message: ChatMessage, me: string, pinnedIds: Set<string>): 
           senderName: displayName(message.forwardedFrom.senderEmail),
         }
       : null,
+    // A soft-deleted message shows neither body nor attachments.
+    ...(message.deletedAt || !message.attachments?.length
+      ? {}
+      : { attachments: message.attachments.map((a) => toAttachmentVM(message.id, a)) }),
   };
 }
 

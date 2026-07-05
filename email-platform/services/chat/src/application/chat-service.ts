@@ -187,7 +187,12 @@ export class ChatService {
     opts?: SendMessageOptions,
   ): Promise<ChatMessage> {
     const clean = sanitizeBody(body ?? '');
-    if (!clean) throw new ValidationError('a message needs a body');
+    // A message needs a body OR at least one attachment (a WhatsApp-style photo/voice-note send has an
+    // empty body). `forwardMessage` already allows an empty body; this mirrors that for attachments.
+    const hasAttachments = Boolean(opts?.attachments && opts.attachments.length > 0);
+    if (!clean && !hasAttachments) {
+      throw new ValidationError('a message needs a body or an attachment');
+    }
     // Authorize the SENDER: a client supplies the conversationId, and DM ids are guessable
     // (`dm:<a>|<b>`), so without this check any signed-in user could inject a message into a private
     // DM they are not part of. Reads are already gated; gate writes the same way.
@@ -225,6 +230,21 @@ export class ChatService {
 
   async getConversation(id: string): Promise<Conversation | null> {
     return this.deps.repo.getConversation(id);
+  }
+
+  /**
+   * Read a single message for a viewer, gated by `canSee` on its conversation. Returns `null` when the
+   * message is missing OR the viewer cannot see its conversation — never leaking existence. This is the
+   * authorization seam the attachment serve route uses: it resolves a blob key ONLY from a message the
+   * viewer is allowed to read, so a member can never name a blob outside their conversations. The repo
+   * returns an already-normalized message (kind defaults filled), so callers get render-ready metadata.
+   */
+  async getMessageForViewer(messageId: string, viewerEmail: string): Promise<ChatMessage | null> {
+    const message = await this.deps.repo.getMessage(messageId);
+    if (!message) return null;
+    const conversation = await this.deps.repo.getConversation(message.conversationId);
+    if (!conversation || !canSee(conversation, viewerEmail)) return null;
+    return message;
   }
 
   /** Subscribe to live event envelopes; returns an unsubscribe function. Delegates to the port. */

@@ -23,6 +23,9 @@ export interface MailTransport {
     subject: string;
     text: string;
     html?: string;
+    messageId?: string;
+    inReplyTo?: string;
+    references?: string[];
     attachments?: Array<{
       filename: string;
       content: Buffer;
@@ -71,6 +74,12 @@ function domainOf(address: string): string {
   return address.split('@').pop()?.trim().toLowerCase() ?? '';
 }
 
+/** Format a Message-ID for a header value: wrap in angle brackets unless it already is. */
+function wrapMsgId(id: string): string {
+  const trimmed = id.trim();
+  return /^<.*>$/.test(trimmed) ? trimmed : `<${trimmed}>`;
+}
+
 /**
  * Real outbound transport (Doc-1 SYS-MBX-002): hands each released outbox envelope to an SMTP relay
  * (a managed relay, or a local Postfix that queues + delivers direct-to-MX). The mailbox service still
@@ -103,12 +112,16 @@ export class SmtpRelayOutbound implements OutboundPort {
     bcc?: string[];
     subject: string;
     body: string;
+    messageId?: string;
+    inReplyTo?: string;
+    references?: string[];
     attachments?: OutboundAttachment[];
   }): Promise<void> {
     const isHtml = HTML_TAG.test(envelope.body);
     const dkim = await this.dkimFor(domainOf(envelope.from));
     const cc = (envelope.cc ?? []).filter(Boolean);
     const bcc = (envelope.bcc ?? []).filter(Boolean);
+    const references = (envelope.references ?? []).filter(Boolean);
     await this.transport.sendMail({
       from: envelope.from,
       to: envelope.to.join(', '),
@@ -118,6 +131,10 @@ export class SmtpRelayOutbound implements OutboundPort {
       subject: envelope.subject,
       text: isHtml ? toText(envelope.body) : envelope.body,
       ...(isHtml ? { html: envelope.body } : {}),
+      // Threading headers so the far side can follow the conversation (nodemailer wraps in <>).
+      ...(envelope.messageId ? { messageId: wrapMsgId(envelope.messageId) } : {}),
+      ...(envelope.inReplyTo ? { inReplyTo: wrapMsgId(envelope.inReplyTo) } : {}),
+      ...(references.length ? { references: references.map(wrapMsgId) } : {}),
       ...(dkim ? { dkim } : {}),
       ...(envelope.attachments?.length
         ? {

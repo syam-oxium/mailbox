@@ -5,6 +5,9 @@
  * the client components can import the types without pulling client code into the server bundle.
  */
 
+// Type-only import — erased at compile time, so it never pulls chat runtime into the client bundle.
+import type { Attachment } from '@email-platform/chat';
+
 /** The signed-in user, resolved on the server. */
 export interface ChatsMe {
   name: string;
@@ -90,6 +93,51 @@ export interface SidebarSectionVM {
   order: number;
 }
 
+/**
+ * A message attachment, serialized for the client (§ chat-attachments-whatsapp-plan). The server-minted
+ * blob key NEVER crosses this boundary — the client fetches bytes only through the `canSee`-gated serve
+ * URL, so the store key is never exposed. `kind` drives which renderer the row uses.
+ */
+export interface AttachmentVM {
+  id: string;
+  filename: string;
+  contentType: string;
+  size: number;
+  kind: 'file' | 'image' | 'audio' | 'voice' | 'snippet' | 'canvas' | 'event';
+  /** Serve URL for inline render / playback: `/api/chats/attachments/<messageId>/<id>`. */
+  url: string;
+  /** The same URL with `?download=1` (forces attachment disposition). */
+  downloadUrl: string;
+  width?: number;
+  height?: number;
+  /** Audio/voice playback length in ms. */
+  durationMs?: number;
+  /** Voice: ~40–64 peak samples in 0..1 for the static waveform bar. */
+  waveform?: number[];
+}
+
+/**
+ * Serialize one stored attachment to its client VM. The single source of truth for the serve URL, so
+ * the upload route, serve route, and every VM mapper agree on the shape. The server-minted blob key is
+ * NEVER included — the client fetches bytes only through the `canSee`-gated `url`.
+ */
+export function toAttachmentVM(messageId: string, a: Attachment): AttachmentVM {
+  const url = `/api/chats/attachments/${messageId}/${a.id}`;
+  return {
+    id: a.id,
+    filename: a.filename,
+    contentType: a.contentType,
+    size: a.size,
+    kind: a.kind ?? 'file',
+    url,
+    downloadUrl: `${url}?download=1`,
+    ...(a.width ? { width: a.width } : {}),
+    ...(a.height ? { height: a.height } : {}),
+    ...(a.durationMs ? { durationMs: a.durationMs } : {}),
+    ...(a.waveform ? { waveform: a.waveform } : {}),
+  };
+}
+
 /** One message in the active thread, serialized (ISO timestamp) from the server. */
 export interface MessageVM {
   id: string;
@@ -118,6 +166,8 @@ export interface MessageVM {
   pinned?: boolean;
   /** Present when this message was created by forwarding another (§4.2); renders the quote card. */
   forwardedFrom?: ForwardedFromVM | null;
+  /** Files/images/audio/voice/event attachments, rendered below the body (§ chat-attachments plan). */
+  attachments?: AttachmentVM[];
 }
 
 /** An org user offered in the people-pickers (start a DM, add coworkers). */

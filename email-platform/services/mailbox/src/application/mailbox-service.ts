@@ -107,8 +107,15 @@ export class MailboxService {
     const receivedAt = (inbound.receivedAt ?? this.deps.clock.now()).toISOString();
     const references = inbound.references ?? [];
     const threadId = resolveThreadId(
-      { messageIdHeader: inbound.messageIdHeader, references, subject: inbound.subject },
+      {
+        messageIdHeader: inbound.messageIdHeader,
+        references,
+        subject: inbound.subject,
+        from: inbound.from,
+        to: inbound.to,
+      },
       all,
+      this.deps.owner,
     );
 
     const attachments: AttachmentMeta[] = [];
@@ -288,6 +295,11 @@ export class MailboxService {
     const attachments = await hydrateAttachments(this.deps.blobs, input.attachments);
     const { body: outboundBody, inlineAttachments } = await this.buildOutboundBody(input.body);
     const outboundAttachments = [...attachments, ...inlineAttachments];
+
+    // A brand-new compose starts its own conversation — do NOT subject-match into an existing one.
+    const messageIdHeader = `${this.deps.ids.next('msg')}@local`;
+    const threadId = messageIdHeader;
+
     await this.deps.outbound.send({
       from: this.deps.owner,
       to,
@@ -295,12 +307,11 @@ export class MailboxService {
       ...(bcc.length ? { bcc } : {}),
       subject: input.subject,
       body: outboundBody,
+      // Stamp our Message-ID on the wire so a reply's In-Reply-To points back to this exact message.
+      messageId: messageIdHeader,
       ...(outboundAttachments.length ? { attachments: outboundAttachments } : {}),
     });
 
-    // A brand-new compose starts its own conversation — do NOT subject-match into an existing one.
-    const messageIdHeader = `${this.deps.ids.next('msg')}@local`;
-    const threadId = messageIdHeader;
     const snippet = input.body
       .replace(/<[^>]+>/g, ' ')
       .replace(/\s+/g, ' ')
@@ -418,6 +429,10 @@ export class MailboxService {
     const attachments = await hydrateAttachments(this.deps.blobs, input.attachments);
     const { body: outboundBody, inlineAttachments } = await this.buildOutboundBody(input.body);
     const outboundAttachments = [...attachments, ...inlineAttachments];
+
+    const messageIdHeader = `${this.deps.ids.next('msg')}@local`;
+    const references = [...original.references, original.messageIdHeader];
+
     await this.deps.outbound.send({
       from: this.deps.owner,
       to,
@@ -425,6 +440,10 @@ export class MailboxService {
       ...(bcc.length ? { bcc } : {}),
       subject: input.subject,
       body: outboundBody,
+      // Carry the threading chain so the recipient files this into the same conversation.
+      messageId: messageIdHeader,
+      inReplyTo: original.messageIdHeader,
+      references,
       ...(outboundAttachments.length ? { attachments: outboundAttachments } : {}),
     });
 
@@ -447,8 +466,8 @@ export class MailboxService {
       read: true,
       starred: false,
       labelIds: [],
-      messageIdHeader: `${this.deps.ids.next('msg')}@local`,
-      references: [...original.references, original.messageIdHeader],
+      messageIdHeader,
+      references,
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     };
     await this.deps.repo.saveMessage(sent);
@@ -492,11 +511,13 @@ export class MailboxService {
     const due = dueForRelease(entries, this.deps.clock.now());
     for (const entry of due) {
       const attachments = await hydrateAttachments(this.deps.blobs, entry.attachments);
+      const messageIdHeader = `${entry.id}@local`;
       await this.deps.outbound.send({
         from: this.deps.owner,
         to: entry.to,
         subject: entry.subject,
         body: entry.body,
+        messageId: messageIdHeader,
         ...(attachments.length ? { attachments } : {}),
       });
       await this.deps.repo.saveOutbox({ ...entry, state: 'released' });
@@ -514,7 +535,7 @@ export class MailboxService {
         read: true,
         starred: false,
         labelIds: [],
-        messageIdHeader: `${entry.id}@local`,
+        messageIdHeader,
         references: [],
         ...(entry.attachments?.length ? { attachments: entry.attachments } : {}),
       });

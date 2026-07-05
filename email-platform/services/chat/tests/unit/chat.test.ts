@@ -222,6 +222,71 @@ describe('chat / domain back-compat + helpers (Phase 0)', () => {
     expect(rich.format).toBe('html');
   });
 
+  it('normalizeMessage defaults each attachment kind to file and preserves explicit kinds, immutably', () => {
+    const raw: ChatMessage = {
+      id: 'm1',
+      conversationId: 'c1',
+      senderEmail: 'a@acme.com',
+      body: 'hi',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      attachments: [
+        {
+          id: 'att_1',
+          filename: 'f.pdf',
+          contentType: 'application/pdf',
+          size: 10,
+          storageKey: 'att_k1',
+        },
+        {
+          id: 'att_2',
+          filename: 'v.webm',
+          contentType: 'audio/webm',
+          size: 20,
+          storageKey: 'att_k2',
+          kind: 'voice',
+        },
+      ],
+    };
+    const n = normalizeMessage(raw);
+    expect(n.attachments?.[0]?.kind).toBe('file'); // legacy attachment (no kind) => file
+    expect(n.attachments?.[1]?.kind).toBe('voice'); // explicit kind preserved
+    // Immutability: the input array + its objects are untouched; a new array of new objects comes out.
+    expect(raw.attachments?.[0]).not.toHaveProperty('kind');
+    expect(n.attachments).not.toBe(raw.attachments);
+    expect(n.attachments?.[0]).not.toBe(raw.attachments?.[0]);
+  });
+
+  it('sendMessage allows an empty body with attachments, but still rejects a truly empty message', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('files', 'me@acme.com');
+    const msg = await service.sendMessage(chan.id, 'me@acme.com', '   ', {
+      attachments: [
+        {
+          id: 'att_a',
+          filename: 'p.png',
+          contentType: 'image/png',
+          size: 3,
+          storageKey: 'att_k',
+          kind: 'image',
+        },
+      ],
+    });
+    expect(msg.body).toBe('');
+    expect(msg.attachments?.length).toBe(1);
+    await expect(service.sendMessage(chan.id, 'me@acme.com', '   ')).rejects.toThrow(
+      /body|attachment/,
+    );
+  });
+
+  it('getMessageForViewer returns a message only to someone who can see its conversation', async () => {
+    const { service } = createChat();
+    const dm = await service.ensureDm('a@acme.com', 'b@acme.com');
+    const msg = await service.sendMessage(dm.id, 'a@acme.com', 'secret');
+    expect((await service.getMessageForViewer(msg.id, 'b@acme.com'))?.id).toBe(msg.id); // member
+    expect(await service.getMessageForViewer(msg.id, 'intruder@acme.com')).toBeNull(); // non-member
+    expect(await service.getMessageForViewer('msg_nope', 'a@acme.com')).toBeNull(); // missing
+  });
+
   it('isPublic/isMember/canSee matrix incl legacy public, explicit private', () => {
     const legacyPublic: Conversation = {
       id: 'c:leg',

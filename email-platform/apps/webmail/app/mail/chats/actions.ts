@@ -14,7 +14,10 @@ import {
   type RosterEntry,
 } from '@email-platform/chat';
 import { sanitizeEmailHtml, chatMarkdownToHtml, isSafeLinkUrl } from '@email-platform/ui';
+import { buildAttachments } from '@app/lib/chat-attachment-refs';
+import type { AttachmentDraftRef } from '@app/lib/chat-attachments';
 import { displayName } from '@app/lib/ui-helpers';
+import { toAttachmentVM } from './view-models';
 import type { MessageVM, ThreadSummaryVM } from './view-models';
 
 function getErrorMessage(error: unknown): string {
@@ -60,23 +63,26 @@ function prepareBody(
  * Post a message to a conversation as the signed-in user. Mentions are computed here from the
  * identity roster (kept out of the domain) and passed to the service. When the composer sends
  * `format: 'markdown'`, the body is transformed to sanitized HTML at this boundary (D2) and stored
- * with `format: 'html'`; mentions are parsed from the plain-text source (D3). Sending publishes a
- * message.created envelope to the realtime hub so live SSE subscribers receive it immediately;
- * revalidating keeps the server-rendered history fresh. The sender is ALWAYS platform.owner (the
- * signed-in user) — never a client-supplied value.
+ * with `format: 'html'`; mentions are parsed from the plain-text source (D3). Attachments (if any) are
+ * rebuilt from verified upload tokens (`buildAttachments`) — the empty-body send is allowed when at
+ * least one attachment is present. Sending publishes a message.created envelope to the realtime hub so
+ * live SSE subscribers receive it immediately; revalidating keeps the server-rendered history fresh.
+ * The sender is ALWAYS platform.owner (the signed-in user) — never a client-supplied value.
  */
 export async function sendChatMessage(
   conversationId: string,
   body: string,
-  opts?: { format?: ComposerFormat },
+  opts?: { format?: ComposerFormat; attachments?: AttachmentDraftRef[] },
 ): Promise<{ ok: boolean; message?: string }> {
   if (!getActor()) return { ok: false, message: 'Please sign in.' };
   try {
+    const attachments = buildAttachments(conversationId, platform.owner, opts?.attachments);
     const { stored, mentionSource, format } = prepareBody(body, opts?.format);
     const mentions = parseMentions(mentionSource, await loadRoster());
     await platform.chat.sendMessage(conversationId, platform.owner, stored, {
       mentions,
       ...(format ? { format } : {}),
+      ...(attachments.length > 0 ? { attachments } : {}),
     });
     revalidateChats();
     return { ok: true };
@@ -353,6 +359,11 @@ function reactionsFor(message: ChatMessage, me: string): MessageVM['reactions'] 
  */
 function toMessageVM(message: ChatMessage, me: string, pinnedIds?: Set<string>): MessageVM {
   const meNorm = normalizeEmail(me);
+  // A soft-deleted message shows neither body nor attachments (the body is already blanked on read).
+  const attachments =
+    message.deletedAt || !message.attachments?.length
+      ? undefined
+      : message.attachments.map((a) => toAttachmentVM(message.id, a));
   return {
     id: message.id,
     conversationId: message.conversationId,
@@ -378,6 +389,7 @@ function toMessageVM(message: ChatMessage, me: string, pinnedIds?: Set<string>):
           senderName: displayName(message.forwardedFrom.senderEmail),
         }
       : null,
+    ...(attachments ? { attachments } : {}),
   };
 }
 

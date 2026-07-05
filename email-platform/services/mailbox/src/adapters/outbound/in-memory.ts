@@ -9,7 +9,6 @@ import type {
   Clock,
   IdGenerator,
   MailboxRepo,
-  OutboundAttachment,
   OutboundPort,
 } from '../../ports/outbound/ports';
 
@@ -68,25 +67,11 @@ export class InMemoryMailboxRepo implements MailboxRepo {
   }
 }
 
+export type SentEnvelope = Parameters<OutboundPort['send']>[0];
+
 export class CapturingOutbound implements OutboundPort {
-  readonly sent: Array<{
-    from: string;
-    to: string[];
-    cc?: string[];
-    bcc?: string[];
-    subject: string;
-    body: string;
-    attachments?: OutboundAttachment[];
-  }> = [];
-  async send(envelope: {
-    from: string;
-    to: string[];
-    cc?: string[];
-    bcc?: string[];
-    subject: string;
-    body: string;
-    attachments?: OutboundAttachment[];
-  }) {
+  readonly sent: SentEnvelope[] = [];
+  async send(envelope: SentEnvelope) {
     this.sent.push(envelope);
   }
 }

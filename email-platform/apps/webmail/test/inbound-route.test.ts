@@ -69,6 +69,27 @@ describe('POST /api/inbound (attachment delivery)', () => {
     expect(delivery.attachments).toBeUndefined();
   });
 
+  it('forwards References so replies thread instead of subject-guessing', async () => {
+    await POST(
+      req({
+        from: 'a@x.com',
+        to: ['me@acme.com'],
+        subject: 'Re: hi',
+        body: 'b',
+        messageIdHeader: 'r2@x',
+        references: ['r1@x', '  ', 'r0@x'],
+      }),
+    );
+    const delivery = receive.mock.calls[0]![0] as { references?: string[] };
+    expect(delivery.references).toEqual(['r1@x', 'r0@x']);
+  });
+
+  it('omits references when none are supplied', async () => {
+    await POST(req({ from: 'a@x.com', to: ['me@acme.com'], subject: 'hi', body: 'b' }));
+    const delivery = receive.mock.calls[0]![0] as { references?: unknown };
+    expect(delivery.references).toBeUndefined();
+  });
+
   it('413 when the decoded attachment total exceeds the cap', async () => {
     const huge = 'A'.repeat(31 * 1024 * 1024);
     const res = await POST(
