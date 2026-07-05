@@ -1,6 +1,10 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, vi } from 'vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
+
+// axe-core + heavy jsdom renders can exceed testing-library's 1000ms default asyncUtilTimeout under
+// parallel CPU load (each test passes in <0.5s in isolation); raise it so waitFor/findBy don't flake.
+configure({ asyncUtilTimeout: 5000 });
 
 // jsdom lacks ResizeObserver / matchMedia, which Radix primitives rely on.
 class ResizeObserverStub {

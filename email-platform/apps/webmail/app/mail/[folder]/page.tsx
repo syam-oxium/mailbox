@@ -50,13 +50,12 @@ function buildHref(
   return `/mail/${encodeURIComponent(folder)}${qs ? `?${qs}` : ''}`;
 }
 
-export default async function FolderPage({
-  params,
-  searchParams,
-}: {
-  params: { folder: string };
-  searchParams: { q?: string; thread?: string; sort?: Sort; filter?: string };
+export default async function FolderPage(props: {
+  params: Promise<{ folder: string }>;
+  searchParams: Promise<{ q?: string; thread?: string; sort?: Sort; filter?: string }>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const folder = decodeURIComponent(params.folder);
   if (!isSystemFolder(folder)) notFound();
 

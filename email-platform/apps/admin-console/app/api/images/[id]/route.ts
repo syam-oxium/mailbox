@@ -23,8 +23,9 @@ const notFound = () => new Response(null, { status: 404 });
 
 export async function GET(
   _request: Request,
-  { params }: { params: { id: string } },
+  props: { params: Promise<{ id: string }> },
 ): Promise<Response> {
+  const params = await props.params;
   await ensureSecuritySeeded();
 
   const actor = getActor();

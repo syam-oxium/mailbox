@@ -8,7 +8,8 @@ import { invitesForAttachments } from '@app/lib/calendar-invite';
 
 export const dynamic = 'force-dynamic';
 
-export default async function ThreadPage({ params }: { params: { id: string } }) {
+export default async function ThreadPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   let thread;
   try {
     thread = await platform.mailbox.getThread(params.id);

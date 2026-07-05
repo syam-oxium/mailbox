@@ -15,7 +15,7 @@ vi.mock('@app/lib/platform', () => ({
 import { GET } from '@app/app/api/images/[id]/route';
 
 const call = (id = 'att_img1') =>
-  GET(new Request(`http://localhost/api/images/${id}`), { params: { id } });
+  GET(new Request(`http://localhost/api/images/${id}`), { params: Promise.resolve({ id }) });
 
 beforeEach(() => {
   getActor.mockReset();
