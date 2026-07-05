@@ -12,6 +12,7 @@ import { ThreadPanel } from './thread/thread-panel';
 import { ThreadsView } from './thread/threads-view';
 import { ForwardMessageModal } from './thread/forward-message-modal';
 import type { ForwardTargetVM } from './thread/types';
+import type { AttachmentDraftRef } from '@app/lib/chat-attachments';
 import { HuddleDock } from './huddle/huddle-dock';
 import { mintHuddleTicket, type ActiveHuddleView, type HuddleTicket } from './huddle/actions';
 import {
@@ -282,6 +283,27 @@ export function ChatsView({
               msg.forwardedFrom.senderEmail,
           }
         : null,
+      // Build serve URLs from the message + attachment ids (the blob key never crosses the wire).
+      ...(msg.attachments && msg.attachments.length > 0
+        ? {
+            attachments: msg.attachments.map((a) => {
+              const url = `/api/chats/attachments/${msg.id}/${a.id}`;
+              return {
+                id: a.id,
+                filename: a.filename,
+                contentType: a.contentType,
+                size: a.size,
+                kind: a.kind ?? 'file',
+                url,
+                downloadUrl: `${url}?download=1`,
+                ...(a.width ? { width: a.width } : {}),
+                ...(a.height ? { height: a.height } : {}),
+                ...(a.durationMs ? { durationMs: a.durationMs } : {}),
+                ...(a.waveform ? { waveform: a.waveform } : {}),
+              };
+            }),
+          }
+        : {}),
     }),
     [me.email, nameByEmail],
   );
@@ -395,32 +417,42 @@ export function ChatsView({
   );
 
   const send = useCallback(
-    async (body: string, opts?: { format?: 'text' | 'markdown' }) => {
+    async (
+      body: string,
+      opts?: { format?: 'text' | 'markdown'; attachments?: AttachmentDraftRef[] },
+    ) => {
       if (!activeId) return;
       const trimmed = body.trim();
-      if (!trimmed) return;
-      // For a formatted send, compute the SAME sanitized HTML the server will store so (a) the
-      // optimistic row renders formatted immediately and (b) the server echo reconciles by matching
-      // sender + body in place (the reconciler compares `m.body === msg.body`) instead of duplicating.
-      const isMarkdown = opts?.format === 'markdown';
-      const storedBody = isMarkdown ? sanitizeEmailHtml(chatMarkdownToHtml(trimmed)) : trimmed;
-      const optimistic: MessageVM = {
-        id: `optimistic:${Date.now()}:${Math.random().toString(36).slice(2)}`,
-        conversationId: activeId,
-        senderEmail: me.email,
-        senderName: me.name,
-        body: storedBody,
-        format: isMarkdown ? 'html' : 'text',
-        createdAt: new Date().toISOString(),
-        mine: true,
-        reactions: [],
-      };
-      setThread((prev) => [...prev, optimistic]);
+      const hasAttachments = (opts?.attachments?.length ?? 0) > 0;
+      if (!trimmed && !hasAttachments) return;
+      // Optimistic echo only for a text body. For a formatted send, compute the SAME sanitized HTML the
+      // server will store so the echo reconciles by matching sender + body in place (compares
+      // `m.body === msg.body`) instead of duplicating. An attachment-only send has no serve URL until it
+      // is persisted, so it renders from the server echo (which carries the per-attachment ids).
+      let optimisticId: string | null = null;
+      if (trimmed) {
+        const isMarkdown = opts?.format === 'markdown';
+        const storedBody = isMarkdown ? sanitizeEmailHtml(chatMarkdownToHtml(trimmed)) : trimmed;
+        const optimistic: MessageVM = {
+          id: `optimistic:${Date.now()}:${Math.random().toString(36).slice(2)}`,
+          conversationId: activeId,
+          senderEmail: me.email,
+          senderName: me.name,
+          body: storedBody,
+          format: isMarkdown ? 'html' : 'text',
+          createdAt: new Date().toISOString(),
+          mine: true,
+          reactions: [],
+        };
+        optimisticId = optimistic.id;
+        setThread((prev) => [...prev, optimistic]);
+      }
       // Sending ends the typing run immediately so peers don't see a stale "is typing" line.
       stopLocalTyping();
       const result = await sendChatMessage(activeId, trimmed, opts);
-      if (!result.ok) {
-        setThread((prev) => prev.filter((m) => m.id !== optimistic.id));
+      if (!result.ok && optimisticId) {
+        const failedId = optimisticId;
+        setThread((prev) => prev.filter((m) => m.id !== failedId));
       }
     },
     [activeId, me.email, me.name, stopLocalTyping],
@@ -720,6 +752,7 @@ export function ChatsView({
               <div className="border-t border-border p-3 md:p-4">
                 <Composer
                   placeholder={composerPlaceholder}
+                  conversationId={activeId ?? ''}
                   onSend={(body, opts) => void send(body, opts)}
                   onInput={onLocalInput}
                 />

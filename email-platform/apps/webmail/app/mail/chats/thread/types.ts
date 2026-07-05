@@ -7,6 +7,9 @@
  * locale/timezone recomputation and therefore no hydration mismatch.
  */
 
+// Type-only import (erased) — the composer emits these refs; no server code enters the client bundle.
+import type { AttachmentDraftRef } from '@app/lib/chat-attachments';
+
 /** One reaction summary on a message: an emoji, how many people reacted, and whether *I* did. */
 export interface ReactionVM {
   emoji: string;
@@ -135,11 +138,23 @@ export interface ComposerProps {
   placeholder: string;
   disabled?: boolean;
   /**
+   * The conversation this composer posts to — drives attachment uploads (each picked file / recorded
+   * voice note is uploaded to `/api/chats/attachments` scoped to this conversation before send).
+   */
+  conversationId: string;
+  /** Show the attach menu + voice recorder (default true). Thread replies pass false for now. */
+  enableAttachments?: boolean;
+  /**
    * Emit a message. The body is always a single string; `opts.format` tells the caller whether it is
    * plain text or carries the composer's inline marks (so the server can transform + store it as
-   * sanitized HTML). Existing callers that ignore `opts` keep sending plain text unchanged.
+   * sanitized HTML). `opts.attachments` are the signed upload refs for any files / voice notes attached
+   * to this send (an empty body is allowed when there is at least one). Callers that ignore `opts` keep
+   * sending plain text unchanged.
    */
-  onSend: (body: string, opts?: { format?: ComposerFormat }) => void;
+  onSend: (
+    body: string,
+    opts?: { format?: ComposerFormat; attachments?: AttachmentDraftRef[] },
+  ) => void;
   /**
    * Called on every keystroke that leaves non-empty content, for the typing indicator (§3.3). The
    * parent debounces (see `useTyping`), so this may fire freely. Optional.

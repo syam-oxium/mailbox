@@ -15,6 +15,7 @@ import { avatarClass, formatListTime } from '@app/lib/ui-helpers';
 import { PresenceDot } from '../presence-dot';
 import { MessageActions } from './message-actions';
 import { ReactionChips } from './reaction-chips';
+import { AttachmentList } from './attachment-list';
 import type { MessageVM, ComposerFormat } from './types';
 
 export interface MessageRowProps {
@@ -245,6 +246,10 @@ export function MessageRow({
               <span className="ml-1 text-xs text-muted-foreground">(edited)</span>
             )}
           </p>
+        )}
+
+        {!deleted && !editing && message.attachments && message.attachments.length > 0 && (
+          <AttachmentList attachments={message.attachments} />
         )}
 
         {!deleted && !editing && replyCount > 0 && (

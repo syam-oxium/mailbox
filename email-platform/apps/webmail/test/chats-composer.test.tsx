@@ -10,7 +10,13 @@ function renderComposer(props?: Partial<Parameters<typeof Composer>[0]>) {
   const onInput = vi.fn();
   render(
     <TooltipProvider>
-      <Composer placeholder="Message #general" onSend={onSend} onInput={onInput} {...props} />
+      <Composer
+        placeholder="Message #general"
+        conversationId="c1"
+        onSend={onSend}
+        onInput={onInput}
+        {...props}
+      />
     </TooltipProvider>,
   );
   const textarea = screen.getByLabelText('Message #general') as HTMLTextAreaElement;

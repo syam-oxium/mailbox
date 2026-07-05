@@ -208,7 +208,12 @@ export function ThreadPanel({
       </div>
 
       <div className="border-t border-border p-3 md:p-4">
-        <Composer placeholder="Reply…" onSend={(body, opts) => void sendReply(body, opts)} />
+        <Composer
+          placeholder="Reply…"
+          conversationId={conversationId ?? ''}
+          enableAttachments={false}
+          onSend={(body, opts) => void sendReply(body, opts)}
+        />
       </div>
     </aside>
   );

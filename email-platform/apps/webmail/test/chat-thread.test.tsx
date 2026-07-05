@@ -170,7 +170,7 @@ describe('Composer (thread)', () => {
   const renderComposer = (props: Partial<ComposerProps>) =>
     render(
       <TooltipProvider>
-        <Composer placeholder="Message #general" onSend={vi.fn()} {...props} />
+        <Composer placeholder="Message #general" conversationId="c1" onSend={vi.fn()} {...props} />
       </TooltipProvider>,
     );
 

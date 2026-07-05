@@ -38,6 +38,22 @@ export interface StreamMessage {
     conversationId: string;
     senderEmail: string;
   } | null;
+  /**
+   * Attachments on a live inbound message. The server scrubs the blob `storageKey` before publishing
+   * (see `stripAttachmentKeys`), so this carries only the per-attachment `id` (used to build the serve
+   * URL) + render metadata — never the blob key.
+   */
+  attachments?: {
+    id: string;
+    filename: string;
+    contentType: string;
+    size: number;
+    kind?: 'file' | 'image' | 'audio' | 'voice' | 'snippet' | 'canvas' | 'event';
+    width?: number;
+    height?: number;
+    durationMs?: number;
+    waveform?: number[];
+  }[];
 }
 
 /** A raw conversation as it rides inside a `conversation.updated` envelope payload. */
