@@ -162,10 +162,10 @@ services:
     restart: unless-stopped
     # HOST networking (like coturn) is REQUIRED for mediasoup: docker-proxy source-NATs incoming UDP, so
     # mediasoup's ICE sees every client as the proxy and connectivity never completes → NO audio/video.
-    # On the host network the SFU binds the RTC range (40000-40019) + the WS port directly on the host —
+    # On the host network the SFU binds the RTC range (40000-40100) + the WS port directly on the host —
     # no docker-proxy. Caddy reaches the WS via host.docker.internal; the system-message bridge reaches
     # webmail via its host-loopback published port (127.0.0.1:3000). The RTC range + WS + 3478 must be
-    # open in the VPS firewall.
+    # open in the VPS firewall (the range here MUST match the firewall range in DEPLOY.md).
     network_mode: host
     environment:
       NODE_ENV: production
@@ -178,7 +178,7 @@ services:
       # wrong) + the RTC port range its WebRtcTransports bind directly on the host network.
       MEDIASOUP_ANNOUNCED_IP: ${HUDDLE_EXTERNAL_IP:?set the VPS public IP in .env}
       MEDIASOUP_RTC_MIN_PORT: ${HUDDLE_RTC_MIN_PORT:-40000}
-      MEDIASOUP_RTC_MAX_PORT: ${HUDDLE_RTC_MAX_PORT:-40019}
+      MEDIASOUP_RTC_MAX_PORT: ${HUDDLE_RTC_MAX_PORT:-40100}
     volumes:
       - appdata:/data # shares the durable volume for /data/huddle
     depends_on:

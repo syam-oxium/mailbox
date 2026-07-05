@@ -32,6 +32,12 @@ export interface MsConsumer {
   readonly id: string;
   readonly producerId: string;
   readonly kind: HuddleMediaKind;
+  /**
+   * The consumer's RTP parameters (codecs, encodings/SSRCs, header extensions, RTCP). This is the blob
+   * the browser MUST feed to `recvTransport.consume(...)` to build a decoding receiver — dropping it
+   * (returning `{}`) leaves every remote track dead, so it is surfaced through the whole consume path.
+   */
+  readonly rtpParameters: MediasoupBlob;
   resume(): Promise<void>;
   close(): void;
 }

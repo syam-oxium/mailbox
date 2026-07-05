@@ -318,8 +318,12 @@ export function createSfuSession(callbacks: SfuSessionCallbacks): SfuSession {
   };
 
   const onSignal = (env: HuddleSignalEnvelope): void => {
-    // Any envelope whose id matches a pending RPC is that RPC's reply (the gateway echoes our id).
-    if (pending.has(env.id)) {
+    // A server fan-out (newProducer/producerClosed) is NEVER an RPC reply — RPC replies echo the
+    // request's type, which is only ever a getRouterRtpCapabilities/createWebRtcTransport/…/consume.
+    // Handle fan-outs strictly by type so no id-scheme change could ever let one wrongly settle (and
+    // thereby swallow) a pending RPC. Otherwise, an envelope whose id matches a pending RPC is its reply.
+    const isFanout = env.type === 'newProducer' || env.type === 'producerClosed';
+    if (!isFanout && pending.has(env.id)) {
       settle(env);
       return;
     }

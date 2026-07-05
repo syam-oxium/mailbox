@@ -94,6 +94,8 @@ class FakeRouter implements MsRouter {
           id: nextId('cons'),
           producerId,
           kind: 'audio' as const,
+          // Non-empty rtpParameters — the consume RPC must forward these to the browser (empty = dead track).
+          rtpParameters: { codecs: [{ mimeType: 'audio/opus', payloadType: 100 }] },
           async resume() {},
           close() {},
         };

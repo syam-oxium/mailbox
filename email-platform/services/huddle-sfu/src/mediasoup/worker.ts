@@ -91,6 +91,7 @@ interface RawConsumer {
   id: string;
   producerId: string;
   kind: string;
+  rtpParameters: unknown;
   resume(): Promise<void>;
   close(): void;
 }
@@ -122,6 +123,8 @@ function wrapTransport(raw: RawTransport): CreatedTransport {
         id: c.id,
         producerId: c.producerId,
         kind: c.kind as 'audio' | 'video',
+        // The browser needs these to build its decoding receiver — forward, never drop (see MsConsumer).
+        rtpParameters: c.rtpParameters,
         resume: () => c.resume(),
         close: () => c.close(),
       };

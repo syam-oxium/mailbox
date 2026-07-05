@@ -53,6 +53,13 @@ function fakeConsumer(producerId: string, kind: 'audio' | 'video'): FakeConsumer
     id: nextId('cons'),
     producerId,
     kind,
+    // A realistic, non-empty rtpParameters — mediasoup always supplies these, and the consume path
+    // MUST surface them to the browser. Keeping the fake non-empty stops the mock from matching the
+    // old `rtpParameters: {}` bug that killed every remote track.
+    rtpParameters: {
+      codecs: [{ mimeType: kind === 'audio' ? 'audio/opus' : 'video/VP8', payloadType: 100 }],
+      encodings: [{ ssrc: 111 }],
+    },
     resumed: false,
     closed: false,
     async resume() {
@@ -194,6 +201,13 @@ describe('SfuRoom — transports, produce, consume', () => {
     });
     expect(consumeParams.producerId).toBe(produced.producerId);
     expect(consumeParams.appData).toEqual({ source: 'mic' });
+    // REGRESSION GUARD: the response must carry the consumer's real rtpParameters, never `{}`. The
+    // browser feeds these into recvTransport.consume(...) to build its receiver — an empty blob makes
+    // every remote track dead (the symmetric no-media bug). Assert the populated shape flows through.
+    expect(consumeParams.rtpParameters).toEqual({
+      codecs: [{ mimeType: 'audio/opus', payloadType: 100 }],
+      encodings: [{ ssrc: 111 }],
+    });
     // Resuming the created consumer flips its resumed flag on the fake.
     await expect(room.resumeConsumer('peer-b', consumeParams.id)).resolves.toBeUndefined();
   });

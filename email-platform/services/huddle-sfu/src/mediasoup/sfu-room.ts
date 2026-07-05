@@ -180,7 +180,9 @@ export class SfuRoom {
       id: consumer.id,
       producerId: consumer.producerId,
       kind: consumer.kind,
-      rtpParameters: {},
+      // The consumer's REAL rtpParameters — the client feeds these to recvTransport.consume(...) to
+      // build its decoding receiver. Returning `{}` here silently kills every remote track (both ways).
+      rtpParameters: consumer.rtpParameters,
       appData: roomProducer.appData,
     };
   }
