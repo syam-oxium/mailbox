@@ -31,7 +31,7 @@
     "@email-platform/deliverability": "workspace:*",
     "@email-platform/reputation": "workspace:*",
     "lucide-react": "^0.468.0",
-    "next": "14.2.21",
+    "next": "14.2.35",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

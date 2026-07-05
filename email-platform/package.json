@@ -12,7 +12,11 @@
     "onlyBuiltDependencies": [
       "esbuild",
       "mediasoup"
-    ]
+    ],
+    "overrides": {
+      "vite": "^6.4.3",
+      "rollup": "^4.0.0"
+    }
   },
   "scripts": {
     "format": "prettier --write .",
@@ -49,7 +53,7 @@
     "typescript": "^5.7.2",
     "typescript-eslint": "^8.18.1",
     "vite-tsconfig-paths": "^5.1.4",
-    "vitest": "^2.1.8",
+    "vitest": "^3.2.6",
     "yaml": "^2.6.1"
   }
 }
