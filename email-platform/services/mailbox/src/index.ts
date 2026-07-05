@@ -21,6 +21,7 @@ export {
   InMemoryAttachmentBlobStore,
   SystemClock,
   SequentialIds,
+  RandomIds,
 } from './adapters/outbound/in-memory';
 export { FileMailboxRepo } from './adapters/outbound/file-store';
 export { FileAttachmentBlobStore } from './adapters/outbound/file-blob-store';

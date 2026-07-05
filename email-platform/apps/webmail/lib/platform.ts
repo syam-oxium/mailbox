@@ -19,6 +19,7 @@ import {
   InMemoryMailboxRepo,
   FileAttachmentBlobStore,
   FileMailboxRepo,
+  RandomIds,
   type MailboxRepo,
   type AttachmentBlobStore,
   type AttachmentMeta,
@@ -273,6 +274,10 @@ export function mailboxFor(email: string): { service: MailboxService; repo: Mail
       repo,
       blobs: shared.blobs,
       outbound: shared.outbound,
+      // Durable, collision-resistant ids (UUID). A sequential counter resets on every process
+      // restart and its ids then collide with already-persisted messages — overwriting old mail
+      // and merging unrelated threads. Never use SequentialIds for a persisted mailbox.
+      ids: new RandomIds(),
     });
     mb = { service: created.service, repo };
     shared.mailboxes.set(key, mb);

@@ -8,13 +8,14 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
  * the VERIFIED claims — so a chat member physically cannot name a mail (or any other) blob key they did
  * not upload here, regardless of key entropy or knowledge.
  *
- * The secret comes from `CHAT_ATTACHMENT_TOKEN_SECRET` when set (stable across instances/restarts);
- * otherwise a per-process random key — fine for a single-instance deployment, where the only cost of a
- * restart between upload and send is that the user re-attaches (tokens are short-lived anyway).
+ * The secret MUST come from `CHAT_ATTACHMENT_TOKEN_SECRET` in any real deployment. Next.js bundles the
+ * upload route handler and the `sendChatMessage` server-action SEPARATELY, so a module-level random key
+ * would differ between them — the token minted by the upload route would never verify in the send action
+ * and attachments would silently never send. The `randomBytes` fallback exists ONLY so `next dev` and
+ * unit tests work without configuration; production compose sets the env value (see docker-compose.yml).
  */
-const SECRET = process.env.CHAT_ATTACHMENT_TOKEN_SECRET
-  ? Buffer.from(process.env.CHAT_ATTACHMENT_TOKEN_SECRET, 'utf8')
-  : randomBytes(32);
+const ENV_SECRET = process.env.CHAT_ATTACHMENT_TOKEN_SECRET;
+const SECRET = ENV_SECRET ? Buffer.from(ENV_SECRET, 'utf8') : randomBytes(32);
 
 /** 30 minutes: long enough to compose a message, short enough to bound token replay. */
 const TTL_MS = 30 * 60 * 1000;

@@ -24,6 +24,11 @@ x-app-env: &app-env
   # inbound attachments are deliverable and survive restarts (webmail is the sole store/serve path).
   ATTACHMENT_STORE_DIR: /data/attachments
   INBOUND_SECRET: ${INBOUND_SECRET:?set INBOUND_SECRET in .env}
+  # HMAC secret binding a chat-attachment upload to its (conversation, uploader). MUST be a STABLE env
+  # value: Next.js bundles the upload route handler and the send server-action separately, so a
+  # module-level per-process default would differ between them and every upload token would fail to
+  # verify (attachments would silently never send). Generate once: openssl rand -hex 32.
+  CHAT_ATTACHMENT_TOKEN_SECRET: ${CHAT_ATTACHMENT_TOKEN_SECRET:?set in .env}
   # Outbound goes to the local Postfix container; per-domain DKIM is signed in-app from the store.
   SMTP_HOST: postfix
   SMTP_PORT: '587'

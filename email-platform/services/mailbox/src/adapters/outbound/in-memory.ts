@@ -3,7 +3,7 @@ import type { Draft, OutboxEntry } from '../../domain/compose';
 import type { Label } from '../../domain/folders';
 import type { Rule } from '../../domain/rules';
 import { DEFAULT_SETTINGS, type MailboxSettings } from '../../domain/settings';
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, createHash, randomUUID } from 'node:crypto';
 import type {
   AttachmentBlobStore,
   Clock,
@@ -124,5 +124,19 @@ export class SequentialIds implements IdGenerator {
     const n = (this.counters.get(prefix) ?? 0) + 1;
     this.counters.set(prefix, n);
     return `${prefix}-${n}`;
+  }
+}
+
+/**
+ * Collision-resistant id generator for PRODUCTION. Ids embed a random UUID so message ids,
+ * `messageIdHeader`s, and thread ids stay globally unique across process restarts and across
+ * mailboxes. A sequential counter (SequentialIds) is unsafe in a durable deployment: it resets to
+ * 1 on every restart, so new ids collide with already-persisted ones — overwriting old messages
+ * (they vanish) and merging unrelated conversations into one thread. SequentialIds is kept for
+ * deterministic tests only.
+ */
+export class RandomIds implements IdGenerator {
+  next(prefix = 'id') {
+    return `${prefix}-${randomUUID()}`;
   }
 }
