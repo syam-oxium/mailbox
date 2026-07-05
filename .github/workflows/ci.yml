@@ -56,6 +56,9 @@ jobs:
 
   secret-scan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read # gitleaks-action lists PR commits via the API when scanning pull_request events
     defaults:
       run:
         working-directory: .
