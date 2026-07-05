@@ -62,8 +62,9 @@ const notFound = () => new Response(null, { status: 404 });
 
 export async function GET(
   request: Request,
-  { params }: { params: { messageId: string; attachmentId: string } },
+  props: { params: Promise<{ messageId: string; attachmentId: string }> },
 ): Promise<Response> {
+  const params = await props.params;
   await ensureSeeded();
 
   const actor = getActor();

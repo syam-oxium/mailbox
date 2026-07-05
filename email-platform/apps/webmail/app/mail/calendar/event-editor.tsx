@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type JSX } from 'react';
 import { Button, Input, Label, Switch, Textarea } from '@email-platform/ui';
 import {
   AlertDialog,

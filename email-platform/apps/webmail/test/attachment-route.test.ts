@@ -17,7 +17,7 @@ import { GET } from '@app/app/api/attachments/[messageId]/[attachmentId]/route';
 
 const call = (attachmentId = 'att_x', qs = '', headers?: Record<string, string>) =>
   GET(new Request(`http://localhost/api/attachments/m1/${attachmentId}${qs}`, { headers }), {
-    params: { messageId: 'm1', attachmentId },
+    params: Promise.resolve({ messageId: 'm1', attachmentId }),
   });
 
 const png = (contentType = 'image/png', size = 3) => ({

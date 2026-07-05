@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type JSX } from 'react';
 import { cn, Input } from '@email-platform/ui';
 import { Popover, PopoverContent, PopoverTrigger } from '@email-platform/ui/popover';
 import { Check, Clock } from 'lucide-react';

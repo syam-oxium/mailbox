@@ -16,5 +16,9 @@ export default defineConfig({
     setupFiles: ['./test/setup.ts'],
     include: ['test/**/*.test.tsx', 'test/**/*.test.ts'],
     css: false,
+    // Heavy jsdom interaction tests can exceed the 5s default under parallel CPU load (each passes
+    // in <0.5s in isolation); give headroom so they don't flake. Matches vitest.shared.ts.
+    testTimeout: 20000,
+    hookTimeout: 20000,
   },
 });

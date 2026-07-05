@@ -1,4 +1,4 @@
-import { cookies } from 'next/headers';
+import { cookies, type UnsafeUnwrappedCookies } from 'next/headers';
 import {
   createIdentityDirectory,
   fileOrganizationAdapters,
@@ -281,7 +281,7 @@ export function mailboxFor(email: string): { service: MailboxService; repo: Mail
 }
 
 function currentEmail(): string | null {
-  const token = cookies().get(SESSION_COOKIE)?.value;
+  const token = (cookies() as unknown as UnsafeUnwrappedCookies).get(SESSION_COOKIE)?.value;
   if (!token) return null;
   return shared.sessions.verify(token)?.email ?? null;
 }

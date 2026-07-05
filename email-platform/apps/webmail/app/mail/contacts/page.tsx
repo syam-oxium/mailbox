@@ -14,7 +14,8 @@ interface ContactItem {
   emails: { address: string }[];
 }
 
-export default async function ContactsPage({ searchParams }: { searchParams?: { q?: string } }) {
+export default async function ContactsPage(props: { searchParams?: Promise<{ q?: string }> }) {
+  const searchParams = await props.searchParams;
   await ensureSeeded();
   const q = searchParams?.q ?? '';
   const personal = await platform.contacts.search(platform.owner, q);

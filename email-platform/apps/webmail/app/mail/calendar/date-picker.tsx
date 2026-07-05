@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type JSX } from 'react';
 import { cn } from '@email-platform/ui';
 import { Popover, PopoverContent, PopoverTrigger } from '@email-platform/ui/popover';
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';

@@ -1,4 +1,4 @@
-import { cookies } from 'next/headers';
+import { cookies, type UnsafeUnwrappedCookies } from 'next/headers';
 import type { Role } from '@email-platform/contracts';
 import { platform } from './platform';
 
@@ -12,7 +12,7 @@ export interface Actor {
 }
 
 export function getActor(): Actor | null {
-  const token = cookies().get(SESSION_COOKIE)?.value;
+  const token = (cookies() as unknown as UnsafeUnwrappedCookies).get(SESSION_COOKIE)?.value;
   if (!token) return null;
   const claims = platform.sessions.verify(token);
   if (!claims) return null;
@@ -38,7 +38,7 @@ function useSecureCookie(): boolean {
 }
 
 export function setSessionCookie(token: string): void {
-  cookies().set(SESSION_COOKIE, token, {
+  (cookies() as unknown as UnsafeUnwrappedCookies).set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: 'lax',
     secure: useSecureCookie(),
@@ -48,5 +48,5 @@ export function setSessionCookie(token: string): void {
 }
 
 export function clearSessionCookie(): void {
-  cookies().delete(SESSION_COOKIE);
+  (cookies() as unknown as UnsafeUnwrappedCookies).delete(SESSION_COOKIE);
 }

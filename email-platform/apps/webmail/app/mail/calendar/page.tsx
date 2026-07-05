@@ -36,7 +36,8 @@ function toOccurrenceVM(occ: Occurrence): OccurrenceVM {
  * `?week=YYYY-MM-DD` param so week navigation re-fetches — expands occurrences for it, and hands the
  * serialized payload to the client view. `force-dynamic` keeps it per-request (auth + now-relative).
  */
-export default async function CalendarPage({ searchParams }: { searchParams?: { week?: string } }) {
+export default async function CalendarPage(props: { searchParams?: Promise<{ week?: string }> }) {
+  const searchParams = await props.searchParams;
   await ensureSeeded();
 
   const now = new Date();

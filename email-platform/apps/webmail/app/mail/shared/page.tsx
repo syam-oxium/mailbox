@@ -6,11 +6,10 @@ import { PageShell } from '@app/components/page-shell';
 
 export const dynamic = 'force-dynamic';
 
-export default async function SharedPage({
-  searchParams,
-}: {
-  searchParams?: Record<string, string | string[] | undefined>;
+export default async function SharedPage(props: {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  const searchParams = await props.searchParams;
   await ensureSeeded();
   const view = paramsToViewState(
     new URLSearchParams(
