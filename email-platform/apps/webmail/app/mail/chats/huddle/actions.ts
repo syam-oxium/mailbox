@@ -107,7 +107,13 @@ function iceServers(userEmail: string, nowMs: number): IceServer[] {
   const turnSecret = process.env.TURN_SECRET?.trim();
   if (turnSecret) {
     const { username, credential } = turnCredential(turnSecret, userEmail, nowMs);
-    servers.push({ urls: `turn:${turnHost}:3478`, username, credential });
+    // TURN over UDP (the fast relay for symmetric-NAT clients) AND over TCP on the SAME 3478 listener.
+    // The TCP relay is the fix for "Huddle unavailable" on networks that block UDP outright (common on
+    // corporate/campus/mobile Wi-Fi): there, direct media, STUN, and TURN-over-UDP all get dropped, so
+    // the browser can only reach the media server by tunnelling the relay over TCP. `iceTransportPolicy`
+    // stays 'all' (SFU + P2P), so a UDP-capable network still prefers the fast direct path.
+    servers.push({ urls: `turn:${turnHost}:3478?transport=udp`, username, credential });
+    servers.push({ urls: `turn:${turnHost}:3478?transport=tcp`, username, credential });
   }
   return servers;
 }

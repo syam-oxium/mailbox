@@ -86,6 +86,7 @@ describe('mintHuddleTicket', () => {
     expect(res.ok).toBe(true);
     expect(res.ticket).toBeDefined();
     expect(res.ticket!.wsUrl).toBe('wss://mail.example.test/huddle/ws');
+    // No TURN_SECRET in this test → STUN-only (TURN relay is opt-in via env).
     expect(res.ticket!.iceServers).toEqual([{ urls: 'stun:stun.example.test:3478' }]);
 
     // The token round-trips through the gateway's own verifier under the shared secret — proving
@@ -116,6 +117,27 @@ describe('mintHuddleTicket', () => {
     expect(res.ok).toBe(false);
     expect(res.ticket).toBeUndefined();
     expect(getConversationFn).not.toHaveBeenCalled();
+  });
+
+  it('adds TURN over BOTH udp and tcp when TURN_SECRET is set (tcp = UDP-blocked-network fix)', async () => {
+    process.env.TURN_SECRET = 'turn-secret';
+    process.env.HUDDLE_TURN_HOST = 'turn.example.test';
+    actor.mockReturnValue(signedIn(MEMBER));
+    getConversationFn.mockResolvedValue(privateDm());
+
+    const res = await mintHuddleTicket(CONV_ID);
+    expect(res.ok).toBe(true);
+    const urls = res.ticket!.iceServers.map((s) => s.urls);
+    expect(urls).toContain('stun:stun.example.test:3478');
+    expect(urls).toContain('turn:turn.example.test:3478?transport=udp');
+    // The TCP relay is the important one — it punches through networks that drop all UDP.
+    expect(urls).toContain('turn:turn.example.test:3478?transport=tcp');
+    // The TURN entries carry time-limited HMAC creds; STUN carries none.
+    const tcp = res.ticket!.iceServers.find((s) => s.urls.includes('transport=tcp'));
+    expect(tcp?.username).toContain(':me@acme.com');
+    expect(tcp?.credential).toBeTruthy();
+    delete process.env.TURN_SECRET;
+    delete process.env.HUDDLE_TURN_HOST;
   });
 
   it('fails closed when the conversation does not exist', async () => {

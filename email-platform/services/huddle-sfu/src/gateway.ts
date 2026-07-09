@@ -127,9 +127,12 @@ export class HuddleGateway {
     const token = new URL(req.url ?? '', 'http://localhost').searchParams.get('token') ?? undefined;
     const verified = verifyGatewayTicket(token, secret);
     if (!verified.ok) {
+      // Log the rejection so a ticket-secret/param mismatch is visible instead of a silent 4401.
+      console.warn('[huddle-sfu] WS rejected: bad or absent ticket (4401)');
       this.rejectUnauthorized(ws);
       return;
     }
+    console.log(`[huddle-sfu] WS connected: ${verified.ticket.userEmail}`);
     const conn: RoomConn = {
       userEmail: verified.ticket.userEmail,
       send: (data) => {
@@ -239,6 +242,9 @@ export class HuddleGateway {
     }
     state.huddleId = huddleId;
     state.kind = huddleKind;
+    console.log(
+      `[huddle-sfu] join: ${state.ticket.userEmail} → ${huddleId} (kind=${huddleKind}, peers=${result.peers.length})`,
+    );
 
     // CHANNEL huddles: bring up (or reuse) the mediasoup Router for this huddle and register the peer,
     // then tell the newcomer about producers already live in the room so it can consume them. DM
