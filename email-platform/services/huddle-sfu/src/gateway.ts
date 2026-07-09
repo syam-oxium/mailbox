@@ -160,6 +160,12 @@ export class HuddleGateway {
       this.sendEnvelope(ws, errorEvent(this.meta(), 'BAD_FRAME', 'malformed signal frame'));
       return;
     }
+    // Trace each SFU negotiation RPC so the FIRST one the client fails to send is visible — the
+    // definitive signal for "connects to signaling but no media" (ICE relay noise like signal.ice
+    // and the already-logged join are excluded to keep it readable).
+    if (env.type !== 'signal.ice' && env.type !== 'join') {
+      console.log(`[huddle-sfu] rpc ← ${env.type} (${state.ticket.userEmail})`);
+    }
     switch (env.type) {
       case 'join':
         return this.onJoin(ws, state, env);
