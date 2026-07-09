@@ -17,6 +17,8 @@ import {
 
 class FakeConnector implements ExternalMailConnector {
   verifyCalls = 0;
+  listCalls = 0;
+  fetchCalls = 0;
   sent: { account: ExternalMailAccount; mail: OutgoingExternalMail }[] = [];
   failVerify = false;
   failList = false;
@@ -36,6 +38,7 @@ class FakeConnector implements ExternalMailConnector {
   ): Promise<ExternalMessageSummary[]> {
     this.lastAccount = account;
     this.lastFolder = opts.folder;
+    this.listCalls += 1;
     if (this.failList) throw new Error('Could not reach imap.example.com');
     return this.inbox;
   }
@@ -44,6 +47,7 @@ class FakeConnector implements ExternalMailConnector {
     folder: ExternalFolder,
   ): Promise<ExternalMessage | null> {
     this.lastFolder = folder;
+    this.fetchCalls += 1;
     return this.message;
   }
   async send(account: ExternalMailAccount, mail: OutgoingExternalMail): Promise<void> {
@@ -82,6 +86,9 @@ class FakeOAuth implements MailOAuthConnector {
 
 class FixedClock {
   private t = 0;
+  advance(ms: number): void {
+    this.t += ms;
+  }
   now(): Date {
     this.t += 1000;
     return new Date(this.t);
@@ -102,14 +109,15 @@ function makeService() {
   const repo = new InMemoryExternalAccountRepo();
   const connector = new FakeConnector();
   const oauth = new FakeOAuth('gmail');
+  const clock = new FixedClock();
   const service = new ExternalMailboxService({
     repo,
     connector,
     oauth: [oauth, new FakeOAuth('outlook')],
     ids: new SeqIds(),
-    clock: new FixedClock(),
+    clock,
   });
-  return { service, repo, connector, oauth };
+  return { service, repo, connector, oauth, clock };
 }
 
 function passwordInput(overrides: Partial<AddAccountInput> = {}): AddAccountInput {
@@ -424,6 +432,129 @@ describe('folders', () => {
 
     await service.readMessage({ ownerEmail: OWNER, id: view.id, folder: 'trash', uid: 4 });
     expect(connector.lastFolder).toBe('trash');
+  });
+});
+
+describe('read cache (stale-while-revalidate)', () => {
+  const row = (uid: number, seen = false): ExternalMessageSummary => ({
+    uid,
+    subject: `msg ${uid}`,
+    from: { name: 'Ada', address: 'ada@partner.com' },
+    date: new Date(uid * 1000),
+    seen,
+  });
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it('serves a fresh listing from cache without hitting the connector', async () => {
+    const { service, connector } = makeService();
+    const view = await service.addAccount(passwordInput());
+    connector.inbox = [row(1)];
+
+    const first = await service.listFolder({ ownerEmail: OWNER, id: view.id });
+    const second = await service.listFolder({ ownerEmail: OWNER, id: view.id });
+    expect(connector.listCalls).toBe(1);
+    expect(second).toEqual(first);
+  });
+
+  it('serves a stale listing instantly and refreshes it in the background', async () => {
+    const { service, connector, clock } = makeService();
+    const view = await service.addAccount(passwordInput());
+    connector.inbox = [row(1)];
+    await service.listFolder({ ownerEmail: OWNER, id: view.id });
+
+    clock.advance(60_000); // past fresh, within the stale window
+    connector.inbox = [row(2), row(1)];
+    const stale = await service.listFolder({ ownerEmail: OWNER, id: view.id });
+    expect(stale.map((r) => r.uid)).toEqual([1]); // instant: the cached rows
+    await flush(); // let the background refresh land
+    expect(connector.listCalls).toBe(2);
+
+    const next = await service.listFolder({ ownerEmail: OWNER, id: view.id });
+    expect(next.map((r) => r.uid)).toEqual([2, 1]); // refreshed for the next render
+  });
+
+  it('blocks on the provider only when the cache is truly cold (very old)', async () => {
+    const { service, connector, clock } = makeService();
+    const view = await service.addAccount(passwordInput());
+    connector.inbox = [row(1)];
+    await service.listFolder({ ownerEmail: OWNER, id: view.id });
+
+    clock.advance(20 * 60_000); // beyond the stale window
+    connector.inbox = [row(3)];
+    const rows = await service.listFolder({ ownerEmail: OWNER, id: view.id });
+    expect(rows.map((r) => r.uid)).toEqual([3]); // waited for the live pull
+    expect(connector.listCalls).toBe(2);
+  });
+
+  it('separate folders cache separately', async () => {
+    const { service, connector } = makeService();
+    const view = await service.addAccount(passwordInput());
+    await service.listFolder({ ownerEmail: OWNER, id: view.id });
+    await service.listFolder({ ownerEmail: OWNER, id: view.id, folder: 'sent' });
+    expect(connector.listCalls).toBe(2);
+  });
+
+  it('caches message bodies — reopening a message never re-fetches', async () => {
+    const { service, connector } = makeService();
+    const view = await service.addAccount(passwordInput());
+    connector.message = {
+      ...row(7, true),
+      to: [],
+      cc: [],
+      text: 'body',
+    };
+
+    const a = await service.readMessage({ ownerEmail: OWNER, id: view.id, uid: 7 });
+    const b = await service.readMessage({ ownerEmail: OWNER, id: view.id, uid: 7 });
+    expect(connector.fetchCalls).toBe(1);
+    expect(b).toEqual(a);
+  });
+
+  it('briefly caches a missing message so stale links do not re-query the provider', async () => {
+    const { service, connector, clock } = makeService();
+    const view = await service.addAccount(passwordInput());
+    connector.message = null;
+
+    expect(await service.readMessage({ ownerEmail: OWNER, id: view.id, uid: 9 })).toBeNull();
+    expect(await service.readMessage({ ownerEmail: OWNER, id: view.id, uid: 9 })).toBeNull();
+    expect(connector.fetchCalls).toBe(1); // second null came from the cache
+
+    clock.advance(60_000); // null TTL is short — a later visit re-checks the server
+    connector.message = { ...row(9, true), to: [], cc: [], text: 'arrived late' };
+    const found = await service.readMessage({ ownerEmail: OWNER, id: view.id, uid: 9 });
+    expect(found?.text).toBe('arrived late');
+    expect(connector.fetchCalls).toBe(2);
+  });
+
+  it('patches the cached listing to seen after a message is opened', async () => {
+    const { service, connector } = makeService();
+    const view = await service.addAccount(passwordInput());
+    connector.inbox = [row(7), row(6)];
+    await service.listFolder({ ownerEmail: OWNER, id: view.id });
+
+    connector.message = { ...row(7, true), to: [], cc: [], text: 'body' };
+    await service.readMessage({ ownerEmail: OWNER, id: view.id, uid: 7 });
+
+    const rows = await service.listFolder({ ownerEmail: OWNER, id: view.id });
+    expect(connector.listCalls).toBe(1); // still served from cache
+    expect(rows.find((r) => r.uid === 7)?.seen).toBe(true);
+    expect(rows.find((r) => r.uid === 6)?.seen).toBe(false);
+  });
+
+  it('sending invalidates the cached Sent listing', async () => {
+    const { service, connector } = makeService();
+    const view = await service.addAccount(passwordInput());
+    await service.listFolder({ ownerEmail: OWNER, id: view.id, folder: 'sent' });
+    await service.listFolder({ ownerEmail: OWNER, id: view.id, folder: 'sent' });
+    expect(connector.listCalls).toBe(1);
+
+    await service.sendFromAccount({
+      ownerEmail: OWNER,
+      id: view.id,
+      mail: { to: ['ada@partner.com'], subject: 'x', text: 'y' },
+    });
+    await service.listFolder({ ownerEmail: OWNER, id: view.id, folder: 'sent' });
+    expect(connector.listCalls).toBe(2);
   });
 });
 

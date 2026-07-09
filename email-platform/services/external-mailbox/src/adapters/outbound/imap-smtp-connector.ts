@@ -109,6 +109,20 @@ const IMAP_POOL = new Map<string, PooledImap[]>();
 const MAX_CONNS_PER_ACCOUNT = 3;
 const IMAP_IDLE_MS = 4 * 60_000;
 
+// A mailbox layout (folder names + special-use flags) almost never changes, but resolving it costs a
+// LIST round trip — previously paid on EVERY non-inbox folder view and message open. Cache it per
+// account for a few minutes.
+const BOX_CACHE = new Map<string, { at: number; boxes: ListResponse[] }>();
+const BOX_CACHE_TTL_MS = 5 * 60_000;
+
+async function listBoxesCached(key: string, client: ImapFlow): Promise<ListResponse[]> {
+  const hit = BOX_CACHE.get(key);
+  if (hit && Date.now() - hit.at <= BOX_CACHE_TTL_MS) return hit.boxes;
+  const boxes = await client.list();
+  BOX_CACHE.set(key, { at: Date.now(), boxes });
+  return boxes;
+}
+
 /** Pool key: stable per account (an OAuth token refresh does NOT invalidate an already-open session). */
 function imapPoolKey(account: ExternalMailAccount): string {
   return `${account.imap.host}:${account.imap.port}:${account.credentials.user}`;
@@ -271,7 +285,8 @@ export class ImapSmtpConnector implements ExternalMailConnector {
     opts: { folder: ExternalFolder; limit: number },
   ): Promise<ExternalMessageSummary[]> {
     return this.withImap(account, async (client) => {
-      const boxes = opts.folder === 'inbox' ? [] : await client.list();
+      const boxes =
+        opts.folder === 'inbox' ? [] : await listBoxesCached(imapPoolKey(account), client);
       const path = resolveMailboxPath(boxes, opts.folder);
 
       // No mailbox for this section. For `starred` fall back to the flagged messages in INBOX
@@ -334,7 +349,7 @@ export class ImapSmtpConnector implements ExternalMailConnector {
   ): Promise<ExternalMessage | null> {
     return this.withImap(account, async (client) => {
       // Starred falls back to INBOX (its rows come from the flagged search there).
-      const boxes = folder === 'inbox' ? [] : await client.list();
+      const boxes = folder === 'inbox' ? [] : await listBoxesCached(imapPoolKey(account), client);
       const path = resolveMailboxPath(boxes, folder) ?? (folder === 'starred' ? 'INBOX' : null);
       if (!path) return null;
       const lock = await client.getMailboxLock(path);
