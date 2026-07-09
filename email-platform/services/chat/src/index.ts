@@ -13,6 +13,7 @@ export type {
 export {
   SystemClock,
   SequentialIds,
+  RandomIds,
   InMemoryChatRepo,
   InProcessChatRealtime,
   InMemoryPresenceStore,

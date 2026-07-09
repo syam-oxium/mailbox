@@ -15,11 +15,18 @@ import {
   cn,
 } from '@email-platform/ui';
 import { Hash, Lock, Check } from 'lucide-react';
-import { createChannel } from '../actions';
+import { createChannel, moveConversationToSectionAction } from '../actions';
 
 export interface CreateChannelModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /**
+   * When set, the new channel is filed straight into this custom sidebar section (the per-section
+   * "+" flow) — no create-then-move dance. Omitted for the plain Channels "+" button.
+   */
+  sectionId?: string;
+  /** The target section's display name, echoed in the dialog copy so the destination is obvious. */
+  sectionName?: string;
 }
 
 type Step = 'name' | 'visibility';
@@ -46,7 +53,12 @@ function slugify(raw: string): string {
  * picks Public vs Private. On create it calls `createChannel(name, { visibility })` and routes to the
  * new channel. Resets to Step 1 whenever it re-opens.
  */
-export function CreateChannelModal({ open, onOpenChange }: CreateChannelModalProps) {
+export function CreateChannelModal({
+  open,
+  onOpenChange,
+  sectionId,
+  sectionName,
+}: CreateChannelModalProps) {
   const router = useRouter();
   const [step, setStep] = useState<Step>('name');
   const [name, setName] = useState('');
@@ -76,11 +88,15 @@ export function CreateChannelModal({ open, onOpenChange }: CreateChannelModalPro
     setBusy(true);
     setError(null);
     const result = await createChannel(channelName, { visibility });
-    setBusy(false);
     if (result.ok && result.id) {
+      // Per-section create: file the fresh channel into the target section before navigating, so it
+      // appears there (not in the default Channels group) on the very first render.
+      if (sectionId) await moveConversationToSectionAction(result.id, sectionId);
+      setBusy(false);
       handleOpenChange(false);
       router.push(`/mail/chats?c=${encodeURIComponent(result.id)}`);
     } else {
+      setBusy(false);
       setError('Could not create the channel. Try a different name.');
     }
   };
@@ -99,7 +115,9 @@ export function CreateChannelModal({ open, onOpenChange }: CreateChannelModalPro
               <DialogTitle className="font-serif text-xl font-normal">Create a channel</DialogTitle>
               <DialogDescription className="mt-0.5">
                 {step === 'name'
-                  ? 'Channels are where your team gets things done.'
+                  ? sectionName
+                    ? `New channel in your "${sectionName}" section.`
+                    : 'Channels are where your team gets things done.'
                   : 'Choose who can find and join this channel.'}
               </DialogDescription>
             </div>

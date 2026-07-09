@@ -16,6 +16,8 @@ import {
   sanitizeBookmarkUrl,
   MAX_SECTION_NAME_LEN,
   FileChatRepo,
+  InMemoryChatRepo,
+  RandomIds,
   InProcessChatRealtime,
   InMemoryPresenceStore,
   type Clock,
@@ -1099,5 +1101,34 @@ describe('chat / bookmarks (conversation-shared, §4.3)', () => {
     const conv = await reopened.getConversation(chan.id);
     expect(conv?.pinnedMessageIds).toEqual([m.id]);
     expect(conv?.bookmarks?.[0]).toMatchObject({ label: 'Docs', url: 'https://a.com' });
+  });
+});
+
+describe('persisted ids survive a restart (RandomIds — the section-1 collision regression)', () => {
+  it('sections created across "restarts" (fresh service, SAME repo) get distinct ids', async () => {
+    // Live bug: the platform composed the chat service with the default SequentialIds, whose counter
+    // resets on every redeploy — so "Design Team" (pre-restart) and "Accounts" (post-restart) BOTH
+    // minted `section-1`, and the sidebar rendered identical contents under every custom section.
+    // The production composition now passes RandomIds; this drives that exact restart sequence.
+    const repo = new InMemoryChatRepo();
+    const before = createChat({ repo, ids: new RandomIds() });
+    await before.service.createSidebarSection('u@x.com', 'Design Team');
+
+    // Simulate the redeploy: a brand-new service instance over the SAME persisted repo.
+    const after = createChat({ repo, ids: new RandomIds() });
+    await after.service.createSidebarSection('u@x.com', 'Accounts');
+
+    const sections = await after.service.listSidebarSections('u@x.com');
+    expect(sections).toHaveLength(2);
+    expect(new Set(sections.map((s) => s.id)).size).toBe(2);
+  });
+
+  it('channels created across "restarts" get distinct ids too (same hazard)', async () => {
+    const repo = new InMemoryChatRepo();
+    const before = createChat({ repo, ids: new RandomIds() });
+    const a = await before.service.createChannel('alpha', 'u@x.com');
+    const after = createChat({ repo, ids: new RandomIds() });
+    const b = await after.service.createChannel('beta', 'u@x.com');
+    expect(a.id).not.toBe(b.id);
   });
 });

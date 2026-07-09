@@ -55,6 +55,7 @@ import {
   FileChatRepo,
   InProcessChatRealtime,
   InMemoryPresenceStore,
+  RandomIds as ChatRandomIds,
   type ChatRepo,
 } from '@email-platform/chat';
 import {
@@ -251,6 +252,11 @@ function buildShared(): Shared {
     // Constructed explicitly (rather than defaulted inside createChat) so it is the single instance
     // memoized on globalThis alongside the realtime hub. Phase-11 swaps it for a Redis-TTL adapter.
     presence: new InMemoryPresenceStore(),
+    // Collision-resistant ids over the PERSISTED chat repo. The default SequentialIds resets to 1 on
+    // every restart, so post-redeploy sections/channels/messages collided with already-stored ids —
+    // proven live when two sidebar sections both minted `section-1` and every custom section rendered
+    // the same channels. Same rule as the mailbox composition below: never SequentialIds when durable.
+    ids: new ChatRandomIds(),
     ...(chatRepo ? { repo: chatRepo } : {}),
   });
   // Durable huddle records (huddle plan §5.3). Co-located with the chat store dir (a huddle is a facet

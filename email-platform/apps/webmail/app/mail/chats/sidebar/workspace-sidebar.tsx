@@ -60,6 +60,9 @@ export function WorkspaceSidebar({
 }: WorkspaceSidebarProps) {
   const [createOpen, setCreateOpen] = useState(false);
   const [createSectionOpen, setCreateSectionOpen] = useState(false);
+  // Per-section channel creation (the "+" on a custom section header): the new channel is created AND
+  // filed into this section in one step. Null = the targeted create modal is closed.
+  const [createInSection, setCreateInSection] = useState<SidebarSectionVM | null>(null);
 
   // Custom sections sorted by order; the set of section ids that actually exist (to guard membership).
   const sortedSections = useMemo(
@@ -190,7 +193,20 @@ export function WorkspaceSidebar({
             collapsible
             collapsed={section.collapsed}
             onToggleCollapsed={() => onToggleSectionCollapsed?.(section)}
-            action={<SectionMenu section={section} />}
+            action={
+              <span className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  aria-label={`Create channel in ${section.name}`}
+                  title="Create channel in this section"
+                  onClick={() => setCreateInSection(section)}
+                  className="flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <Plus className="size-4" aria-hidden="true" />
+                </button>
+                <SectionMenu section={section} />
+              </span>
+            }
           >
             {rows.map(renderRow)}
           </SidebarSection>
@@ -207,6 +223,16 @@ export function WorkspaceSidebar({
       </button>
 
       <CreateChannelModal open={createOpen} onOpenChange={setCreateOpen} />
+      {/* Targeted create: keyed by section so re-opening for another section resets the 2-step form. */}
+      <CreateChannelModal
+        key={createInSection?.id ?? 'none'}
+        open={createInSection !== null}
+        onOpenChange={(next) => {
+          if (!next) setCreateInSection(null);
+        }}
+        sectionId={createInSection?.id}
+        sectionName={createInSection?.name}
+      />
       <CreateSectionModal open={createSectionOpen} onOpenChange={setCreateSectionOpen} />
     </nav>
   );

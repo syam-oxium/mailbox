@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import {
   canSee,
   normalizeConversation,
@@ -39,6 +40,19 @@ export class SequentialIds implements IdGenerator {
     const n = (this.counters.get(prefix) ?? 0) + 1;
     this.counters.set(prefix, n);
     return `${prefix}-${n}`;
+  }
+}
+
+/**
+ * Collision-resistant id generator for PRODUCTION (mirrors the mailbox's RandomIds). A sequential
+ * counter is unsafe over a PERSISTED chat repo: it resets to 1 on every restart, so new ids collide
+ * with already-stored ones — proven live when two sidebar sections both minted `section-1` across a
+ * redeploy and every custom section rendered the same channels. The same hazard applies to message
+ * and channel ids. SequentialIds is kept for deterministic tests only.
+ */
+export class RandomIds implements IdGenerator {
+  next(prefix: string): string {
+    return `${prefix}-${randomUUID()}`;
   }
 }
 
