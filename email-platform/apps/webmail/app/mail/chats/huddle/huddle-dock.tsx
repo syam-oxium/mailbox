@@ -1,13 +1,27 @@
 'use client';
 
-import { useCallback, useMemo } from 'react';
-import { cn } from '@email-platform/ui';
-import { Headphones, Loader2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Button, cn } from '@email-platform/ui';
+import {
+  Check,
+  Headphones,
+  Link2,
+  Loader2,
+  Maximize2,
+  Mic,
+  MicOff,
+  Minimize2,
+  PhoneOff,
+  Video,
+  VideoOff,
+} from 'lucide-react';
 import { useHuddle, type HuddleParticipantView } from './use-huddle';
 import { useHuddleRecorder, formatElapsed, recordGridCols } from './use-huddle-recorder';
+import { useActiveSpeaker } from './use-active-speaker';
 import { ParticipantTile } from './participant-tile';
 import { ScreenTile } from './screen-tile';
 import { HuddleControls } from './huddle-controls';
+import { HuddleRosterButton } from './huddle-roster';
 import type { HuddleTicket } from './actions';
 
 export interface HuddleDockProps {
@@ -18,17 +32,17 @@ export interface HuddleDockProps {
    * (the dock renders nothing). The parent shell mints it via `mintHuddleTicket` on Start/Join.
    */
   ticket: HuddleTicket | null;
-  /** Called when the user leaves (or the call fails) so the shell can drop the ticket + close the dock. */
+  /** Called when the user leaves (or the call ends/fails) so the shell can drop the ticket + close it. */
   onClose: () => void;
-  /**
-   * Layout mode. `'band'` (default) = a full-width strip under the channel header (legacy). `'panel'` =
-   * a full-height side column beside the chat (video fills, controls pinned to the bottom) — the
-   * horizontal, video-call-style layout.
-   */
-  variant?: 'band' | 'panel';
+  /** The huddle's conversation id — powers the "Copy link" share affordance. Optional (unit tests omit it). */
+  conversationId?: string;
+  /** The conversation's display title, for the "Huddle in #channel" info label. */
+  conversationTitle?: string;
+  /** The conversation kind, to phrase the info label (`#channel` vs `with <name>`). */
+  conversationKind?: 'channel' | 'dm';
 }
 
-/** A short, human status line for the dock header while the call is coming up or has ended. */
+/** A short, human status line for the dock while the call is coming up or has ended. */
 function statusLabel(status: ReturnType<typeof useHuddle>['status']): string {
   switch (status) {
     case 'connecting':
@@ -44,21 +58,59 @@ function statusLabel(status: ReturnType<typeof useHuddle>['status']): string {
   }
 }
 
+/** "Copy link" button — copies the huddle's conversation URL, with a transient "Copied" confirmation. */
+function CopyLinkButton({ conversationId }: { conversationId: string }) {
+  const [copied, setCopied] = useState(false);
+  const onCopy = useCallback(async () => {
+    try {
+      const url = `${window.location.origin}/mail/chats?c=${encodeURIComponent(conversationId)}`;
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard blocked (no permission / insecure context) — leave the button idle rather than error.
+    }
+  }, [conversationId]);
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      aria-label="Copy huddle link"
+      onClick={() => void onCopy()}
+      className="gap-1.5"
+    >
+      {copied ? (
+        <Check className="size-4 text-emerald-600" aria-hidden="true" />
+      ) : (
+        <Link2 className="size-4" aria-hidden="true" />
+      )}
+      {copied ? 'Copied' : 'Copy link'}
+    </Button>
+  );
+}
+
 /**
- * The active-call dock (huddle plan §5.4): mounted ONLY while `ticket` is non-null. It owns the
- * `useHuddle` media engine and renders the participant tiles + mute/video/screen-share/device/leave
- * controls. In `'panel'` mode it fills a side column beside the chat (horizontal split); in `'band'`
- * mode it is the legacy full-width strip. Leaving (or a failed connect) calls `onClose`. Beige/serif
- * tokens; no raw radix.
+ * The active-call dock (huddle plan §5.4) — a FLOATING Slack-style widget mounted while `ticket` is set.
+ * It owns the `useHuddle` media engine and renders in two states the user toggles: a compact `mini`
+ * card (a strip of tiles + core controls) and an `expanded` panel (the full video stage + all controls,
+ * roster, copy-link). The person talking is highlighted (`useActiveSpeaker`). The call ends → the dock
+ * closes (via the `status → 'left'` effect); re-joining re-mounts it. Beige/serif tokens; no raw radix.
  */
-export function HuddleDock({ myEmail, ticket, onClose, variant = 'band' }: HuddleDockProps) {
+export function HuddleDock({
+  myEmail,
+  ticket,
+  onClose,
+  conversationId,
+  conversationTitle,
+  conversationKind,
+}: HuddleDockProps) {
   const {
     status,
     participants,
     muted,
     videoOn,
     videoAvailable,
-    speaking,
     localStream,
     remoteStreams,
     screensharing,
@@ -85,12 +137,25 @@ export function HuddleDock({ myEmail, ticket, onClose, variant = 'band' }: Huddl
     remoteScreenStreams,
   });
 
-  const leaveAndClose = () => {
-    leave();
-    onClose();
-  };
-
   const selfEmail = useMemo(() => myEmail.trim().toLowerCase(), [myEmail]);
+
+  // Who is talking right now — drives the emerald "speaking" ring on each tile (only the person
+  // talking is highlighted). `speakingEmails` is usually a single active speaker at a time.
+  const { speakingEmails } = useActiveSpeaker({
+    selfEmail,
+    localStream,
+    remoteStreams,
+    muted,
+  });
+
+  const [display, setDisplay] = useState<'mini' | 'expanded'>('mini');
+
+  // The call ended (I left, or the socket dropped a connected call) → close the dock. This is the SINGLE
+  // close path, so leaving calls `leave()` only (never `onClose` directly) and the dock never
+  // double-fires `onClose`.
+  useEffect(() => {
+    if (status === 'left') onClose();
+  }, [status, onClose]);
 
   /** The stream backing a participant's tile: the local stream for self, a remote stream for a peer. */
   const streamFor = useCallback(
@@ -108,57 +173,148 @@ export function HuddleDock({ myEmail, ticket, onClose, variant = 'band' }: Huddl
 
   if (!ticket) return null;
 
-  const panel = variant === 'panel';
   const connecting = status === 'connecting';
   const failed = status === 'failed';
-  // Presenting (M3): the FIRST participant whose screen stream is live drives the large presenting tile
-  // and demotes the participant tiles to a filmstrip. Falls back to the M2 grid when nobody is sharing.
+  // Presenting (M3): the FIRST participant whose screen stream is live drives the large presenting tile.
   const presenter = participants.find((p) => p.screensharing && screenFor(p) != null) ?? null;
-  // Video-first (Slack) once anyone's camera is on: show the responsive tile GRID. When everyone is
-  // audio-only the M0 compact strip layout is preserved unchanged.
-  const anyVideo = participants.some((p) => p.video && streamFor(p) != null);
 
-  const controls = (
-    <HuddleControls
-      muted={muted}
-      onToggleMute={toggleMute}
-      videoOn={videoOn}
-      videoAvailable={videoAvailable}
-      onToggleVideo={toggleVideo}
-      screensharing={screensharing}
-      onToggleScreenshare={toggleScreenshare}
-      audioInputs={audioInputs}
-      videoInputs={videoInputs}
-      selectedMicId={selectedMicId}
-      selectedCamId={selectedCamId}
-      onSelectMic={selectMic}
-      onSelectCam={selectCam}
-      recording={recorder.isRecording}
-      onToggleRecording={recorder.supported ? recorder.toggle : undefined}
-      recordingLabel={recorder.isRecording ? formatElapsed(recorder.elapsedSec) : undefined}
-      onLeave={leaveAndClose}
-    />
+  const infoTitle = conversationTitle
+    ? conversationKind === 'channel'
+      ? `Huddle in #${conversationTitle}`
+      : `Huddle with ${conversationTitle}`
+    : 'Huddle';
+
+  const recBadge = recorder.isRecording && (
+    <span className="absolute right-2 top-2 z-10 flex items-center gap-1.5 rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-medium text-white ring-1 ring-white/20">
+      <span className="size-2 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
+      REC {formatElapsed(recorder.elapsedSec)}
+    </span>
   );
 
-  const tiles = presenter ? (
-    // Presenting layout (M3): one LARGE screen tile with the participants demoted to a filmstrip.
-    <div className="flex flex-col gap-2">
-      <div className={cn('flex min-h-0', panel ? 'h-56 sm:h-72' : 'h-64')}>
+  // ── MINI: a small floating card — a strip of tiles + core controls (mute / camera / expand / leave).
+  if (display === 'mini') {
+    return (
+      <div
+        role="dialog"
+        aria-label="Huddle"
+        className="fixed bottom-4 right-4 z-50 w-72 overflow-hidden rounded-2xl border border-border bg-card shadow-xl"
+      >
+        <div className="relative flex items-center gap-1.5 overflow-x-auto scrollbar-soft bg-zinc-900 p-2">
+          {failed ? (
+            <div className="flex h-20 w-full items-center justify-center px-2 text-center text-xs text-white/70">
+              Huddle unavailable — try leaving and starting again.
+            </div>
+          ) : (
+            participants.map((p) => (
+              <div
+                key={p.email}
+                className={cn(
+                  'relative flex h-20 w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-black/40 ring-1 transition',
+                  speakingEmails.has(p.email) && !p.muted
+                    ? 'ring-2 ring-emerald-500'
+                    : 'ring-white/10',
+                )}
+              >
+                <ParticipantTile
+                  participant={p}
+                  speaking={speakingEmails.has(p.email)}
+                  stream={streamFor(p)}
+                  fill
+                />
+              </div>
+            ))
+          )}
+          {connecting && (
+            <span className="absolute left-2 top-2 z-10 flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-medium text-white/80">
+              <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+              Connecting…
+            </span>
+          )}
+          {recBadge}
+        </div>
+        <div className="flex items-center justify-between gap-1 border-t border-border bg-accent/40 px-2 py-1.5">
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-pressed={muted}
+              aria-label={muted ? 'Unmute microphone' : 'Mute microphone'}
+              onClick={toggleMute}
+              className={cn('px-2', muted && 'border-destructive/40 text-destructive')}
+            >
+              {muted ? (
+                <MicOff className="size-4" aria-hidden="true" />
+              ) : (
+                <Mic className="size-4" aria-hidden="true" />
+              )}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!videoAvailable}
+              aria-pressed={videoOn}
+              aria-label={videoOn ? 'Turn camera off' : 'Turn camera on'}
+              onClick={toggleVideo}
+              className={cn('px-2', !videoOn && 'border-destructive/40 text-destructive')}
+            >
+              {videoOn ? (
+                <Video className="size-4" aria-hidden="true" />
+              ) : (
+                <VideoOff className="size-4" aria-hidden="true" />
+              )}
+            </Button>
+            <HuddleRosterButton participants={participants} speakingEmails={speakingEmails} />
+          </div>
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label="Expand huddle"
+              onClick={() => setDisplay('expanded')}
+              className="px-2"
+            >
+              <Maximize2 className="size-4" aria-hidden="true" />
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              aria-label="Leave huddle"
+              onClick={leave}
+              className="px-2"
+            >
+              <PhoneOff className="size-4" aria-hidden="true" />
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── EXPANDED: a large floating panel — the full video stage + every control, roster, copy-link.
+  const cols = recordGridCols(participants.length);
+  const rows = Math.max(1, Math.ceil(participants.length / cols));
+  const stage = presenter ? (
+    <div className="flex h-full w-full flex-col gap-2">
+      <div className="min-h-0 flex-1">
         <ScreenTile
           presenterEmail={presenter.email}
           isSelf={presenter.email === selfEmail}
           stream={screenFor(presenter)}
         />
       </div>
-      <div className="flex items-center gap-2 overflow-x-auto scrollbar-soft pb-1">
+      <div className="flex h-16 shrink-0 items-center gap-2 overflow-x-auto scrollbar-soft sm:h-20">
         {participants.map((p) => (
           <div
             key={p.email}
-            className="flex aspect-video w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-background/60 p-1 ring-1 ring-border"
+            className="flex aspect-video h-full shrink-0 items-center justify-center overflow-hidden rounded-lg bg-black/40 p-0.5 ring-1 ring-white/10"
           >
             <ParticipantTile
               participant={p}
-              speaking={p.email === selfEmail && speaking}
+              speaking={speakingEmails.has(p.email)}
               stream={streamFor(p)}
               fill
             />
@@ -167,160 +323,111 @@ export function HuddleDock({ myEmail, ticket, onClose, variant = 'band' }: Huddl
       </div>
     </div>
   ) : (
-    anyVideo && (
-      <div className={cn('grid gap-2', panel ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-2')}>
-        {participants.map((p) => (
-          <div
-            key={p.email}
-            className="flex aspect-video items-center justify-center overflow-hidden rounded-xl bg-background/60 p-1 ring-1 ring-border"
-          >
-            <ParticipantTile
-              participant={p}
-              speaking={p.email === selfEmail && speaking}
-              stream={streamFor(p)}
-              fill
-            />
-          </div>
-        ))}
-      </div>
-    )
-  );
-
-  const statusBlock = (
-    <>
-      <span
-        className={cn(
-          'flex size-8 shrink-0 items-center justify-center rounded-full',
-          failed ? 'bg-destructive/10 text-destructive' : 'bg-emerald-500/15 text-emerald-600',
-        )}
-      >
-        {connecting ? (
-          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-        ) : (
-          <Headphones className="size-4" aria-hidden="true" />
-        )}
-      </span>
-      <div className="min-w-0">
-        <p className="text-sm font-medium leading-tight">{statusLabel(status)}</p>
-        <p className="text-xs text-muted-foreground">
-          {participants.length} {participants.length === 1 ? 'person' : 'people'}
-        </p>
-      </div>
-    </>
-  );
-
-  // The M0 audio-only strip (small avatar tiles) — shown ONLY when nobody has video/screen up, so the
-  // tiles are never drawn twice with the grid/filmstrip above.
-  const audioStrip =
-    anyVideo || presenter ? null : (
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-soft">
-        {participants.map((p) => (
+    <div
+      className="grid h-full w-full gap-2"
+      style={{
+        gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+        gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+      }}
+    >
+      {participants.map((p) => (
+        <div
+          key={p.email}
+          className={cn(
+            'relative flex min-h-0 items-center justify-center overflow-hidden rounded-xl bg-black/40 p-1 ring-1 transition',
+            speakingEmails.has(p.email) && !p.muted ? 'ring-2 ring-emerald-500' : 'ring-white/10',
+          )}
+        >
           <ParticipantTile
-            key={p.email}
             participant={p}
-            speaking={p.email === selfEmail && speaking}
+            speaking={speakingEmails.has(p.email)}
             stream={streamFor(p)}
-          />
-        ))}
-      </div>
-    );
-
-  // PANEL: a video-call stage that fills the column. A presenter drives a hero tile with the
-  // participants as a bottom filmstrip; otherwise every participant fills a cell of a grid that spans
-  // the whole stage (so tiles are never squeezed into a strip). Audio-only people show a big avatar.
-  if (panel) {
-    const cols = recordGridCols(participants.length);
-    const rows = Math.max(1, Math.ceil(participants.length / cols));
-    const panelStage = presenter ? (
-      <div className="flex h-full w-full flex-col gap-2">
-        <div className="min-h-0 flex-1">
-          <ScreenTile
-            presenterEmail={presenter.email}
-            isSelf={presenter.email === selfEmail}
-            stream={screenFor(presenter)}
+            fill
           />
         </div>
-        <div className="flex h-16 shrink-0 items-center gap-2 overflow-x-auto scrollbar-soft sm:h-20">
-          {participants.map((p) => (
-            <div
-              key={p.email}
-              className="flex aspect-video h-full shrink-0 items-center justify-center overflow-hidden rounded-lg bg-black/40 p-0.5 ring-1 ring-white/10"
-            >
-              <ParticipantTile
-                participant={p}
-                speaking={p.email === selfEmail && speaking}
-                stream={streamFor(p)}
-                fill
-              />
-            </div>
-          ))}
-        </div>
-      </div>
-    ) : (
-      <div
-        className="grid h-full w-full gap-2"
-        style={{
-          gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-          gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
-        }}
-      >
-        {participants.map((p) => (
-          <div
-            key={p.email}
-            className="relative flex min-h-0 items-center justify-center overflow-hidden rounded-xl bg-black/40 p-1 ring-1 ring-white/10"
-          >
-            <ParticipantTile
-              participant={p}
-              speaking={p.email === selfEmail && speaking}
-              stream={streamFor(p)}
-              fill
-            />
-          </div>
-        ))}
-      </div>
-    );
+      ))}
+    </div>
+  );
 
-    return (
-      <div aria-label="Huddle" className="flex h-full min-h-0 flex-col bg-background">
-        <div className="relative min-h-0 flex-1 overflow-hidden bg-zinc-900 p-2 sm:p-3">
-          {connecting ? (
-            <div className="flex h-full items-center justify-center text-sm text-white/70">
-              <Loader2 className="mr-2 size-4 animate-spin" aria-hidden="true" />
-              Connecting…
-            </div>
-          ) : failed ? (
-            <div className="flex h-full flex-col items-center justify-center gap-1 px-4 text-center">
-              <p className="text-sm font-medium text-white">Huddle unavailable</p>
-              <p className="text-xs text-white/60">
-                The connection dropped. Try leaving and starting the huddle again.
-              </p>
-            </div>
-          ) : (
-            panelStage
-          )}
-          {recorder.isRecording && (
-            <span className="absolute right-3 top-3 z-10 flex items-center gap-1.5 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-medium text-white ring-1 ring-white/20">
-              <span className="size-2 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
-              REC {formatElapsed(recorder.elapsedSec)}
-            </span>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-accent/40 px-3 py-2">
-          <div className="flex items-center gap-2">{statusBlock}</div>
-          {controls}
-        </div>
-      </div>
-    );
-  }
-
-  // BAND (legacy): a full-width strip under the channel header.
   return (
-    <div aria-label="Huddle" className="border-b border-border bg-accent/40">
-      {tiles && <div className="px-4 pt-3 md:px-6">{tiles}</div>}
-      <div className="flex items-center gap-3 px-4 py-2 md:px-6">
-        {statusBlock}
-        {audioStrip ?? <div className="min-w-0 flex-1" />}
-        {controls}
+    <div
+      role="dialog"
+      aria-label="Huddle"
+      className="fixed bottom-4 right-4 z-50 flex h-[min(78vh,640px)] w-[min(720px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
+    >
+      <header className="flex items-center gap-2 border-b border-border px-3 py-2">
+        <span
+          className={cn(
+            'flex size-7 shrink-0 items-center justify-center rounded-full',
+            failed ? 'bg-destructive/10 text-destructive' : 'bg-emerald-500/15 text-emerald-600',
+          )}
+        >
+          {connecting ? (
+            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <Headphones className="size-4" aria-hidden="true" />
+          )}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium leading-tight">{infoTitle}</p>
+          <p className="text-xs text-muted-foreground">
+            {statusLabel(status)} · {participants.length}{' '}
+            {participants.length === 1 ? 'person' : 'people'}
+          </p>
+        </div>
+        {conversationId && <CopyLinkButton conversationId={conversationId} />}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label="Minimize huddle"
+          onClick={() => setDisplay('mini')}
+          className="px-2"
+        >
+          <Minimize2 className="size-4" aria-hidden="true" />
+        </Button>
+      </header>
+
+      <div className="relative min-h-0 flex-1 overflow-hidden bg-zinc-900 p-2 sm:p-3">
+        {connecting ? (
+          <div className="flex h-full items-center justify-center text-sm text-white/70">
+            <Loader2 className="mr-2 size-4 animate-spin" aria-hidden="true" />
+            Connecting…
+          </div>
+        ) : failed ? (
+          <div className="flex h-full flex-col items-center justify-center gap-1 px-4 text-center">
+            <p className="text-sm font-medium text-white">Huddle unavailable</p>
+            <p className="text-xs text-white/60">
+              The connection dropped. Try leaving and starting the huddle again.
+            </p>
+          </div>
+        ) : (
+          stage
+        )}
+        {recBadge}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-accent/40 px-3 py-2">
+        <HuddleRosterButton participants={participants} speakingEmails={speakingEmails} />
+        <HuddleControls
+          muted={muted}
+          onToggleMute={toggleMute}
+          videoOn={videoOn}
+          videoAvailable={videoAvailable}
+          onToggleVideo={toggleVideo}
+          screensharing={screensharing}
+          onToggleScreenshare={toggleScreenshare}
+          audioInputs={audioInputs}
+          videoInputs={videoInputs}
+          selectedMicId={selectedMicId}
+          selectedCamId={selectedCamId}
+          onSelectMic={selectMic}
+          onSelectCam={selectCam}
+          recording={recorder.isRecording}
+          onToggleRecording={recorder.supported ? recorder.toggle : undefined}
+          recordingLabel={recorder.isRecording ? formatElapsed(recorder.elapsedSec) : undefined}
+          onLeave={leave}
+        />
       </div>
     </div>
   );

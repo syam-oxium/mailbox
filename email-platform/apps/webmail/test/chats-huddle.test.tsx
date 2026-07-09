@@ -546,6 +546,8 @@ describe('HuddleDock + use-huddle', () => {
     });
     await waitFor(() => expect(lastSocket?.sent.some((m) => m.type === 'signal.offer')).toBe(true));
 
+    // Screen-share lives in the expanded huddle view — open it first (Stage-1 mini/expand split).
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand huddle' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Share your screen' }));
     await waitFor(() => expect(getDisplayMedia).toHaveBeenCalledTimes(1));
     // The screen track replaced the outgoing camera track on the video sender (no renegotiation).
@@ -732,6 +734,8 @@ describe('HuddleDock + use-huddle — channel (SFU)', () => {
           .map((m) => (m.payload as { kind: string }).kind) ?? [];
       expect(kinds).toContain('video');
     });
+    // Screen-share lives in the expanded huddle view — open it first (Stage-1 mini/expand split).
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand huddle' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Share your screen' }));
     await waitFor(() => expect(getDisplayMedia).toHaveBeenCalledTimes(1));
     // A SEPARATE screen producer is produced over the send transport with appData.source === 'screen'.
@@ -763,6 +767,8 @@ describe('HuddleDock + use-huddle — channel (SFU)', () => {
     await flush();
     await flush();
     await waitFor(() => expect(lastDevice?.loaded).toBe(true));
+    // The presenting tile lives in the expanded huddle view — open it first (Stage-1 mini/expand split).
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand huddle' }));
     // Bob is in the room (roster) so a presenting tile can be attributed to him.
     act(() => {
       lastSocket?.emit({
