@@ -1,10 +1,16 @@
-import { describe, it, expect } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { describe, it, expect, beforeAll } from 'vitest';
 import {
   signTicket,
   buildClaims,
   peerMutedEvent,
   peerScreenshareEvent,
   peerVideoEvent,
+  createHuddle,
+  activeParticipants,
+  InMemoryChatBridge,
+  type Authz,
+  type HuddleSignalEnvelope,
 } from '@email-platform/huddle';
 import { Room, Rooms, MAX_ROOM_SIZE, type RoomConn } from '../../src/room';
 import { verifyGatewayTicket } from '../../src/ticket-verify';
@@ -242,4 +248,145 @@ describe('Ticket verification at the gateway edge (4401 rejection)', () => {
     expect(verifyGatewayTicket('not-a-ticket', SECRET, now).ok).toBe(false);
     expect(verifyGatewayTicket('a.b.c.d', SECRET, now).ok).toBe(false);
   });
+});
+
+// ── Gateway-driven: onJoin must check room capacity BEFORE mutating persisted state ─────────────
+//
+// The pure Room/Rooms cases above prove the roster CAP. This block drives the real
+// `HuddleGateway.onJoin` (via handleConnection + a `join` frame) against a SHARED HuddleService +
+// in-memory repo/chat, so it can assert PERSISTED state, not just socket frames. It is the regression
+// guard for the ghost-participant bug: if onJoin called `startOrJoin` (which persists the joiner)
+// BEFORE the capacity check, a 3rd peer rejected `FULL` would be written into the huddle record; that
+// socket's `handleClose` returns early (its `huddleId` was never set) so `service.leave` never rolls
+// it back, and the phantom keeps `activeParticipants` > 0 forever — so `endedAt` is never set and the
+// "Huddle ended" message never posts. The gateway must reject the 3rd joiner WITHOUT persisting it.
+
+// gateway.ts autostarts a real WS listener on import unless this guard is set. ES imports hoist above
+// assignments, so the gateway is loaded via a dynamic import in `beforeAll` AFTER the guard is set.
+process.env.HUDDLE_SFU_NO_AUTOSTART = '1';
+let HuddleGatewayCtor: typeof import('../../src/gateway').HuddleGateway;
+type HuddleGatewayType = import('../../src/gateway').HuddleGateway;
+
+const GATEWAY_SECRET = 'gateway-relay-test-secret';
+const ALLOW_ALL: Authz = { canSee: async () => true };
+let gwFrameSeq = 0;
+const nextFrameId = (prefix: string): string => `${prefix}-${(gwFrameSeq += 1)}`;
+/** Let the gateway's async join/leave (fire-and-forget from the ws handlers) settle. */
+const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** A fake `ws` socket: records outbound frames (parsed) and drives message/close via an emitter. */
+class FakeSocket extends EventEmitter {
+  static readonly OPEN = 1;
+  readonly OPEN = FakeSocket.OPEN;
+  readyState = FakeSocket.OPEN;
+  readonly sent: HuddleSignalEnvelope[] = [];
+
+  send(data: string): void {
+    this.sent.push(JSON.parse(data) as HuddleSignalEnvelope);
+  }
+  close(): void {
+    this.readyState = 3;
+  }
+  /** Simulate the client sending a frame. */
+  emitMessage(env: unknown): void {
+    this.emit('message', Buffer.from(JSON.stringify(env)));
+  }
+  byType(type: string): HuddleSignalEnvelope[] {
+    return this.sent.filter((e) => e.type === type);
+  }
+}
+
+function ticketFor(email: string, conversationId: string): string {
+  return signTicket(buildClaims(email, conversationId, Date.now(), 120_000), GATEWAY_SECRET);
+}
+
+/** Connect a fresh socket to the gateway and drive one `join` of the given kind; returns the socket. */
+async function joinSocket(
+  gateway: HuddleGatewayType,
+  email: string,
+  conversationId: string,
+  kind: 'dm' | 'channel',
+): Promise<FakeSocket> {
+  const ws = new FakeSocket();
+  const req = {
+    url: `/huddle/ws?token=${ticketFor(email, conversationId)}`,
+  } as unknown as import('node:http').IncomingMessage;
+  gateway.handleConnection(ws as never, req, GATEWAY_SECRET);
+  ws.emitMessage({ v: 1, type: 'join', id: nextFrameId('join'), ts: '', payload: { kind } });
+  await tick();
+  return ws;
+}
+
+describe('gateway onJoin — a rejected 3rd DM joiner never corrupts the persisted huddle', () => {
+  it('rejects the 3rd peer FULL, keeps the persisted active count at 2, and still ends the huddle when both real peers leave', async () => {
+    // A concrete in-memory chat bridge so we can read the posted system messages; a shared
+    // HuddleService/repo so we can assert the PERSISTED roster the gateway mutates. DM path → no SFU.
+    const chat = new InMemoryChatBridge();
+    const { service, repo } = createHuddle({ chat });
+    const gateway = new HuddleGatewayCtor(service, ALLOW_ALL);
+    const conversationId = 'conv-full';
+
+    // Two real peers join the 1:1 DM huddle — both welcomed.
+    const a = await joinSocket(gateway, 'a@example.com', conversationId, 'dm');
+    const b = await joinSocket(gateway, 'b@example.com', conversationId, 'dm');
+    expect(a.byType('welcome')).toHaveLength(1);
+    expect(b.byType('welcome')).toHaveLength(1);
+
+    const live = await repo.activeForConversation(conversationId);
+    expect(live).not.toBeNull();
+    const huddleId = live!.id;
+    expect(activeParticipants(live!).map((p) => p.email)).toEqual([
+      'a@example.com',
+      'b@example.com',
+    ]);
+
+    // A 3rd peer hits the full 1:1 room: it must be rejected FULL, get NO welcome, and — the crux —
+    // never be persisted into the huddle record.
+    const c = await joinSocket(gateway, 'c@example.com', conversationId, 'dm');
+    expect(c.byType('welcome')).toHaveLength(0);
+    expect(c.byType('error').some((e) => (e.payload as { code?: string }).code === 'FULL')).toBe(
+      true,
+    );
+
+    const afterReject = await repo.activeForConversation(conversationId);
+    expect(activeParticipants(afterReject!).map((p) => p.email)).toEqual([
+      'a@example.com',
+      'b@example.com',
+    ]);
+
+    // The rejected socket closes. handleClose short-circuits (its state.huddleId was never set), so no
+    // stray service.leave fires and the persisted roster is untouched — still exactly the two peers.
+    c.emit('close');
+    await tick();
+    const afterCClose = await repo.activeForConversation(conversationId);
+    expect(activeParticipants(afterCClose!).map((p) => p.email)).toEqual([
+      'a@example.com',
+      'b@example.com',
+    ]);
+
+    // The two REAL peers leave. With no phantom participant lingering, the last leave drives the
+    // active count to 0 → the huddle ends (endedAt set) and the "Huddle ended (…)" message posts.
+    a.emit('close');
+    await tick();
+    b.emit('close');
+    await tick();
+
+    const ended = await repo.get(huddleId);
+    expect(ended).not.toBeNull();
+    expect(activeParticipants(ended!)).toHaveLength(0);
+    expect(ended!.endedAt).toBeDefined();
+    // No longer a live huddle for the conversation.
+    expect(await repo.activeForConversation(conversationId)).toBeNull();
+
+    // Exactly one "Huddle ended (…)" system message was posted into the conversation.
+    const endedPosts = chat.posts.filter((post) => post.body.startsWith('Huddle ended'));
+    expect(endedPosts).toHaveLength(1);
+    expect(endedPosts[0]!.conversationId).toBe(conversationId);
+  });
+});
+
+beforeAll(async () => {
+  // Load the gateway ONLY after the autostart guard is set, so no real WS listener boots on import.
+  process.env.HUDDLE_SFU_NO_AUTOSTART = '1';
+  ({ HuddleGateway: HuddleGatewayCtor } = await import('../../src/gateway'));
 });
