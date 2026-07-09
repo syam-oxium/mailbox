@@ -141,8 +141,18 @@ export class HuddleGateway {
     };
     this.peerSeq += 1;
     this.states.set(ws, { ticket: verified.ticket, conn, peerId: `peer-${this.peerSeq}` });
+    // Process this connection's frames STRICTLY IN ORDER. The client fires `join` and
+    // `getRouterRtpCapabilities` back-to-back; handling them concurrently let the caps RPC (and the
+    // transport RPCs) run BEFORE `join` finished creating the mediasoup Router, so the whole SFU setup
+    // aborted with SFU_UNAVAILABLE before ICE ever started — the deterministic cause of every
+    // first-join "Huddle unavailable". A per-connection promise chain makes `join` fully complete
+    // (room ensured) before the next frame is handled. Errors are logged, never breaking the chain.
+    let queue: Promise<void> = Promise.resolve();
     ws.on('message', (raw) => {
-      void this.handleMessage(ws, raw.toString());
+      const text = raw.toString();
+      queue = queue
+        .then(() => this.handleMessage(ws, text))
+        .catch((err) => console.error('[huddle-sfu] message handler error:', errorMessage(err)));
     });
     ws.on('close', () => {
       void this.handleClose(ws);

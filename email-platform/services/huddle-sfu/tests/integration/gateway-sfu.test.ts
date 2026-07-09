@@ -167,6 +167,29 @@ describe('gateway — CHANNEL huddle drives the SFU', () => {
     });
   });
 
+  it('handles join + getRouterRtpCapabilities fired back-to-back (first-join race fix)', async () => {
+    // The browser client sends `join` and `getRouterRtpCapabilities` immediately, without waiting for
+    // `welcome`. Frames must be handled IN ORDER per connection so the caps RPC runs AFTER join has
+    // created the Router — otherwise it aborts with NOT_JOINED/SFU_UNAVAILABLE and the huddle shows
+    // "unavailable". This drives both frames with NO await between them (unlike `joinSocket`).
+    const gateway = mkGateway();
+    const ws = new FakeSocket();
+    const req = {
+      url: `/huddle/ws?token=${ticketFor('race@x.com', 'chan-race')}`,
+    } as unknown as import('node:http').IncomingMessage;
+    gateway.handleConnection(ws as never, req, SECRET);
+    ws.emitMessage({ v: 1, type: 'join', id: 'j', ts: '', payload: { kind: 'channel' } });
+    ws.emitMessage({ v: 1, type: 'getRouterRtpCapabilities', id: 'caps', ts: '', payload: {} });
+    await new Promise((r) => setTimeout(r, 5));
+
+    const reply = ws.sent.find((e) => e.id === 'caps');
+    expect(reply?.type).toBe('getRouterRtpCapabilities'); // NOT an error envelope
+    expect(
+      (reply?.payload as { routerRtpCapabilities?: unknown }).routerRtpCapabilities,
+    ).toBeDefined();
+    expect(ws.byType('welcome')).toHaveLength(1);
+  });
+
   it('creates transports, produces, and fans newProducer out to the OTHER peer only', async () => {
     const gateway = mkGateway();
     const a = await joinSocket(gateway, 'a@x.com', 'chan-2', 'channel');
