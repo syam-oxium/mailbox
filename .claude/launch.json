@@ -4,7 +4,11 @@
     {
       "name": "webmail",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--dir", "email-platform/apps/webmail", "dev"],
+      "runtimeArgs": [
+        "--dir",
+        "email-platform/apps/webmail",
+        "dev"
+      ],
       "port": 3000
     },
     {
@@ -32,23 +36,30 @@
       "runtimeExecutable": "env",
       "runtimeArgs": [
         "SEED_DEMO_DATA=true",
-        "IDENTITY_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/a73ec4de-5c92-46a7-8b8a-0a04e3ab357a/scratchpad/preview-appdata",
-        "MAILBOX_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/a73ec4de-5c92-46a7-8b8a-0a04e3ab357a/scratchpad/preview-appdata/mailboxes",
-        "DOMAIN_STORE_PATH=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/a73ec4de-5c92-46a7-8b8a-0a04e3ab357a/scratchpad/preview-appdata/domains.json",
-        "ATTACHMENT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/a73ec4de-5c92-46a7-8b8a-0a04e3ab357a/scratchpad/preview-appdata/attachments",
-        "CHAT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/a73ec4de-5c92-46a7-8b8a-0a04e3ab357a/scratchpad/preview-appdata/chat",
+        "GOOGLE_MAIL_CLIENT_SECRET=fake-secret",
+        "GOOGLE_MAIL_CLIENT_ID=fake-client-id.apps.googleusercontent.com",
+        "IDENTITY_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/17e6d3c8-d7a7-4008-8901-978025a2118d/scratchpad/preview-appdata",
+        "MAILBOX_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/17e6d3c8-d7a7-4008-8901-978025a2118d/scratchpad/preview-appdata/mailboxes",
+        "DOMAIN_STORE_PATH=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/17e6d3c8-d7a7-4008-8901-978025a2118d/scratchpad/preview-appdata/domains.json",
+        "ATTACHMENT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/17e6d3c8-d7a7-4008-8901-978025a2118d/scratchpad/preview-appdata/attachments",
+        "CHAT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/17e6d3c8-d7a7-4008-8901-978025a2118d/scratchpad/preview-appdata/chat",
         "CHAT_ATTACHMENT_TOKEN_SECRET=devpreviewsecret0123456789abcdef",
         "pnpm",
         "--dir",
         "email-platform/apps/webmail",
         "dev"
       ],
-      "port": 3000
+      "port": 3000,
+      "autoPort": true
     },
     {
       "name": "admin",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--dir", "email-platform/apps/admin-console", "dev"],
+      "runtimeArgs": [
+        "--dir",
+        "email-platform/apps/admin-console",
+        "dev"
+      ],
       "port": 3001
     },
     {
@@ -82,6 +93,31 @@
         "/Users/syamraju/Downloads/Projects/Mailbox/email-platform/apps/mobile/build/web"
       ],
       "port": 8097
+    },
+    {
+      "name": "webmail-demo-alt",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "SEED_DEMO_DATA=true",
+        "NEXT_DIST_DIR=.next-alt",
+        "GOOGLE_MAIL_CLIENT_SECRET=fake-secret",
+        "GOOGLE_MAIL_CLIENT_ID=fake-client-id.apps.googleusercontent.com",
+        "IDENTITY_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/17e6d3c8-d7a7-4008-8901-978025a2118d/scratchpad/preview-appdata",
+        "MAILBOX_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/17e6d3c8-d7a7-4008-8901-978025a2118d/scratchpad/preview-appdata/mailboxes",
+        "DOMAIN_STORE_PATH=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/17e6d3c8-d7a7-4008-8901-978025a2118d/scratchpad/preview-appdata/domains.json",
+        "ATTACHMENT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/17e6d3c8-d7a7-4008-8901-978025a2118d/scratchpad/preview-appdata/attachments",
+        "CHAT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/17e6d3c8-d7a7-4008-8901-978025a2118d/scratchpad/preview-appdata/chat",
+        "CHAT_ATTACHMENT_TOKEN_SECRET=devpreviewsecret0123456789abcdef",
+        "pnpm",
+        "--dir",
+        "email-platform/apps/webmail",
+        "exec",
+        "next",
+        "dev",
+        "-p",
+        "3002"
+      ],
+      "port": 3002
     }
   ]
 }
