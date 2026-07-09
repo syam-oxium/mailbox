@@ -5,6 +5,8 @@ import { platform } from '@app/lib/platform';
 import { getActor } from '@app/lib/session';
 import { canSee } from '@email-platform/chat';
 import { buildClaims, signTicket, type HuddleKind } from '@email-platform/huddle';
+import { sanitizeEmailHtml } from '@email-platform/ui';
+import { buildRingMessageHtml } from './ring';
 
 /**
  * Huddle server actions (huddle plan §2.1 / §5.3) — the auth seam between the cookie-holding webmail
@@ -172,5 +174,49 @@ export async function getActiveHuddle(
     return { ok: true, huddle: { huddleId: huddle.id, participantCount } };
   } catch {
     return { ok: false, message: 'Could not read huddle state.' };
+  }
+}
+
+/**
+ * Ring an org member into a CHANNEL huddle (Stage 2). Delivers the ring as a normal chat message in
+ * the ringer↔target DM (created on demand): it rides the existing SSE + desktop-notification pipeline,
+ * survives reload, and carries an auto-join "Join huddle" link (`?huddle=1`). Gates: the actor must
+ * `canSee` the huddle's conversation, and so must the TARGET (never leak a private channel's huddle to
+ * a non-member — and a non-member couldn't mint a join ticket anyway). DM huddles are P2P and cap at
+ * two peers, so ringing is channel-only.
+ */
+export async function ringToHuddle(
+  conversationId: string,
+  targetEmail: string,
+): Promise<{ ok: boolean; message?: string }> {
+  const actor = getActor();
+  if (!actor) return { ok: false, message: 'Please sign in.' };
+  const target = targetEmail.trim().toLowerCase();
+  if (!target) return { ok: false, message: 'Pick someone to ring.' };
+  if (target === actor.email.toLowerCase()) {
+    return { ok: false, message: 'You are already in the huddle.' };
+  }
+  try {
+    const conversation = await platform.chat.getConversation(conversationId);
+    if (!conversation || !canSee(conversation, actor.email)) {
+      return { ok: false, message: 'You cannot invite people to this huddle.' };
+    }
+    if (conversation.kind !== 'channel') {
+      return { ok: false, message: 'Ringing is only available for channel huddles.' };
+    }
+    if (!canSee(conversation, target)) {
+      return { ok: false, message: 'They are not a member of this channel.' };
+    }
+    const dm = await platform.chat.ensureDm(actor.email, target);
+    const html = sanitizeEmailHtml(
+      buildRingMessageHtml(actor.email, conversation.name ?? 'channel', conversationId),
+    );
+    await platform.chat.sendMessage(dm.id, actor.email, html, { format: 'html' });
+    return { ok: true };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      message: error instanceof Error ? error.message : 'Could not ring them.',
+    };
   }
 }

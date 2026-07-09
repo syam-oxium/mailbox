@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Avatar, AvatarFallback, Button, cn } from '@email-platform/ui';
-import { Mic, MicOff, Users } from 'lucide-react';
+import { BellRing, Check, Loader2, Mic, MicOff, Search, Users } from 'lucide-react';
 import { avatarClass, displayName, initials } from '@app/lib/ui-helpers';
 import type { HuddleParticipantView } from './use-huddle';
 
@@ -53,19 +53,43 @@ export function HuddleRoster({ participants, speakingEmails, className }: Huddle
   );
 }
 
+/** A ring candidate: an org member who is not already in the huddle. */
+export interface RingCandidate {
+  email: string;
+  name: string;
+}
+
+/** Per-candidate ring delivery state, driving the row's button label. */
+type RingState = 'ringing' | 'rung' | 'failed';
+
 export interface HuddleRosterButtonProps {
   participants: HuddleParticipantView[];
   speakingEmails: ReadonlySet<string>;
+  /**
+   * Org members offered in the "ring someone" search (Stage 2). Participants and self are filtered
+   * out here. Omit (with `onRing`) to hide the invite section — e.g. DM huddles, which cap at 2.
+   */
+  orgUsers?: RingCandidate[];
+  /** Ring `email` to join this huddle. Resolves true when the ring was delivered. */
+  onRing?: (email: string) => Promise<boolean>;
 }
 
 /**
  * A "people" button showing the participant count. HOVER reveals the roster (Slack-style peek), and a
- * CLICK pins it open (dismiss on Escape / outside click). This is the Stage-1 roster; the org search +
- * "ring to join" affordance lands here in Stage 2.
+ * CLICK pins it open (dismiss on Escape / outside click). When `onRing` is provided (channel huddles),
+ * the pinned popover also offers an org-member SEARCH where each match can be rung — they get an
+ * in-app invite message with a Join button.
  */
-export function HuddleRosterButton({ participants, speakingEmails }: HuddleRosterButtonProps) {
+export function HuddleRosterButton({
+  participants,
+  speakingEmails,
+  orgUsers,
+  onRing,
+}: HuddleRosterButtonProps) {
   const [pinned, setPinned] = useState(false);
   const [hovered, setHovered] = useState(false);
+  const [query, setQuery] = useState('');
+  const [ringStates, setRingStates] = useState<Record<string, RingState>>({});
   const ref = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -85,6 +109,25 @@ export function HuddleRosterButton({ participants, speakingEmails }: HuddleRoste
   }, [pinned]);
 
   const open = pinned || hovered;
+
+  // Ring candidates: org members who are not already in the huddle, filtered by the search query.
+  const candidates = useMemo(() => {
+    if (!onRing || !orgUsers) return [];
+    const inHuddle = new Set(participants.map((p) => p.email));
+    const q = query.trim().toLowerCase();
+    return orgUsers
+      .filter((u) => !inHuddle.has(u.email.trim().toLowerCase()))
+      .filter((u) => !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [onRing, orgUsers, participants, query]);
+
+  const ring = (email: string) => {
+    if (!onRing || ringStates[email] === 'ringing') return;
+    setRingStates((s) => ({ ...s, [email]: 'ringing' }));
+    void onRing(email).then((ok) => {
+      setRingStates((s) => ({ ...s, [email]: ok ? 'rung' : 'failed' }));
+    });
+  };
 
   return (
     <div
@@ -106,11 +149,73 @@ export function HuddleRosterButton({ participants, speakingEmails }: HuddleRoste
         {participants.length}
       </Button>
       {open && (
-        <div className="absolute bottom-full right-0 z-40 mb-2 w-60 rounded-2xl border border-border bg-popover p-2 text-left shadow-lg">
+        <div className="absolute bottom-full right-0 z-40 mb-2 w-64 rounded-2xl border border-border bg-popover p-2 text-left shadow-lg">
           <p className="px-1.5 pb-1 text-xs font-medium text-muted-foreground">
             In this huddle · {participants.length}
           </p>
           <HuddleRoster participants={participants} speakingEmails={speakingEmails} />
+
+          {onRing && orgUsers && (
+            <div className="mt-2 border-t border-border pt-2">
+              <label className="relative block px-0.5">
+                <Search
+                  className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={query}
+                  placeholder="Add people — search to ring"
+                  aria-label="Search people to ring"
+                  onChange={(e) => setQuery(e.target.value)}
+                  // Typing needs the popover to survive a mouse-leave — pin it on focus.
+                  onFocus={() => setPinned(true)}
+                  className="w-full rounded-lg border border-border bg-background py-1.5 pl-8 pr-2 text-sm placeholder:text-muted-foreground/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              </label>
+              {candidates.length > 0 ? (
+                <ul className="mt-1.5 space-y-0.5">
+                  {candidates.map((u) => {
+                    const state = ringStates[u.email];
+                    return (
+                      <li key={u.email} className="flex items-center gap-2.5 rounded-lg px-1.5 py-1">
+                        <Avatar className="size-7 shrink-0">
+                          <AvatarFallback
+                            className={cn('text-[10px] font-semibold', avatarClass(u.email))}
+                          >
+                            {initials(u.email)}
+                          </AvatarFallback>
+                        </Avatar>
+                        <span className="min-w-0 flex-1 truncate text-sm">{u.name}</span>
+                        <Button
+                          type="button"
+                          variant={state === 'rung' ? 'secondary' : 'outline'}
+                          size="sm"
+                          disabled={state === 'ringing' || state === 'rung'}
+                          aria-label={`Ring ${u.name}`}
+                          onClick={() => ring(u.email)}
+                          className="h-7 gap-1 px-2 text-xs"
+                        >
+                          {state === 'ringing' ? (
+                            <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                          ) : state === 'rung' ? (
+                            <Check className="size-3 text-emerald-600" aria-hidden="true" />
+                          ) : (
+                            <BellRing className="size-3" aria-hidden="true" />
+                          )}
+                          {state === 'rung' ? 'Rung' : state === 'failed' ? 'Retry' : 'Ring'}
+                        </Button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="mt-1.5 px-1.5 text-xs text-muted-foreground">
+                  {query ? 'No one matches your search.' : 'Everyone is already here.'}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>
