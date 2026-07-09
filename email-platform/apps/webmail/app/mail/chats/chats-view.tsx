@@ -717,45 +717,65 @@ export function ChatsView({
                 huddleParticipantCount={activeHuddle?.participantCount ?? 0}
                 onStartHuddle={() => void startHuddle()}
               />
-              {huddleConvId === active.id && (
-                <HuddleDock myEmail={me.email} ticket={huddleTicket} onClose={closeHuddle} />
-              )}
-              <BookmarksBar conversationId={active.id} bookmarks={active.bookmarks ?? []} />
-              <div className="min-h-0 flex-1 overflow-auto px-4 py-5 md:px-6 scrollbar-soft">
-                <ChannelIntro
-                  conversation={active}
-                  creatorName={active.createdBy ? nameFor(active.createdBy) : undefined}
-                />
-                {thread.length > 0 && (
-                  <MessageList
-                    messages={thread}
-                    me={{ email: me.email, name: me.name }}
-                    isOnline={isOnline}
-                    onReact={(id, emoji) => void onReact(id, emoji)}
-                    onEdit={(id, body, opts) => void onEdit(id, body, opts)}
-                    onDelete={(id) => void onDelete(id)}
-                    onOpenThread={onOpenThread}
-                    onPin={(id) => void onPin(id)}
-                    onUnpin={(id) => void onUnpin(id)}
-                    onForward={onForward}
-                  />
+              {/* When a huddle is live, split the conversation area into columns — huddle on the left,
+                  chat on the right (horizontal). On narrow screens it stacks (huddle on top). Without a
+                  huddle the chat column simply fills the area, exactly as before. */}
+              <div
+                className={
+                  huddleConvId === active.id
+                    ? 'flex min-h-0 flex-1 flex-col lg:flex-row'
+                    : 'flex min-h-0 flex-1 flex-col'
+                }
+              >
+                {huddleConvId === active.id && (
+                  <div className="h-72 min-h-0 shrink-0 overflow-hidden border-b border-border lg:h-auto lg:w-[42%] lg:max-w-3xl lg:border-b-0 lg:border-r">
+                    <HuddleDock
+                      myEmail={me.email}
+                      ticket={huddleTicket}
+                      onClose={closeHuddle}
+                      variant="panel"
+                    />
+                  </div>
                 )}
-              </div>
-              {typingLabel && (
-                <p
-                  aria-live="polite"
-                  className="px-4 pt-1 text-xs italic text-muted-foreground md:px-6"
-                >
-                  {typingLabel}
-                </p>
-              )}
-              <div className="border-t border-border p-3 md:p-4">
-                <Composer
-                  placeholder={composerPlaceholder}
-                  conversationId={activeId ?? ''}
-                  onSend={(body, opts) => void send(body, opts)}
-                  onInput={onLocalInput}
-                />
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <BookmarksBar conversationId={active.id} bookmarks={active.bookmarks ?? []} />
+                  <div className="min-h-0 flex-1 overflow-auto px-4 py-5 md:px-6 scrollbar-soft">
+                    <ChannelIntro
+                      conversation={active}
+                      creatorName={active.createdBy ? nameFor(active.createdBy) : undefined}
+                    />
+                    {thread.length > 0 && (
+                      <MessageList
+                        messages={thread}
+                        me={{ email: me.email, name: me.name }}
+                        isOnline={isOnline}
+                        onReact={(id, emoji) => void onReact(id, emoji)}
+                        onEdit={(id, body, opts) => void onEdit(id, body, opts)}
+                        onDelete={(id) => void onDelete(id)}
+                        onOpenThread={onOpenThread}
+                        onPin={(id) => void onPin(id)}
+                        onUnpin={(id) => void onUnpin(id)}
+                        onForward={onForward}
+                      />
+                    )}
+                  </div>
+                  {typingLabel && (
+                    <p
+                      aria-live="polite"
+                      className="px-4 pt-1 text-xs italic text-muted-foreground md:px-6"
+                    >
+                      {typingLabel}
+                    </p>
+                  )}
+                  <div className="border-t border-border p-3 md:p-4">
+                    <Composer
+                      placeholder={composerPlaceholder}
+                      conversationId={activeId ?? ''}
+                      onSend={(body, opts) => void send(body, opts)}
+                      onInput={onLocalInput}
+                    />
+                  </div>
+                </div>
               </div>
             </section>
           ) : (

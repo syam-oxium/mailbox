@@ -106,6 +106,12 @@ export interface SfuSession {
   /** Mirror a camera toggle onto the video producer (pause/resume). */
   setVideoPaused(paused: boolean): void;
   /**
+   * Swap the live mic/camera producer's track for a new one (device switch mid-call) — mediasoup keeps
+   * the same producer + SSRC so peers see no interruption and no renegotiation happens. No-op if that
+   * producer isn't up yet.
+   */
+  replaceTrack(source: 'mic' | 'cam', track: MediaStreamTrack): Promise<void>;
+  /**
    * Start sharing the screen (M3): produce a SEPARATE video producer with `appData.source = 'screen'`
    * so the shared screen is its own presenting tile, distinct from the camera producer. No-op if the
    * send transport isn't up or a screen producer already exists.
@@ -358,6 +364,16 @@ export function createSfuSession(callbacks: SfuSessionCallbacks): SfuSession {
     else videoProducer.resume();
   };
 
+  const replaceTrack = async (source: 'mic' | 'cam', track: MediaStreamTrack): Promise<void> => {
+    const producer = source === 'mic' ? audioProducer : videoProducer;
+    if (!producer || closed) return;
+    try {
+      await producer.replaceTrack({ track });
+    } catch {
+      // Best-effort: a failed swap leaves the prior track producing rather than dropping the producer.
+    }
+  };
+
   const startScreenShare = async (track: MediaStreamTrack): Promise<void> => {
     if (closed || !sendTransport || screenProducer) return;
     // A SEPARATE producer from the camera (its own presenting tile). `appData.source = 'screen'` is
@@ -400,6 +416,7 @@ export function createSfuSession(callbacks: SfuSessionCallbacks): SfuSession {
     onSignal,
     setAudioPaused,
     setVideoPaused,
+    replaceTrack,
     startScreenShare,
     stopScreenShare,
     close,

@@ -107,6 +107,18 @@ export interface UseHuddleResult {
    * sharing") restores the camera and relays `screenshare{on:false}`.
    */
   toggleScreenshare: () => void;
+  /** Available microphone inputs (labels populated once permission is granted) for the source picker. */
+  audioInputs: MediaDeviceInfo[];
+  /** Available camera inputs for the source picker. */
+  videoInputs: MediaDeviceInfo[];
+  /** The `deviceId` of the mic currently in use (`''` before media is up). */
+  selectedMicId: string;
+  /** The `deviceId` of the camera currently in use. */
+  selectedCamId: string;
+  /** Switch the live microphone to `deviceId` (re-acquires + replaceTrack; graceful no-op on failure). */
+  selectMic: (deviceId: string) => void;
+  /** Switch the live camera to `deviceId`. */
+  selectCam: (deviceId: string) => void;
   /** Leave the call: stop tracks, close the peer connection + socket, settle `status` to 'left'. */
   leave: () => void;
 }
@@ -162,6 +174,14 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
   const [remoteScreenStreams, setRemoteScreenStreams] = useState<Map<string, MediaStream>>(
     () => new Map(),
   );
+  // Device pickers (§ camera/mic source selection). Labels are only populated by the browser AFTER
+  // getUserMedia grants permission, so we enumerate once the local stream is up. Switching re-acquires
+  // the chosen device and swaps it into the live sender/producer via `replaceTrack` — no renegotiation,
+  // no visible interruption. Empty ids = "system default".
+  const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
+  const [videoInputs, setVideoInputs] = useState<MediaDeviceInfo[]>([]);
+  const [selectedMicId, setSelectedMicId] = useState<string>('');
+  const [selectedCamId, setSelectedCamId] = useState<string>('');
 
   // All browser handles live in refs so the single connect effect owns their whole lifecycle without
   // re-running on every state change (a re-negotiation must never be triggered by a mute toggle).
@@ -201,6 +221,15 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
   useEffect(() => {
     videoAvailableRef.current = videoAvailable;
   }, [videoAvailable]);
+  // Mirror mute/camera state so a device switch can preserve the muted/off intent on the NEW track.
+  const mutedRef = useRef(muted);
+  useEffect(() => {
+    mutedRef.current = muted;
+  }, [muted]);
+  const videoOnRef = useRef(videoOn);
+  useEffect(() => {
+    videoOnRef.current = videoOn;
+  }, [videoOn]);
 
   /**
    * Send a client→server envelope (join/mute/leave/signal.* and the SFU RPCs). No-op if the socket
@@ -393,12 +422,147 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
     })();
   }, [send, stopScreenshare]);
 
+  /**
+   * Watch the local mic RMS and light the speaking ring. A fresh call cleanly restarts the analyser
+   * (used after a mic device switch). Stable — reads only refs + the const thresholds. Skipped when Web
+   * Audio is unavailable.
+   */
+  const startSpeakingDetection = useCallback((stream: MediaStream): void => {
+    if (speakingTimerRef.current) {
+      clearInterval(speakingTimerRef.current);
+      speakingTimerRef.current = null;
+    }
+    audioCtxRef.current?.close().catch(() => {});
+    audioCtxRef.current = null;
+    const Ctx =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    audioCtxRef.current = ctx;
+    const source = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    source.connect(analyser);
+    const buffer = new Uint8Array(analyser.frequencyBinCount);
+    speakingTimerRef.current = setInterval(() => {
+      analyser.getByteTimeDomainData(buffer);
+      let sumSquares = 0;
+      for (const sample of buffer) {
+        const centered = sample / 128 - 1;
+        sumSquares += centered * centered;
+      }
+      const rms = Math.sqrt(sumSquares / buffer.length);
+      const track = localStreamRef.current?.getAudioTracks()[0];
+      setSpeaking(!!track?.enabled && rms > SPEAKING_RMS_THRESHOLD);
+    }, SPEAKING_POLL_MS);
+  }, []);
+
+  /**
+   * Enumerate mic + camera inputs (labels are only populated by the browser AFTER getUserMedia grants
+   * permission) and sync the selected ids to whatever the live tracks actually use. Called once media is
+   * up and on every `devicechange`. Best-effort — never throws.
+   */
+  const refreshDevices = useCallback(async (): Promise<void> => {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      setAudioInputs(devices.filter((d) => d.kind === 'audioinput'));
+      setVideoInputs(devices.filter((d) => d.kind === 'videoinput'));
+    } catch {
+      // enumeration blocked — keep the current lists.
+    }
+    const stream = localStreamRef.current;
+    // `getSettings` is optional-called: some environments / test fakes omit it — never break media setup.
+    const micId = stream?.getAudioTracks()[0]?.getSettings?.().deviceId;
+    const camId = stream?.getVideoTracks()[0]?.getSettings?.().deviceId;
+    if (micId) setSelectedMicId(micId);
+    if (camId) setSelectedCamId(camId);
+  }, []);
+
+  /**
+   * Swap the live microphone to `deviceId`: re-acquire it, preserve the mute intent, replace the track on
+   * the P2P sender (DM) or the SFU producer (channel) — no renegotiation — then update the local stream +
+   * rebind the speaking analyser. Any failure is a graceful no-op: the current mic keeps producing.
+   */
+  const selectMic = useCallback(
+    async (deviceId: string): Promise<void> => {
+      const current = localStreamRef.current;
+      if (!current || !deviceId) return;
+      let fresh: MediaStream;
+      try {
+        fresh = await navigator.mediaDevices.getUserMedia({
+          audio: { ...AUDIO_ONLY, deviceId: { exact: deviceId } },
+        });
+      } catch {
+        return;
+      }
+      const track = fresh.getAudioTracks()[0];
+      if (!track || !liveRef.current) {
+        fresh.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      track.enabled = !mutedRef.current; // preserve mute on the new device
+      if (isChannelRef.current) await sfuRef.current?.replaceTrack('mic', track);
+      else {
+        const sender = pcRef.current?.getSenders().find((s) => s.track?.kind === 'audio');
+        await sender?.replaceTrack(track).catch(() => {});
+      }
+      const old = current.getAudioTracks()[0];
+      if (old) {
+        current.removeTrack(old);
+        old.stop();
+      }
+      current.addTrack(track);
+      startSpeakingDetection(current); // rebind the analyser to the new mic
+      setLocalStream(new MediaStream(current.getTracks())); // force the self-view to re-bind
+      setSelectedMicId(deviceId);
+    },
+    [startSpeakingDetection],
+  );
+
+  /** Swap the live camera to `deviceId` — the video mirror of `selectMic`. Preserves the on/off intent. */
+  const selectCam = useCallback(async (deviceId: string): Promise<void> => {
+    const current = localStreamRef.current;
+    if (!current || !deviceId) return;
+    let fresh: MediaStream;
+    try {
+      fresh = await navigator.mediaDevices.getUserMedia({
+        video: { deviceId: { exact: deviceId }, width: 1280, height: 720 },
+      });
+    } catch {
+      return;
+    }
+    const track = fresh.getVideoTracks()[0];
+    if (!track || !liveRef.current) {
+      fresh.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    track.enabled = videoOnRef.current; // preserve camera on/off
+    if (isChannelRef.current) await sfuRef.current?.replaceTrack('cam', track);
+    else {
+      const sender = pcRef.current?.getSenders().find((s) => s.track?.kind === 'video');
+      await sender?.replaceTrack(track).catch(() => {});
+    }
+    const old = current.getVideoTracks()[0];
+    if (old) {
+      current.removeTrack(old);
+      old.stop();
+    }
+    current.addTrack(track);
+    setLocalStream(new MediaStream(current.getTracks())); // re-bind self-view to the new camera
+    setSelectedCamId(deviceId);
+  }, []);
+
   // The one connect effect: runs when a ticket arrives, tears everything down when it changes/unmounts.
   useEffect(() => {
     if (!ticket) return;
     let cancelled = false;
     liveRef.current = true;
     setStatus('connecting');
+
+    // Keep the mic/camera pickers fresh as devices are plugged in or removed mid-call.
+    const onDeviceChange = () => void refreshDevices();
+    navigator.mediaDevices?.addEventListener?.('devicechange', onDeviceChange);
 
     // The media path is fixed at join by the huddle KIND (§6): a DM keeps the P2P `RTCPeerConnection`;
     // a channel runs through the mediasoup SFU. There is NO mid-call upgrade.
@@ -512,32 +676,6 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
       for (const track of stream.getAudioTracks()) pc.addTrack(track, stream);
       for (const track of stream.getVideoTracks()) pc.addTrack(track, stream);
       startSpeakingDetection(stream);
-    };
-
-    /** Watch the local mic RMS and light the speaking ring; skipped if Web Audio is unavailable. */
-    const startSpeakingDetection = (stream: MediaStream): void => {
-      const Ctx =
-        window.AudioContext ??
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!Ctx) return;
-      const ctx = new Ctx();
-      audioCtxRef.current = ctx;
-      const source = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 512;
-      source.connect(analyser);
-      const buffer = new Uint8Array(analyser.frequencyBinCount);
-      speakingTimerRef.current = setInterval(() => {
-        analyser.getByteTimeDomainData(buffer);
-        let sumSquares = 0;
-        for (const sample of buffer) {
-          const centered = sample / 128 - 1;
-          sumSquares += centered * centered;
-        }
-        const rms = Math.sqrt(sumSquares / buffer.length);
-        const track = localStreamRef.current?.getAudioTracks()[0];
-        setSpeaking(!!track?.enabled && rms > SPEAKING_RMS_THRESHOLD);
-      }, SPEAKING_POLL_MS);
     };
 
     /** Lazily build the single peer connection: wire ICE trickle + remote-track attachment. */
@@ -759,6 +897,8 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
         setVideoAvailable(false);
         setVideoOn(false);
       }
+      // Now that permission is granted, enumerate devices with labels for the mic/camera pickers.
+      void refreshDevices();
       // Channel huddle: build the SFU session now (inert until `start`), wiring its remote-track and
       // producer-closed callbacks onto the SAME `remoteStreams`/`participants` state the tiles render.
       // A DM never constructs one — the P2P `RTCPeerConnection` path below is completely unchanged.
@@ -808,11 +948,12 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
 
     return () => {
       cancelled = true;
+      navigator.mediaDevices?.removeEventListener?.('devicechange', onDeviceChange);
       teardown();
     };
-    // Keyed on the ticket (a new ticket is a new call) plus the stable `send`/`teardown`. Status is
-    // read via functional updaters, never captured, so this effect never re-negotiates on a re-render.
-  }, [ticket, send, teardown]);
+    // Keyed on the ticket (a new ticket is a new call) plus the stable callbacks. Status is read via
+    // functional updaters, never captured, so this effect never re-negotiates on a re-render.
+  }, [ticket, send, teardown, refreshDevices, startSpeakingDetection]);
 
   return {
     status,
@@ -829,6 +970,12 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
     toggleMute,
     toggleVideo,
     toggleScreenshare,
+    audioInputs,
+    videoInputs,
+    selectedMicId,
+    selectedCamId,
+    selectMic,
+    selectCam,
     leave,
   };
 }

@@ -1,7 +1,17 @@
 'use client';
 
+import { useEffect, useRef, useState } from 'react';
 import { Button, cn } from '@email-platform/ui';
-import { Mic, MicOff, Monitor, MonitorOff, PhoneOff, Video, VideoOff } from 'lucide-react';
+import {
+  Mic,
+  MicOff,
+  Monitor,
+  MonitorOff,
+  PhoneOff,
+  Settings,
+  Video,
+  VideoOff,
+} from 'lucide-react';
 
 export interface HuddleControlsProps {
   muted: boolean;
@@ -16,14 +26,106 @@ export interface HuddleControlsProps {
   screensharing?: boolean;
   /** Start/stop presenting the screen (M3). Omitted keeps the Monitor button out of the row. */
   onToggleScreenshare?: () => void;
+  /** Available microphone inputs for the source picker; when provided (with `onSelectMic`) the gear shows. */
+  audioInputs?: MediaDeviceInfo[];
+  /** Available camera inputs for the source picker. */
+  videoInputs?: MediaDeviceInfo[];
+  selectedMicId?: string;
+  selectedCamId?: string;
+  onSelectMic?: (deviceId: string) => void;
+  onSelectCam?: (deviceId: string) => void;
   onLeave: () => void;
 }
 
+/** A device picker (mic + camera source) behind a gear button. Native `<select>`s — accessible + reliable.
+ * Dismisses on Escape / outside click (like the attach + emoji menus). */
+function DeviceMenu({
+  audioInputs = [],
+  videoInputs = [],
+  selectedMicId = '',
+  selectedCamId = '',
+  onSelectMic,
+  onSelectCam,
+}: Pick<
+  HuddleControlsProps,
+  'audioInputs' | 'videoInputs' | 'selectedMicId' | 'selectedCamId' | 'onSelectMic' | 'onSelectCam'
+>) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const label = (d: MediaDeviceInfo, i: number, kind: string) => d.label || `${kind} ${i + 1}`;
+
+  return (
+    <div className="relative" ref={ref}>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-label="Microphone & camera settings"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="gap-1.5"
+      >
+        <Settings className="size-4" aria-hidden="true" />
+      </Button>
+      {open && (
+        <div className="absolute bottom-full right-0 z-30 mb-2 w-64 space-y-3 rounded-2xl border border-border bg-popover p-3 text-left shadow-lg">
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-muted-foreground">Microphone</span>
+            <select
+              value={selectedMicId}
+              onChange={(e) => onSelectMic?.(e.target.value)}
+              className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
+            >
+              {audioInputs.length === 0 && <option value="">System default</option>}
+              {audioInputs.map((d, i) => (
+                <option key={d.deviceId} value={d.deviceId}>
+                  {label(d, i, 'Microphone')}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-muted-foreground">Camera</span>
+            <select
+              value={selectedCamId}
+              onChange={(e) => onSelectCam?.(e.target.value)}
+              className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
+            >
+              {videoInputs.length === 0 && <option value="">System default</option>}
+              {videoInputs.map((d, i) => (
+                <option key={d.deviceId} value={d.deviceId}>
+                  {label(d, i, 'Camera')}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
- * The huddle dock's action row (huddle plan §5.4, §7): mute, a camera on/off toggle (M2), and a leave
- * button. The camera toggle only renders when `onToggleVideo` is provided, so the M0 audio-only dock is
- * unchanged. Presentation only — the media/socket effects live in `use-huddle`. Uses `@email-platform/ui`
- * `Button`, not raw radix, so it inherits our beige/serif tokens.
+ * The huddle dock's action row (huddle plan §5.4, §7): mute, a camera on/off toggle (M2), screen-share,
+ * a device-source picker (mic + camera), and leave. The camera toggle only renders when `onToggleVideo`
+ * is provided, so the M0 audio-only dock is unchanged. Presentation only — the media/socket effects live
+ * in `use-huddle`. Uses `@email-platform/ui` `Button`, not raw radix, so it inherits our beige/serif tokens.
  */
 export function HuddleControls({
   muted,
@@ -33,10 +135,16 @@ export function HuddleControls({
   onToggleVideo,
   screensharing = false,
   onToggleScreenshare,
+  audioInputs,
+  videoInputs,
+  selectedMicId,
+  selectedCamId,
+  onSelectMic,
+  onSelectCam,
   onLeave,
 }: HuddleControlsProps) {
   return (
-    <div className="flex shrink-0 items-center gap-2">
+    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
       <Button
         type="button"
         variant="outline"
@@ -89,6 +197,16 @@ export function HuddleControls({
           )}
           {screensharing ? 'Stop sharing' : 'Share screen'}
         </Button>
+      )}
+      {onSelectMic && (
+        <DeviceMenu
+          audioInputs={audioInputs}
+          videoInputs={videoInputs}
+          selectedMicId={selectedMicId}
+          selectedCamId={selectedCamId}
+          onSelectMic={onSelectMic}
+          onSelectCam={onSelectCam}
+        />
       )}
       <Button
         type="button"
