@@ -17,6 +17,7 @@ const actor = vi.fn();
 const getConversationFn = vi.fn();
 const activeForConversationFn = vi.fn();
 const sendMessageFn = vi.fn();
+const ensureDmFn = vi.fn();
 
 vi.mock('@app/lib/session', () => ({
   getActor: () => actor(),
@@ -27,6 +28,7 @@ vi.mock('@app/lib/platform', () => ({
     chat: {
       getConversation: (id: string) => getConversationFn(id),
       sendMessage: (...args: unknown[]) => sendMessageFn(...args),
+      ensureDm: (...args: unknown[]) => ensureDmFn(...args),
     },
     huddle: {
       activeForConversation: (id: string) => activeForConversationFn(id),
@@ -34,7 +36,11 @@ vi.mock('@app/lib/platform', () => ({
   },
 }));
 
-import { mintHuddleTicket, getActiveHuddle } from '@app/app/mail/chats/huddle/actions';
+import {
+  mintHuddleTicket,
+  getActiveHuddle,
+  ringToHuddle,
+} from '@app/app/mail/chats/huddle/actions';
 import { POST } from '@app/app/api/huddle/system-message/route';
 
 const MEMBER = 'me@acme.com';
@@ -64,6 +70,7 @@ beforeEach(() => {
   getConversationFn.mockReset();
   activeForConversationFn.mockReset();
   sendMessageFn.mockReset();
+  ensureDmFn.mockReset();
   process.env.HUDDLE_TICKET_SECRET = TICKET_SECRET;
   process.env.HUDDLE_CHAT_BRIDGE_SECRET = BRIDGE_SECRET;
   process.env.HUDDLE_STUN_HOST = 'stun.example.test';
@@ -156,6 +163,81 @@ describe('getActiveHuddle', () => {
     const res = await getActiveHuddle(CONV_ID);
     expect(res.ok).toBe(false);
     expect(activeForConversationFn).not.toHaveBeenCalled();
+  });
+});
+
+describe('ringToHuddle (Stage 2)', () => {
+  const CHANNEL_ID = 'channel-1';
+  /** A private channel whose members are MEMBER + sam — the ring target must also be a member. */
+  function privateChannel(): Conversation {
+    return {
+      id: CHANNEL_ID,
+      kind: 'channel',
+      name: 'planning',
+      visibility: 'private',
+      memberEmails: [MEMBER, 'sam@acme.com'],
+      createdAt: '2026-01-01T00:00:00.000Z',
+    } as unknown as Conversation;
+  }
+
+  it('delivers the ring: ensures the DM and sends the 🎧 invite with the auto-join link', async () => {
+    actor.mockReturnValue(signedIn(MEMBER));
+    getConversationFn.mockResolvedValue(privateChannel());
+    ensureDmFn.mockResolvedValue({ id: 'dm:me|sam' });
+    sendMessageFn.mockResolvedValue({ id: 'msg1' });
+
+    const res = await ringToHuddle(CHANNEL_ID, 'sam@acme.com');
+    expect(res.ok).toBe(true);
+    expect(ensureDmFn).toHaveBeenCalledWith(MEMBER, 'sam@acme.com');
+    const [dmId, sender, body, opts] = sendMessageFn.mock.calls[0] as [
+      string,
+      string,
+      string,
+      { format?: string },
+    ];
+    expect(dmId).toBe('dm:me|sam');
+    expect(sender).toBe(MEMBER);
+    expect(opts?.format).toBe('html');
+    expect(body).toContain('🎧');
+    expect(body).toContain('#planning');
+    expect(body).toContain(`/mail/chats?c=${CHANNEL_ID}`);
+    expect(body).toContain('huddle=1');
+  });
+
+  it('is auth-gated: unauthenticated rings nothing', async () => {
+    actor.mockReturnValue(null);
+    const res = await ringToHuddle(CHANNEL_ID, 'sam@acme.com');
+    expect(res.ok).toBe(false);
+    expect(ensureDmFn).not.toHaveBeenCalled();
+  });
+
+  it('refuses a ringer who cannot see the conversation', async () => {
+    actor.mockReturnValue(signedIn(OUTSIDER));
+    getConversationFn.mockResolvedValue(privateChannel());
+    const res = await ringToHuddle(CHANNEL_ID, 'sam@acme.com');
+    expect(res.ok).toBe(false);
+    expect(ensureDmFn).not.toHaveBeenCalled();
+  });
+
+  it('refuses a target who is not a member of the private channel — no huddle leak', async () => {
+    actor.mockReturnValue(signedIn(MEMBER));
+    getConversationFn.mockResolvedValue(privateChannel());
+    const res = await ringToHuddle(CHANNEL_ID, OUTSIDER);
+    expect(res.ok).toBe(false);
+    expect(res.message).toMatch(/not a member/i);
+    expect(ensureDmFn).not.toHaveBeenCalled();
+  });
+
+  it('refuses DM huddles (P2P, capped at two) and ringing yourself', async () => {
+    actor.mockReturnValue(signedIn(MEMBER));
+    getConversationFn.mockResolvedValue(privateDm());
+    const dmRes = await ringToHuddle(CONV_ID, 'peer@acme.com');
+    expect(dmRes.ok).toBe(false);
+    expect(dmRes.message).toMatch(/channel/i);
+
+    const selfRes = await ringToHuddle(CHANNEL_ID, MEMBER);
+    expect(selfRes.ok).toBe(false);
+    expect(ensureDmFn).not.toHaveBeenCalled();
   });
 });
 

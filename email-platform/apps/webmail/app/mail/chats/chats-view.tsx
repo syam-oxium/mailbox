@@ -15,6 +15,9 @@ import type { ForwardTargetVM } from './thread/types';
 import type { AttachmentDraftRef } from '@app/lib/chat-attachments';
 import { HuddleDock } from './huddle/huddle-dock';
 import { mintHuddleTicket, type ActiveHuddleView, type HuddleTicket } from './huddle/actions';
+import { parseHuddleRing, huddleJoinUrl } from './huddle/ring';
+import { Button } from '@email-platform/ui';
+import { Headphones } from 'lucide-react';
 import {
   useChatSocket,
   type StreamMessage,
@@ -87,6 +90,11 @@ export interface ChatsViewProps {
    * Server-read via `getActiveHuddle`; `null`/undefined = no live huddle. Refreshed on navigation.
    */
   activeHuddle?: ActiveHuddleView | null;
+  /**
+   * True when the URL carried `?huddle=1` (Stage 2): auto-join the active conversation's huddle on
+   * arrival. Set by the ring message's "Join huddle" link and the dock's Copy link.
+   */
+  autoJoinHuddle?: boolean;
 }
 
 /**
@@ -126,6 +134,7 @@ export function ChatsView({
   unreadSummary,
   onlineSeed,
   activeHuddle = null,
+  autoJoinHuddle = false,
 }: ChatsViewProps) {
   const router = useRouter();
 
@@ -317,6 +326,14 @@ export function ChatsView({
         // active-conversation gate below, which only governs the in-thread append.
         onInboundRef.current(msg);
         notifyRef.current(msg);
+        // Stage 2: an inbound huddle ring (the 🎧 invite message with an auto-join link) raises the
+        // live ringing banner — on top of the desktop notification the line above already fired.
+        if (msg.senderEmail.toLowerCase() !== me.email.toLowerCase()) {
+          const ring = parseHuddleRing(msg.body);
+          if (ring) {
+            setRingInvite({ from: msg.senderEmail, conversationId: ring.conversationId });
+          }
+        }
         // Threaded replies never enter the main (top-level-only) message list. Route a reply for the
         // OPEN thread to the panel; otherwise the parent's replyCount will refresh via revalidation.
         if (msg.threadParentId) {
@@ -656,6 +673,39 @@ export function ChatsView({
     [conversations, huddleConvId],
   );
 
+  // Deep-link auto-join (Stage 2): `?huddle=1` joins the active conversation's huddle once on arrival
+  // — the ring message's "Join huddle" link and the dock's Copy link both land here. Ref-guarded so a
+  // re-render never re-joins; the guard resets when the param drops (normal navigation clears it).
+  const autoJoinedRef = useRef(false);
+  useEffect(() => {
+    if (!autoJoinHuddle) {
+      autoJoinedRef.current = false;
+      return;
+    }
+    if (!activeId || autoJoinedRef.current || huddleConvId === activeId) return;
+    autoJoinedRef.current = true;
+    void startHuddle();
+  }, [autoJoinHuddle, activeId, huddleConvId, startHuddle]);
+
+  // A live inbound ring (🎧 invite message) — shows the ringing banner until joined/dismissed/expired.
+  const [ringInvite, setRingInvite] = useState<{ from: string; conversationId: string } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!ringInvite) return;
+    const id = window.setTimeout(() => setRingInvite(null), 45_000);
+    return () => window.clearTimeout(id);
+  }, [ringInvite]);
+
+  const joinRing = useCallback(() => {
+    if (!ringInvite) return;
+    const target = ringInvite.conversationId;
+    setRingInvite(null);
+    // Already viewing that conversation → join directly; otherwise deep-link (which auto-joins).
+    if (target === activeId) void startHuddle();
+    else router.push(huddleJoinUrl(target));
+  }, [ringInvite, activeId, startHuddle, router]);
+
   const composerPlaceholder = active
     ? active.kind === 'channel'
       ? `Message #${active.title}`
@@ -788,7 +838,30 @@ export function ChatsView({
           conversationId={huddleConvId ?? undefined}
           conversationTitle={huddleConversation?.title}
           conversationKind={huddleConversation?.kind}
+          orgUsers={orgUsers}
         />
+      )}
+
+      {/* Live ringing banner (Stage 2): someone rang you into a huddle. Hidden while already in that
+          huddle; auto-expires after 45s (a missed ring still sits in the DM as the invite message). */}
+      {ringInvite && huddleConvId !== ringInvite.conversationId && (
+        <div
+          role="alert"
+          className="fixed right-4 top-4 z-[60] flex max-w-sm items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 shadow-xl"
+        >
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600">
+            <Headphones className="size-4 animate-pulse" aria-hidden="true" />
+          </span>
+          <p className="min-w-0 flex-1 text-sm font-medium">
+            {nameFor(ringInvite.from)} is inviting you to a huddle
+          </p>
+          <Button type="button" size="sm" onClick={joinRing}>
+            Join
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => setRingInvite(null)}>
+            Dismiss
+          </Button>
+        </div>
       )}
 
       <ForwardMessageModal

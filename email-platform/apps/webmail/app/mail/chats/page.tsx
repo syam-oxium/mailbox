@@ -140,7 +140,11 @@ function toMessageVM(message: ChatMessage, me: string, pinnedIds: Set<string>): 
  * `#general` is guaranteed via `ensureDefaultChannels`. `force-dynamic` keeps it per-request; sending
  * /channel management happen via server actions, live delivery via `/api/chats/stream` SSE.
  */
-export default async function ChatsPage({ searchParams }: { searchParams?: { c?: string } }) {
+export default async function ChatsPage({
+  searchParams,
+}: {
+  searchParams?: { c?: string; huddle?: string };
+}) {
   await ensureSeeded();
   // Guarantee a fresh workspace always has somewhere to talk (idempotent — fixed #general id).
   await platform.chat.ensureDefaultChannels();
@@ -261,6 +265,7 @@ export default async function ChatsPage({ searchParams }: { searchParams?: { c?:
       unreadSummary={unreadSummary}
       onlineSeed={onlineSeed}
       activeHuddle={activeHuddle}
+      autoJoinHuddle={searchParams?.huddle === '1'}
     />
   );
 }
