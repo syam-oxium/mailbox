@@ -1,0 +1,29 @@
+/**
+ * Client-safe view models for external email accounts (SYS-EXT-001). Defined here — NOT imported
+ * from the service index — because client components must never import a service package (its
+ * adapters pull `node:fs` into the browser bundle). Server code maps service views onto these.
+ */
+
+export type ExternalMailProviderVM = 'gmail' | 'outlook' | 'yahoo' | 'icloud' | 'custom';
+
+/** One linked account, as rendered in the sidebar, settings, and the account inbox header. */
+export interface ExternalAccountVM {
+  id: string;
+  provider: ExternalMailProviderVM;
+  providerLabel: string;
+  accountEmail: string;
+  displayName: string;
+  color: string;
+  status: 'connected' | 'error';
+  error?: string;
+}
+
+/** Provider choice metadata for the "Add account" form. */
+export interface ExternalProviderOptionVM {
+  provider: ExternalMailProviderVM;
+  label: string;
+  /** Guidance shown next to the password field (app passwords etc.). */
+  passwordHint?: string;
+  /** True when the user must supply IMAP/SMTP servers themselves. */
+  needsServers: boolean;
+}

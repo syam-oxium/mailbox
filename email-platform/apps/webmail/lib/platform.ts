@@ -42,6 +42,11 @@ import {
   serializeICalendar,
   type ImipPort,
 } from '@email-platform/calendar';
+import {
+  createExternalMailbox,
+  ExternalMailboxService,
+  FileExternalAccountRepo,
+} from '@email-platform/external-mailbox';
 import { createContacts, ContactsService, InMemoryDirectory } from '@email-platform/contacts';
 import { createTasks, TasksService, FileTaskRepo, type TaskRepo } from '@email-platform/tasks';
 import {
@@ -86,6 +91,7 @@ interface Shared {
   realtime: InProcessRealtime;
   calendar: CalendarService;
   externalCalendar: ExternalCalendarService;
+  externalMail: ExternalMailboxService;
   contacts: ContactsService;
   directory: InMemoryDirectory;
   tasks: TasksService;
@@ -204,6 +210,14 @@ function buildShared(): Shared {
     connectors: connectorsFromEnv(process.env),
     ...(calendarStoreDir ? { repo: new FileConnectionRepo(calendarStoreDir) } : {}),
   });
+  // External email accounts (SYS-EXT-001): other addresses the user owns, read/sent live over
+  // IMAP/SMTP. The store file holds mail passwords, so it lives next to the identity data (0600).
+  const externalMailStoreDir =
+    process.env.EXTERNAL_MAIL_STORE_DIR?.trim() ||
+    (identityDir ? `${identityDir}/external-mail` : undefined);
+  const extMail = createExternalMailbox(
+    externalMailStoreDir ? { repo: new FileExternalAccountRepo(externalMailStoreDir) } : {},
+  );
   const con = createContacts();
   // Durable per-user to-do list. Explicit TASKS_STORE_DIR wins; otherwise co-locate with the shared
   // identity data dir (<IDENTITY_STORE_DIR>/tasks). With neither set (demo/local) fall back to an
@@ -254,6 +268,7 @@ function buildShared(): Shared {
     realtime: smb.realtime,
     calendar: cal.service,
     externalCalendar: ext.service,
+    externalMail: extMail.service,
     contacts: con.service,
     directory: con.directory,
     tasks: tsk.service,
@@ -319,6 +334,7 @@ interface Platform {
   realtime: InProcessRealtime;
   calendar: CalendarService;
   externalCalendar: ExternalCalendarService;
+  externalMail: ExternalMailboxService;
   contacts: ContactsService;
   directory: InMemoryDirectory;
   tasks: TasksService;
@@ -342,6 +358,7 @@ export const platform: Platform = {
   realtime: shared.realtime,
   calendar: shared.calendar,
   externalCalendar: shared.externalCalendar,
+  externalMail: shared.externalMail,
   contacts: shared.contacts,
   directory: shared.directory,
   tasks: shared.tasks,

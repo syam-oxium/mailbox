@@ -6,6 +6,7 @@ import { renderSignatureTemplate } from '@email-platform/identity-directory';
 import { getActor } from '@app/lib/session';
 import { platform, ensureSeeded } from '@app/lib/platform';
 import { resolveIdentity } from '@app/lib/identity';
+import { toExternalAccountVM } from '@app/lib/external-mail-vm';
 import { MailShell } from '@app/components/mail-shell';
 import { ToastProvider } from '@app/components/toast';
 
@@ -27,6 +28,12 @@ export default async function MailLayout({ children }: { children: ReactNode }) 
       const unread = threads.filter((t) => t.unread).length;
       return { name, unread };
     }),
+  );
+
+  // Linked external email accounts (SYS-EXT-001) for the sidebar's "Other accounts" section,
+  // mapped to client-safe VMs.
+  const externalAccounts = (await platform.externalMail.listAccounts(actor.email)).map(
+    toExternalAccountVM,
   );
 
   // Load the user's personal signatures + default once, server-side, so a NEW compose can seed the
@@ -57,6 +64,7 @@ export default async function MailLayout({ children }: { children: ReactNode }) 
           folders={folders}
           owner={platform.owner}
           identity={identity}
+          externalAccounts={externalAccounts}
           signatures={settings.signatures}
           defaultSignatureId={settings.defaultSignatureId}
           companySignatureHtml={companySignatureHtml}

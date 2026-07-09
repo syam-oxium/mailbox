@@ -20,6 +20,7 @@
     "@email-platform/contacts": "workspace:*",
     "@email-platform/contracts": "workspace:*",
     "@email-platform/domain-core": "workspace:*",
+    "@email-platform/external-mailbox": "workspace:*",
     "@email-platform/huddle": "workspace:*",
     "@email-platform/identity-directory": "workspace:*",
     "@email-platform/mailbox": "workspace:*",

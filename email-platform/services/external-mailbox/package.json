@@ -1,0 +1,27 @@
+{
+  "name": "@email-platform/external-mailbox",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "lint": "eslint src",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:unit": "vitest run",
+    "test:integration": "vitest run -c ../../vitest.integration.ts",
+    "build": "node -e \"\""
+  },
+  "dependencies": {
+    "@email-platform/domain-core": "workspace:*",
+    "imapflow": "^1.0.164",
+    "mailparser": "^3.9.12",
+    "nodemailer": "^9.0.3"
+  },
+  "devDependencies": {
+    "@types/mailparser": "^3.4.6",
+    "@types/nodemailer": "^8.0.1"
+  }
+}

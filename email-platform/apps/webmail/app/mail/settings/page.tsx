@@ -1,6 +1,8 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@email-platform/ui';
 import { platform } from '@app/lib/platform';
+import { toExternalAccountVM, toExternalProviderOptionVM } from '@app/lib/external-mail-vm';
 import { SettingsForm } from './settings-form';
+import { ExternalAccountsManager } from './external-accounts';
 import { ThemeControls } from '@app/components/theme-controls';
 import { FolderManager } from './folder-manager';
 import { SignatureManager } from '@app/components/signature-manager';
@@ -11,6 +13,14 @@ export const dynamic = 'force-dynamic';
 
 export default async function SettingsPage() {
   const s = await platform.repo.getSettings();
+
+  // External email accounts (SYS-EXT-001), mapped to client-safe VMs (never the service records —
+  // those carry credentials and must not cross to the client).
+  const externalAccounts = (await platform.externalMail.listAccounts(platform.owner)).map(
+    toExternalAccountVM,
+  );
+  const externalProviders = platform.externalMail.providers().map(toExternalProviderOptionVM);
+
   return (
     <PageShell
       title="Settings"
@@ -27,6 +37,19 @@ export default async function SettingsPage() {
           </CardHeader>
           <CardContent>
             <SignatureManager signatures={s.signatures} defaultSignatureId={s.defaultSignatureId} />
+          </CardContent>
+        </Card>
+
+        <Card className="shadow-card">
+          <CardHeader>
+            <CardTitle>Email accounts</CardTitle>
+            <CardDescription>
+              Connect your other email addresses (Gmail, Outlook, Yahoo, iCloud, or any IMAP
+              server) and read and send their mail without leaving this mailbox.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ExternalAccountsManager accounts={externalAccounts} providers={externalProviders} />
           </CardContent>
         </Card>
 

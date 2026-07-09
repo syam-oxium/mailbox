@@ -13,7 +13,9 @@ import {
 import { Settings, ChevronDown, LogOut, PenSquare, Search } from 'lucide-react';
 import { logout } from '@app/lib/actions';
 import { MailNav } from '@app/components/mail-nav';
+import { ExternalAccountsNav } from '@app/components/external-accounts-nav';
 import type { WebmailIdentity } from '@app/lib/identity';
+import type { ExternalAccountVM } from '@app/lib/external-mail-types';
 
 /**
  * Notion-Mail-style folder sidebar (Mail-only): account + compose at top, a search row, and the
@@ -24,6 +26,7 @@ export function AppSidebar({
   folders,
   owner,
   identity,
+  externalAccounts = [],
   onCompose,
   onNavigate,
   onOpenSearch,
@@ -32,6 +35,8 @@ export function AppSidebar({
   owner: string;
   /** Signed-in user's resolved profile (real name, designation, org). */
   identity: WebmailIdentity;
+  /** Linked external email accounts, shown as an "Other accounts" group (SYS-EXT-001). */
+  externalAccounts?: ExternalAccountVM[];
   onCompose?: () => void;
   onNavigate?: () => void;
   onOpenSearch?: () => void;
@@ -124,9 +129,10 @@ export function AppSidebar({
         </kbd>
       </button>
 
-      {/* Views + Mail */}
+      {/* Views + Mail + linked external accounts */}
       <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-1 py-1 scrollbar-soft">
         <MailNav folders={folders} onNavigate={onNavigate} />
+        <ExternalAccountsNav accounts={externalAccounts} onNavigate={onNavigate} />
       </div>
     </div>
   );

@@ -11,6 +11,7 @@ import { ComposeWindow } from '@app/components/compose-window';
 import { SearchPalette } from '@app/components/search-palette';
 import { ComposeContext, type ComposeInitial } from '@app/components/compose-context';
 import type { WebmailIdentity } from '@app/lib/identity';
+import type { ExternalAccountVM } from '@app/lib/external-mail-types';
 import type { SignatureView } from '@app/components/signature-manager';
 import { buildSignatureOptions, defaultSignatureSelection } from '@app/lib/signature-options';
 
@@ -23,6 +24,7 @@ export function MailShell({
   folders,
   owner,
   identity,
+  externalAccounts = [],
   signatures = [],
   defaultSignatureId = null,
   companySignatureHtml = '',
@@ -32,6 +34,8 @@ export function MailShell({
   owner: string;
   /** The signed-in user's resolved profile + shared company documents (sidebar + composer). */
   identity: WebmailIdentity;
+  /** Linked external email accounts for the sidebar's "Other accounts" section (SYS-EXT-001). */
+  externalAccounts?: ExternalAccountVM[];
   /** The user's personal signatures, offered as switchable options in the composer picker. */
   signatures?: SignatureView[];
   /** The user's personal default signature id (if any). */
@@ -42,12 +46,15 @@ export function MailShell({
 }) {
   const pathname = usePathname();
 
-  // The folder sidebar is Mail-only: it stays mounted on the mailbox folder/thread routes and hides
-  // on the other modules (shared/calendar/contacts/chats/tasks/settings/support) so their content
-  // gets full width next to the rail.
+  // The folder sidebar is Mail-only: it stays mounted on the mailbox folder/thread routes (and the
+  // external-account inboxes, which are mail too) and hides on the other modules
+  // (shared/calendar/contacts/chats/tasks/settings/support) so their content gets full width next
+  // to the rail.
   const isMailRoute = useMemo(() => {
     const p = decodeURIComponent(pathname);
-    if (p === '/mail' || p.startsWith('/mail/thread')) return true;
+    if (p === '/mail' || p.startsWith('/mail/thread') || p.startsWith('/mail/accounts')) {
+      return true;
+    }
     return isSystemFolder(p.split('/')[2] ?? '');
   }, [pathname]);
 
@@ -119,6 +126,7 @@ export function MailShell({
               folders={folders}
               owner={owner}
               identity={identity}
+              externalAccounts={externalAccounts}
               onCompose={() => openCompose()}
               onOpenSearch={openSearch}
             />
@@ -137,6 +145,7 @@ export function MailShell({
                 folders={folders}
                 owner={owner}
                 identity={identity}
+                externalAccounts={externalAccounts}
                 onCompose={() => openCompose()}
                 onOpenSearch={openSearch}
                 onNavigate={() => setNavOpen(false)}
