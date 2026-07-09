@@ -105,7 +105,8 @@ export async function createUser(_prev: ActionResult, formData: FormData): Promi
     revalidatePath('/users');
     return {
       ok: true,
-      message: `Mailbox created — initial password: ${password} (user must change on first login)`,
+      message: `Mailbox created for ${created.email}. Hand over the password below — the user must change it on first login.`,
+      password,
     };
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : 'Could not create user' };
@@ -134,7 +135,8 @@ export async function resetUserPassword(
     revalidatePath('/users');
     return {
       ok: true,
-      message: `Temporary password for ${email}: ${temp} (user must change on next login)`,
+      message: `New temporary password for ${email}. Hand over the password below — the user must change it on next login.`,
+      password: temp,
     };
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : 'Could not reset password' };

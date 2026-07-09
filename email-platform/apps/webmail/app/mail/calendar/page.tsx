@@ -7,6 +7,7 @@ import type {
 import { CalendarView } from './calendar-view';
 import type {
   CalendarConnectionVM,
+  CalendarNoticeVM,
   CalendarVM,
   EventVM,
   OccurrenceVM,
@@ -15,6 +16,43 @@ import type {
 import { addDays, parseDateParam, startOfWeek, toDateParam } from './date-utils';
 
 export const dynamic = 'force-dynamic';
+
+interface CalendarSearchParams {
+  week?: string;
+  calendarConnected?: string;
+  calendarError?: string;
+  provider?: string;
+}
+
+const PROVIDER_LABEL: Record<string, string> = {
+  google: 'Google Calendar',
+  outlook: 'Outlook Calendar',
+};
+
+const CONNECT_ERROR_TEXT: Record<string, (label: string) => string> = {
+  not_configured: (label) => `${label} isn’t set up on this server yet.`,
+  declined: () => 'Connection cancelled.',
+  state_mismatch: () => 'Couldn’t verify the connection — please try again.',
+  connect_failed: (label) => `Couldn’t connect ${label}. Please try again.`,
+  unknown_provider: () => 'Unknown calendar provider.',
+};
+
+/** Turn the connect flow's return params into a one-off banner, or null when there's nothing to say. */
+function toNotice(sp?: CalendarSearchParams): CalendarNoticeVM | null {
+  if (sp?.calendarConnected) {
+    const label = PROVIDER_LABEL[sp.calendarConnected] ?? 'Calendar';
+    return { kind: 'success', text: `${label} connected.` };
+  }
+  if (sp?.calendarError) {
+    const label = (sp.provider && PROVIDER_LABEL[sp.provider]) ?? 'That calendar';
+    const build = CONNECT_ERROR_TEXT[sp.calendarError];
+    return {
+      kind: 'error',
+      text: build ? build(label) : 'Something went wrong connecting your calendar.',
+    };
+  }
+  return null;
+}
 
 /** A connected external calendar → its rail view-model (OAuth tokens are never included). */
 function toConnectionVM(c: CalendarConnection): CalendarConnectionVM {
@@ -80,7 +118,11 @@ function toOccurrenceVM(occ: Occurrence): OccurrenceVM {
  * `?week=YYYY-MM-DD` param so week navigation re-fetches — expands occurrences for it, and hands the
  * serialized payload to the client view. `force-dynamic` keeps it per-request (auth + now-relative).
  */
-export default async function CalendarPage({ searchParams }: { searchParams?: { week?: string } }) {
+export default async function CalendarPage({
+  searchParams,
+}: {
+  searchParams?: CalendarSearchParams;
+}) {
   await ensureSeeded();
 
   const now = new Date();
@@ -119,6 +161,7 @@ export default async function CalendarPage({ searchParams }: { searchParams?: { 
       calendars={calendars}
       connections={connections.map(toConnectionVM)}
       providers={providers}
+      notice={toNotice(searchParams)}
     />
   );
 }

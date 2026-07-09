@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { CalendarPlus } from 'lucide-react';
 import type {
   CalendarConnectionVM,
+  CalendarNoticeVM,
   CalendarVM,
   EventVM,
   OccurrenceVM,
@@ -15,6 +16,7 @@ import { CalendarHeader } from './calendar-header';
 import { MiniMonth } from './mini-month';
 import { CalendarList } from './calendar-list';
 import { CalendarConnections } from './calendar-connections';
+import { CalendarNotice } from './calendar-notice';
 import { WeekGrid } from './week-grid';
 import { EventEditor } from './event-editor';
 import { createEvent, deleteEvent, sendInvite, updateEvent } from './actions';
@@ -32,6 +34,8 @@ interface CalendarViewProps {
   connections: CalendarConnectionVM[];
   /** Providers this deployment offers and whether each is credential-configured. */
   providers: ProviderStatusVM[];
+  /** Optional banner shown after returning from the connect flow. */
+  notice?: CalendarNoticeVM | null;
 }
 
 /** Default length of an event created by clicking an empty slot. */
@@ -60,6 +64,7 @@ export function CalendarView({
   calendars,
   connections,
   providers,
+  notice,
 }: CalendarViewProps) {
   const router = useRouter();
   const [, startTransition] = useTransition();
@@ -185,7 +190,8 @@ export function CalendarView({
       </aside>
 
       {/* CENTER: header + week grid (or a soft placeholder for Day/Month). */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        {notice && <CalendarNotice notice={notice} />}
         <CalendarHeader
           title={weekTitle(weekStart)}
           view={view}

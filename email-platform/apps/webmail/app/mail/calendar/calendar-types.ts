@@ -45,3 +45,9 @@ export interface ProviderStatusVM {
   label: string;
   configured: boolean;
 }
+
+/** A transient banner shown after returning from the OAuth connect flow (success or failure). */
+export interface CalendarNoticeVM {
+  kind: 'success' | 'error';
+  text: string;
+}
