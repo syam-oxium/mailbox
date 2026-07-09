@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import type { CalendarProvider } from '@email-platform/calendar';
 import { getActor } from '@app/lib/session';
 import { platform, ensureSeeded } from '@app/lib/platform';
+import { externalUrl } from '@app/lib/request-origin';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -11,7 +12,7 @@ const PROVIDERS = new Set<CalendarProvider>(['google', 'outlook']);
 const STATE_COOKIE = 'ep_calcx_state';
 
 function backToCalendar(request: Request, params: Record<string, string>): URL {
-  const url = new URL('/mail/calendar', request.url);
+  const url = externalUrl(request, '/mail/calendar');
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
   return url;
 }
@@ -27,7 +28,7 @@ export async function GET(
 ): Promise<Response> {
   await ensureSeeded();
   const actor = getActor();
-  if (!actor) return NextResponse.redirect(new URL('/login', request.url));
+  if (!actor) return NextResponse.redirect(externalUrl(request, '/login'));
 
   const provider = params.provider as CalendarProvider;
   const url = new URL(request.url);
@@ -49,7 +50,8 @@ export async function GET(
     return finish({ calendarError: 'state_mismatch', provider });
   }
 
-  const redirectUri = new URL(`/api/calendar/connect/${provider}/callback`, request.url).toString();
+  // MUST byte-match the redirect_uri sent in the authorize step (and the registered one).
+  const redirectUri = externalUrl(request, `/api/calendar/connect/${provider}/callback`).toString();
 
   try {
     await platform.externalCalendar.completeConnect({

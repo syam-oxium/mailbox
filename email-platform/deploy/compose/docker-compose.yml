@@ -102,6 +102,9 @@ services:
       # the host network and advertises HUDDLE_EXTERNAL_IP, so the browser reaches turn: at that public IP.
       HUDDLE_TURN_HOST: ${HUDDLE_EXTERNAL_IP:?set the VPS public IP in .env}
       TURN_SECRET: ${TURN_SECRET:?set in .env}
+      # The externally visible origin, for OAuth redirect URIs + absolute redirects. The standalone
+      # Next server derives request.url from its bind address (0.0.0.0:3000), so it must be explicit.
+      PUBLIC_ORIGIN: https://${WEBMAIL_DOMAIN:?set WEBMAIL_DOMAIN in .env}
       # External email accounts (SYS-EXT-001) — "Sign in with Google/Microsoft" OAuth apps. Optional:
       # with these unset the buttons render disabled and only manual IMAP/SMTP connect is offered.
       GOOGLE_MAIL_CLIENT_ID: ${GOOGLE_MAIL_CLIENT_ID:-}
