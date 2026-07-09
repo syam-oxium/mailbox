@@ -257,7 +257,10 @@ describe('OAuth connect (sign in with Google/Microsoft)', () => {
     const stored = await repo.get(first.id);
     expect(stored?.status).toBe('connected');
     expect(stored?.error).toBeUndefined();
-    expect(stored?.credentials).toMatchObject({ method: 'oauth', tokens: { accessToken: 'access-9' } });
+    expect(stored?.credentials).toMatchObject({
+      method: 'oauth',
+      tokens: { accessToken: 'access-9' },
+    });
   });
 
   it('stores nothing when post-consent verification fails', async () => {
@@ -297,7 +300,10 @@ describe('OAuth connect (sign in with Google/Microsoft)', () => {
 
     expect(oauth.refreshCalls).toBe(1);
     const after = await repo.get(view.id);
-    expect(after?.credentials).toMatchObject({ method: 'oauth', tokens: { accessToken: 'access-2' } });
+    expect(after?.credentials).toMatchObject({
+      method: 'oauth',
+      tokens: { accessToken: 'access-2' },
+    });
     // The connector was handed the refreshed account, not the stale one.
     expect(connector.lastAccount?.credentials).toMatchObject({
       method: 'oauth',

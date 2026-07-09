@@ -55,7 +55,9 @@ interface TokenResponse {
 function emailFromIdToken(idToken: string | undefined): string {
   if (!idToken) return '';
   try {
-    const payload = JSON.parse(Buffer.from(idToken.split('.')[1] ?? '', 'base64url').toString()) as {
+    const payload = JSON.parse(
+      Buffer.from(idToken.split('.')[1] ?? '', 'base64url').toString(),
+    ) as {
       email?: string;
       preferred_username?: string;
     };

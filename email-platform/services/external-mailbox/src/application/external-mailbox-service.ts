@@ -65,7 +65,10 @@ function parseAddress(input: string, field: string): string {
   return parsed.value.toString();
 }
 
-function resolveServers(input: AddAccountInput): { imap: MailServerSettings; smtp: MailServerSettings } {
+function resolveServers(input: AddAccountInput): {
+  imap: MailServerSettings;
+  smtp: MailServerSettings;
+} {
   const preset: ProviderPreset = PROVIDER_PRESETS[input.provider];
   const imap = preset.imap ?? input.imap;
   const smtp = preset.smtp ?? input.smtp;
@@ -103,7 +106,11 @@ export class ExternalMailboxService {
   }
 
   /** Begin an OAuth connect — the provider consent URL to redirect to. Throws if unconfigured. */
-  beginConnect(input: { provider: ExternalMailProvider; state: string; redirectUri: string }): string {
+  beginConnect(input: {
+    provider: ExternalMailProvider;
+    state: string;
+    redirectUri: string;
+  }): string {
     return this.oauthConnector(input.provider).authorizeUrl({
       state: input.state,
       redirectUri: input.redirectUri,
@@ -291,7 +298,10 @@ export class ExternalMailboxService {
    * (or near) expiry, trade the refresh token for a fresh one and persist it before the protocol
    * connector dials in. Password accounts pass through untouched.
    */
-  private async ownedFresh(input: { ownerEmail: string; id: string }): Promise<ExternalMailAccount> {
+  private async ownedFresh(input: {
+    ownerEmail: string;
+    id: string;
+  }): Promise<ExternalMailAccount> {
     const account = await this.owned(input);
     const creds = account.credentials;
     if (creds.method !== 'oauth') return account;

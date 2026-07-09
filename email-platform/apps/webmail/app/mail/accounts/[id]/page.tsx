@@ -96,9 +96,7 @@ export default async function ExternalAccountPage({
             )}
           >
             {messages.length === 0 ? (
-              <p className="p-6 text-center text-sm text-muted-foreground">
-                This inbox is empty.
-              </p>
+              <p className="p-6 text-center text-sm text-muted-foreground">This inbox is empty.</p>
             ) : (
               <ul>
                 {messages.map((m) => {

@@ -171,8 +171,7 @@ export function ExternalAccountsManager({
         <div className="flex flex-wrap gap-2">
           {oauthProviders.map((p) => {
             const mark = p.provider === 'gmail' ? <GoogleMark /> : <MicrosoftMark />;
-            const label =
-              p.provider === 'gmail' ? 'Sign in with Google' : 'Sign in with Microsoft';
+            const label = p.provider === 'gmail' ? 'Sign in with Google' : 'Sign in with Microsoft';
             return p.configured ? (
               <a
                 key={p.provider}
@@ -196,8 +195,8 @@ export function ExternalAccountsManager({
           })}
         </div>
         <p className="text-xs text-muted-foreground">
-          You&apos;ll be taken to the provider to sign in and approve mailbox access — your
-          password is never shared with this app.
+          You&apos;ll be taken to the provider to sign in and approve mailbox access — your password
+          is never shared with this app.
         </p>
       </div>
 
