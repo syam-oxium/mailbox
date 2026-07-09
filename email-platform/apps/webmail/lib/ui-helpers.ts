@@ -1,8 +1,19 @@
 /**
- * Presentation helpers shared by the conversation list and reading pane. Time labels are computed
- * once (on the server) and passed to client components as plain strings, so there is no
- * locale/timezone re-computation on the client and therefore no hydration mismatch.
+ * Presentation helpers shared by the conversation list and reading pane. Time labels are normally
+ * computed once (on the server) and passed to client components as plain strings, but some client
+ * components also call these helpers directly during render (e.g. as a fallback). To guarantee the
+ * server and client produce byte-identical text — and therefore never trip a React hydration
+ * mismatch — every time/date label is formatted with an explicit locale and hour cycle rather than
+ * relying on the runtime default, which differs between the Node server and the browser.
  */
+
+/**
+ * Fixed locale + hour cycle for all user-facing time/date labels. `undefined` (the runtime default)
+ * resolves to different locales/hour cycles on the Node server vs. the browser, so a value like
+ * 13:57 renders as "1:57 PM" on one and "13:57" on the other — a hydration mismatch. Pinning the
+ * locale keeps the output deterministic everywhere.
+ */
+export const TIME_LOCALE = 'en-US';
 
 const AVATAR_CLASSES = [
   'bg-chart-1/30 text-foreground',
@@ -73,12 +84,12 @@ export function formatListTime(iso: string, now: Date = new Date()): string {
     d.getMonth() === now.getMonth() &&
     d.getDate() === now.getDate();
   if (sameDay) {
-    return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    return d.toLocaleTimeString(TIME_LOCALE, { hour: 'numeric', minute: '2-digit', hour12: true });
   }
   if (d.getFullYear() === now.getFullYear()) {
-    return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    return d.toLocaleDateString(TIME_LOCALE, { day: 'numeric', month: 'short' });
   }
-  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  return d.toLocaleDateString(TIME_LOCALE, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 /** Relative date bucket for grouping the conversation list (Notion-style headers). */
@@ -99,12 +110,13 @@ export function dateGroup(iso: string, now: Date = new Date()): string {
 export function formatFullTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleString(undefined, {
+  return d.toLocaleString(TIME_LOCALE, {
     weekday: 'short',
     day: 'numeric',
     month: 'short',
     year: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
+    hour12: true,
   });
 }

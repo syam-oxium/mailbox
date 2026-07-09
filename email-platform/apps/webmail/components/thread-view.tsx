@@ -41,7 +41,7 @@ import { ThreadAttachmentBar } from '@app/components/thread-attachment-bar';
 import { EventInviteCard } from '@app/components/event-invite-card';
 import type { CalendarInviteVM } from '@app/lib/calendar-invite';
 import type { MessageAttachmentView } from '@app/lib/attachment-view';
-import { displayName, initials, avatarClass, stripHtml } from '@app/lib/ui-helpers';
+import { displayName, initials, avatarClass, stripHtml, TIME_LOCALE } from '@app/lib/ui-helpers';
 
 type ReplyState = { mode: 'reply' | 'forward'; message: ThreadViewMessage };
 
@@ -289,8 +289,8 @@ export function ThreadView({
                 >
                   <span>{o.label}</span>
                   <span className="text-xs text-muted-foreground">
-                    {o.at.toLocaleDateString(undefined, { weekday: 'short' })}{' '}
-                    {o.at.toLocaleTimeString(undefined, { hour: 'numeric' })}
+                    {o.at.toLocaleDateString(TIME_LOCALE, { weekday: 'short' })}{' '}
+                    {o.at.toLocaleTimeString(TIME_LOCALE, { hour: 'numeric', hour12: true })}
                   </span>
                 </DropdownMenuItem>
               ))}
