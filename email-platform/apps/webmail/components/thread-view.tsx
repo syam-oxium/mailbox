@@ -400,6 +400,13 @@ export function ThreadView({
                   </div>
                 </header>
 
+                {/* Calendar invites render ABOVE the body so the event summary (when/where/RSVP) is
+                    visible the moment the mail opens, instead of buried under the invitation's long
+                    HTML body. */}
+                {m.invites?.map((invite) => (
+                  <EventInviteCard key={invite.attachmentId} messageId={m.id} invite={invite} />
+                ))}
+
                 {isHtml(m.body) ? (
                   <MessageBody
                     html={m.body}
@@ -409,10 +416,6 @@ export function ThreadView({
                 ) : (
                   <div className={cn('whitespace-pre-wrap pt-4', PROSE)}>{m.body}</div>
                 )}
-
-                {m.invites?.map((invite) => (
-                  <EventInviteCard key={invite.attachmentId} messageId={m.id} invite={invite} />
-                ))}
               </section>
             ))}
           </div>
