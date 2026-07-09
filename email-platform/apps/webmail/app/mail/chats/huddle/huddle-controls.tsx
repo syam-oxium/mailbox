@@ -8,7 +8,10 @@ import {
   MicOff,
   Monitor,
   MonitorOff,
+  MonitorPause,
+  MonitorUp,
   PhoneOff,
+  Play,
   Settings,
   Square,
   Video,
@@ -28,6 +31,14 @@ export interface HuddleControlsProps {
   screensharing?: boolean;
   /** Start/stop presenting the screen (M3). Omitted keeps the Monitor button out of the row. */
   onToggleScreenshare?: () => void;
+  /** True while our presentation is PAUSED (auto-paused because someone else started presenting). */
+  screenPaused?: boolean;
+  /** The paused menu's "Stop presentation". */
+  onStopPresentation?: () => void;
+  /** The paused menu's "Continue presentation" — both shares go live; viewers can pin either. */
+  onContinuePresentation?: () => void;
+  /** The paused menu's "Present something else" — re-opens the browser's surface picker. */
+  onPresentSomethingElse?: () => void;
   /** Available microphone inputs for the source picker; when provided (with `onSelectMic`) the gear shows. */
   audioInputs?: MediaDeviceInfo[];
   /** Available camera inputs for the source picker. */
@@ -130,6 +141,86 @@ function DeviceMenu({
 }
 
 /**
+ * The paused-presentation button + menu: shown INSTEAD of "Stop sharing" while our share is paused
+ * (another participant took the stage). Clicking opens a small overlay proximate to the button with
+ * the three moves: Continue presentation (both live, pinnable), Present something else (re-pick the
+ * surface), Stop presentation. Same dismiss pattern as the device menu (Escape / outside click).
+ */
+function PausedPresentationMenu({
+  onStop,
+  onContinue,
+  onChange,
+}: {
+  onStop?: () => void;
+  onContinue?: () => void;
+  onChange?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const item = (
+    label: string,
+    Icon: typeof Play,
+    action: (() => void) | undefined,
+    destructive = false,
+  ) => (
+    <button
+      type="button"
+      onClick={() => {
+        setOpen(false);
+        action?.();
+      }}
+      className={cn(
+        'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        destructive && 'text-destructive hover:bg-destructive/10',
+      )}
+    >
+      <Icon className="size-4 shrink-0" aria-hidden="true" />
+      {label}
+    </button>
+  );
+
+  return (
+    <div className="relative" ref={ref}>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-expanded={open}
+        aria-label="Presentation paused — options"
+        onClick={() => setOpen((o) => !o)}
+        className="gap-1.5 border-warning/60 text-warning"
+      >
+        <MonitorPause className="size-4" aria-hidden="true" />
+        Presentation paused
+      </Button>
+      {open && (
+        <div className="absolute bottom-full right-0 z-40 mb-2 w-56 space-y-0.5 rounded-2xl border border-border bg-popover p-1.5 shadow-lg">
+          {item('Continue presentation', Play, onContinue)}
+          {item('Present something else', MonitorUp, onChange)}
+          {item('Stop presentation', MonitorOff, onStop, true)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
  * The huddle dock's action row (huddle plan §5.4, §7): mute, a camera on/off toggle (M2), screen-share,
  * a device-source picker (mic + camera), and leave. The camera toggle only renders when `onToggleVideo`
  * is provided, so the M0 audio-only dock is unchanged. Presentation only — the media/socket effects live
@@ -143,6 +234,10 @@ export function HuddleControls({
   onToggleVideo,
   screensharing = false,
   onToggleScreenshare,
+  screenPaused = false,
+  onStopPresentation,
+  onContinuePresentation,
+  onPresentSomethingElse,
   audioInputs,
   videoInputs,
   selectedMicId,
@@ -191,24 +286,31 @@ export function HuddleControls({
           {videoOn ? 'Stop video' : 'Start video'}
         </Button>
       )}
-      {onToggleScreenshare && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          aria-pressed={screensharing}
-          aria-label={screensharing ? 'Stop sharing your screen' : 'Share your screen'}
-          onClick={onToggleScreenshare}
-          className={cn('gap-1.5', screensharing && 'border-primary/50 text-primary')}
-        >
-          {screensharing ? (
-            <MonitorOff className="size-4" aria-hidden="true" />
-          ) : (
-            <Monitor className="size-4" aria-hidden="true" />
-          )}
-          {screensharing ? 'Stop sharing' : 'Share screen'}
-        </Button>
-      )}
+      {onToggleScreenshare &&
+        (screenPaused ? (
+          <PausedPresentationMenu
+            onStop={onStopPresentation}
+            onContinue={onContinuePresentation}
+            onChange={onPresentSomethingElse}
+          />
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-pressed={screensharing}
+            aria-label={screensharing ? 'Stop sharing your screen' : 'Share your screen'}
+            onClick={onToggleScreenshare}
+            className={cn('gap-1.5', screensharing && 'border-primary/50 text-primary')}
+          >
+            {screensharing ? (
+              <MonitorOff className="size-4" aria-hidden="true" />
+            ) : (
+              <Monitor className="size-4" aria-hidden="true" />
+            )}
+            {screensharing ? 'Stop sharing' : 'Share screen'}
+          </Button>
+        ))}
       {onToggleRecording && (
         <Button
           type="button"

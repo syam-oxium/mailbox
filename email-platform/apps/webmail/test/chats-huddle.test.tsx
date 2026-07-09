@@ -17,6 +17,7 @@ class MockTransport {
   closed = false;
   private handlers = new Map<string, EventHandler>();
   producedTracks: Array<{ kind: string; appData: unknown }> = [];
+  producers: MockProducer[] = [];
   consumed: unknown[] = [];
   constructor(
     public direction: 'send' | 'recv',
@@ -39,7 +40,9 @@ class MockTransport {
       () => {},
       () => {},
     );
-    return new MockProducer(track.kind);
+    const producer = new MockProducer(track.kind);
+    this.producers.push(producer);
+    return producer;
   }
   async consume(opts: { id: string; kind: string }): Promise<MockConsumer> {
     this.consumed.push(opts);
@@ -53,6 +56,7 @@ class MockTransport {
 class MockProducer {
   closed = false;
   paused = false;
+  replaceTrack = vi.fn(async (_opts: { track: MockTrack }) => {});
   constructor(public kind: string) {}
   pause = vi.fn(() => {
     this.paused = true;
@@ -583,6 +587,99 @@ describe('HuddleDock + use-huddle', () => {
     expect(await screen.findByRole('button', { name: 'Share your screen' })).toBeInTheDocument();
   });
 
+  it('auto-pauses my share when a peer presents; menu offers Continue / Present else / Stop (multi-presenter)', async () => {
+    render(<HuddleDock myEmail="alice@acme.com" ticket={ticket} onClose={() => {}} />);
+    await flush();
+    act(() => {
+      lastSocket?.emit({
+        v: 1,
+        type: 'welcome',
+        id: 'e1',
+        ts: 'now',
+        huddleId: 'huddle:1',
+        payload: { huddleId: 'huddle:1', peers: [{ userEmail: 'bob@acme.com' }] },
+      });
+    });
+    await waitFor(() => expect(lastSocket?.sent.some((m) => m.type === 'signal.offer')).toBe(true));
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand huddle' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Share your screen' }));
+    await waitFor(() => expect(getDisplayMedia).toHaveBeenCalledTimes(1));
+    await waitFor(() => {
+      const last = lastSocket?.sent.filter((m) => m.type === 'screenshare').pop();
+      expect((last?.payload as { on: boolean }).on).toBe(true);
+    });
+    const firstScreenTrack = lastScreenStream?.video;
+
+    // Bob starts presenting → OUR share auto-pauses: screenshare{on:false} relayed, the button becomes
+    // the paused menu, and the capture stays ALIVE (no track.stop) so Continue can resume instantly.
+    act(() => {
+      lastSocket?.emit({
+        v: 1,
+        type: 'peer.screenshare',
+        id: 'e2',
+        ts: 'now',
+        huddleId: 'huddle:1',
+        payload: { userEmail: 'bob@acme.com', on: true },
+      });
+    });
+    await waitFor(() => {
+      const last = lastSocket?.sent.filter((m) => m.type === 'screenshare').pop();
+      expect((last?.payload as { on: boolean }).on).toBe(false);
+    });
+    const pausedBtn = await screen.findByRole('button', {
+      name: 'Presentation paused — options',
+    });
+    expect(firstScreenTrack?.stop).not.toHaveBeenCalled();
+
+    // Continue presentation → the share resumes (on:true) and the normal Stop button returns.
+    fireEvent.click(pausedBtn);
+    fireEvent.click(await screen.findByText('Continue presentation'));
+    await waitFor(() => {
+      const last = lastSocket?.sent.filter((m) => m.type === 'screenshare').pop();
+      expect((last?.payload as { on: boolean }).on).toBe(true);
+    });
+    expect(
+      await screen.findByRole('button', { name: 'Stop sharing your screen' }),
+    ).toBeInTheDocument();
+
+    // Paused again → "Present something else" re-opens the browser picker, swaps the surface, and
+    // resumes (the OLD capture is stopped, the share relays on:true).
+    act(() => {
+      lastSocket?.emit({
+        v: 1,
+        type: 'peer.screenshare',
+        id: 'e3',
+        ts: 'now',
+        huddleId: 'huddle:1',
+        payload: { userEmail: 'bob@acme.com', on: true },
+      });
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Presentation paused — options' }));
+    fireEvent.click(await screen.findByText('Present something else'));
+    await waitFor(() => expect(getDisplayMedia).toHaveBeenCalledTimes(2));
+    await waitFor(() => {
+      const last = lastSocket?.sent.filter((m) => m.type === 'screenshare').pop();
+      expect((last?.payload as { on: boolean }).on).toBe(true);
+    });
+    expect(firstScreenTrack?.stop).toHaveBeenCalled(); // the replaced capture was released
+
+    // Paused once more → "Stop presentation" ends the share for good.
+    act(() => {
+      lastSocket?.emit({
+        v: 1,
+        type: 'peer.screenshare',
+        id: 'e4',
+        ts: 'now',
+        huddleId: 'huddle:1',
+        payload: { userEmail: 'bob@acme.com', on: true },
+      });
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Presentation paused — options' }));
+    fireEvent.click(await screen.findByText('Stop presentation'));
+    expect(await screen.findByRole('button', { name: 'Share your screen' })).toBeInTheDocument();
+    expect(lastScreenStream?.video?.stop).toHaveBeenCalled();
+  });
+
   it('shows a remote presenting badge when peer.screenshare{on:true} arrives (M3)', async () => {
     render(<HuddleDock myEmail="alice@acme.com" ticket={ticket} onClose={() => {}} />);
     await flush();
@@ -966,6 +1063,27 @@ describe('createSfuSession — late-joiner catch-up buffering', () => {
 
     await driveStartThroughTransports(session, sent);
     expect(sent.some((e) => e.type === 'consume')).toBe(false);
+    session.close();
+  });
+
+  it('replaceTrack("screen") swaps the live screen producer track (present something else, channel)', async () => {
+    const sent: SentRpc[] = [];
+    const { createSfuSession } = await import('@app/app/mail/chats/huddle/use-sfu-transport');
+    const session = createSfuSession({
+      send: (type, payload, id) => sent.push({ type, payload, ...(id ? { id } : {}) }),
+      onRemoteTrack: () => {},
+      onProducerClosed: () => {},
+      onError: () => {},
+    });
+    await driveStartThroughTransports(session, sent);
+    await session.startScreenShare(new MockTrack('video') as unknown as MediaStreamTrack);
+    const sendTransport = lastDevice?.transports.find((t) => t.direction === 'send');
+    const screenProducer = sendTransport?.producers.at(-1);
+    expect(screenProducer).toBeDefined();
+
+    const newTrack = new MockTrack('video');
+    await session.replaceTrack('screen', newTrack as unknown as MediaStreamTrack);
+    expect(screenProducer!.replaceTrack).toHaveBeenCalledWith({ track: newTrack });
     session.close();
   });
 });

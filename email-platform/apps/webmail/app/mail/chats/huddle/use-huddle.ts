@@ -107,6 +107,18 @@ export interface UseHuddleResult {
    * sharing") restores the camera and relays `screenshare{on:false}`.
    */
   toggleScreenshare: () => void;
+  /**
+   * True while our presentation is PAUSED (frames withheld, capture kept alive). Set automatically when
+   * another participant starts presenting — their share takes the stage instead of silently overriding
+   * ours — and cleared by `continueScreenshare`/`stopScreenshare`/`changeScreenshare`.
+   */
+  screenPaused: boolean;
+  /** Stop presenting entirely (the paused menu's "Stop presentation"). Idempotent. */
+  stopScreenshare: () => void;
+  /** Resume a paused presentation — BOTH shares are then live and viewers can pin either one. */
+  continueScreenshare: () => void;
+  /** Re-open the browser's picker and switch the share to the newly chosen surface (no renegotiation). */
+  changeScreenshare: () => void;
   /** Available microphone inputs (labels populated once permission is granted) for the source picker. */
   audioInputs: MediaDeviceInfo[];
   /** Available camera inputs for the source picker. */
@@ -165,6 +177,9 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
   const [videoAvailable, setVideoAvailable] = useState(true);
   const [speaking, setSpeaking] = useState(false);
   const [screensharing, setScreensharing] = useState(false);
+  const [screenPaused, setScreenPaused] = useState(false);
+  // Ref mirror so the (long-lived) socket handler can read/flip pause state without re-subscribing.
+  const screenPausedRef = useRef(false);
   // The local + remote streams are state (not refs) so the tiles re-render when they attach/detach.
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStreams, setRemoteStreams] = useState<Map<string, MediaStream>>(() => new Map());
@@ -358,9 +373,108 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
     screen.getTracks().forEach((t) => t.stop());
     setLocalScreenStream(null);
     setScreensharing(false);
+    setScreenPaused(false);
+    screenPausedRef.current = false;
     send('screenshare', { on: false });
     setParticipants((rows) => rows.map((r) => (r.isSelf ? { ...r, screensharing: false } : r)));
   }, [send]);
+
+  /**
+   * PAUSE the presentation (multi-presenter etiquette): withhold frames but keep the capture + SFU
+   * producer alive, so "Continue" resumes instantly with no re-pick. Channel: the screen track is
+   * disabled. DM: the video sender swaps back to the camera. Peers get `screenshare{on:false}` so
+   * their stage drops our tile cleanly (no frozen last frame). Fired automatically when ANOTHER
+   * participant starts presenting. Stable — refs only.
+   */
+  const pauseScreenshare = useCallback(() => {
+    const screen = screenStreamRef.current;
+    if (!screen || screenPausedRef.current) return;
+    if (isChannelRef.current) {
+      screen.getVideoTracks().forEach((t) => {
+        t.enabled = false;
+      });
+    } else {
+      const sender = pcRef.current
+        ?.getSenders()
+        .find((s) => s.track?.kind === 'video' || s.track === null);
+      const cameraTrack = localStreamRef.current?.getVideoTracks()[0] ?? null;
+      void sender?.replaceTrack(cameraTrack).catch(() => {});
+    }
+    screenPausedRef.current = true;
+    setScreenPaused(true);
+    send('screenshare', { on: false });
+    setParticipants((rows) => rows.map((r) => (r.isSelf ? { ...r, screensharing: false } : r)));
+  }, [send]);
+
+  /** Resume a paused presentation — both shares are then live and viewers can pin either one. */
+  const continueScreenshare = useCallback(() => {
+    const screen = screenStreamRef.current;
+    if (!screen || !screenPausedRef.current) return;
+    const screenTrack = screen.getVideoTracks()[0];
+    if (!screenTrack) return;
+    if (isChannelRef.current) {
+      screen.getVideoTracks().forEach((t) => {
+        t.enabled = true;
+      });
+    } else {
+      const sender = pcRef.current
+        ?.getSenders()
+        .find((s) => s.track?.kind === 'video' || s.track === null);
+      void sender?.replaceTrack(screenTrack).catch(() => {});
+    }
+    screenPausedRef.current = false;
+    setScreenPaused(false);
+    send('screenshare', { on: true });
+    setParticipants((rows) => rows.map((r) => (r.isSelf ? { ...r, screensharing: true } : r)));
+  }, [send]);
+
+  /**
+   * "Present something else": re-open the browser's surface picker and swap the live share to the new
+   * choice — mediasoup `replaceTrack` on the screen producer (channel) / the video sender (DM), so
+   * peers see the switch with no renegotiation. Also un-pauses (choosing a new surface IS continuing).
+   * Dismissing the picker changes nothing.
+   */
+  const changeScreenshare = useCallback(() => {
+    if (!screenStreamRef.current) return;
+    void (async () => {
+      let next: MediaStream;
+      try {
+        next = await navigator.mediaDevices.getDisplayMedia(SCREEN_CONSTRAINTS);
+      } catch {
+        return; // picker dismissed — keep presenting what we were
+      }
+      const nextTrack = next.getVideoTracks()[0];
+      const previous = screenStreamRef.current;
+      if (!nextTrack || !liveRef.current || !previous) {
+        next.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      nextTrack.addEventListener('ended', () => stopScreenshare());
+      if (isChannelRef.current) {
+        await sfuRef.current?.replaceTrack('screen', nextTrack);
+      } else {
+        const sender = pcRef.current
+          ?.getSenders()
+          .find((s) => s.track?.kind === 'video' || s.track === null);
+        void sender?.replaceTrack(nextTrack).catch(() => {});
+      }
+      previous.getTracks().forEach((t) => t.stop());
+      screenStreamRef.current = next;
+      setLocalScreenStream(next);
+      screenPausedRef.current = false;
+      setScreenPaused(false);
+      setScreensharing(true);
+      send('screenshare', { on: true });
+      setParticipants((rows) => rows.map((r) => (r.isSelf ? { ...r, screensharing: true } : r)));
+    })();
+  }, [send, stopScreenshare]);
+
+  // Auto-pause is fired from the long-lived socket handler; route it through a ref so the handler
+  // never needs the callback in its dependency list.
+  const pauseScreenshareRef = useRef(pauseScreenshare);
+  useEffect(() => {
+    pauseScreenshareRef.current = pauseScreenshare;
+  }, [pauseScreenshare]);
 
   const toggleScreenshare = useCallback(() => {
     // Already presenting → stop (mirror of the native "Stop sharing" path).
@@ -840,6 +954,17 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
           setParticipants((rows) =>
             rows.map((r) => (r.email === key && !r.isSelf ? { ...r, screensharing: p.on } : r)),
           );
+          // Another participant started presenting while WE are actively presenting → auto-PAUSE our
+          // share (multi-presenter etiquette) instead of the two silently fighting for the stage. The
+          // controls then offer Stop / Continue (both live, pinnable) / Present something else.
+          if (
+            p.on &&
+            key !== myEmailRef.current.trim().toLowerCase() &&
+            screenStreamRef.current &&
+            !screenPausedRef.current
+          ) {
+            pauseScreenshareRef.current();
+          }
           break;
         }
         case 'signal.offer':
@@ -975,6 +1100,10 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
     toggleMute,
     toggleVideo,
     toggleScreenshare,
+    screenPaused,
+    stopScreenshare,
+    continueScreenshare,
+    changeScreenshare,
     audioInputs,
     videoInputs,
     selectedMicId,

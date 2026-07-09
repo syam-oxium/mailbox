@@ -14,9 +14,11 @@ import {
   Minimize,
   Minimize2,
   PhoneOff,
+  Pin,
   Video,
   VideoOff,
 } from 'lucide-react';
+import { displayName } from '@app/lib/ui-helpers';
 import { useHuddle, type HuddleParticipantView } from './use-huddle';
 import { useHuddleRecorder, formatElapsed, recordGridCols } from './use-huddle-recorder';
 import { useActiveSpeaker } from './use-active-speaker';
@@ -127,6 +129,10 @@ export function HuddleDock({
     toggleMute,
     toggleVideo,
     toggleScreenshare,
+    screenPaused,
+    stopScreenshare,
+    continueScreenshare,
+    changeScreenshare,
     audioInputs,
     videoInputs,
     selectedMicId,
@@ -157,6 +163,11 @@ export function HuddleDock({
   });
 
   const [display, setDisplay] = useState<'mini' | 'expanded' | 'fullscreen'>('mini');
+
+  // Which presentation is PINNED as the stage hero when several people present at once (email, or
+  // null = the first active presenter). Clicking a filmstrip screen-tile pins it; the other
+  // presentations sit beside the participant tiles.
+  const [pinnedScreen, setPinnedScreen] = useState<string | null>(null);
 
   // The expanded/fullscreen panel element — target for the native Fullscreen API.
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -224,8 +235,12 @@ export function HuddleDock({
 
   const connecting = status === 'connecting';
   const failed = status === 'failed';
-  // Presenting (M3): the FIRST participant whose screen stream is live drives the large presenting tile.
-  const presenter = participants.find((p) => p.screensharing && screenFor(p) != null) ?? null;
+  // Presenting (M3 + multi-presenter): EVERY participant with a live screen keeps a tile — the pinned
+  // one (or the first, when nothing is pinned) is the stage hero; the rest are pinnable filmstrip
+  // tiles beside the cameras. A second presenter therefore never overrides the first.
+  const presenters = participants.filter((p) => p.screensharing && screenFor(p) != null);
+  const presenter = presenters.find((p) => p.email === pinnedScreen) ?? presenters[0] ?? null;
+  const otherPresenters = presenters.filter((p) => p.email !== presenter?.email);
 
   const infoTitle = conversationTitle
     ? conversationKind === 'channel'
@@ -364,6 +379,26 @@ export function HuddleDock({
         />
       </div>
       <div className="flex h-16 shrink-0 items-center gap-2 overflow-x-auto scrollbar-soft sm:h-20">
+        {/* Other live presentations: pinnable — clicking swaps that share onto the stage. */}
+        {otherPresenters.map((p) => (
+          <button
+            key={`screen-${p.email}`}
+            type="button"
+            onClick={() => setPinnedScreen(p.email)}
+            aria-label={`Pin ${displayName(p.email)}'s presentation`}
+            title="Pin this presentation"
+            className="relative flex aspect-video h-full shrink-0 items-center justify-center overflow-hidden rounded-lg bg-black/40 p-0.5 ring-1 ring-white/10 transition hover:ring-2 hover:ring-primary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ScreenTile
+              presenterEmail={p.email}
+              isSelf={p.email === selfEmail}
+              stream={screenFor(p)}
+            />
+            <span className="absolute right-1 top-1 z-10 rounded-full bg-black/70 p-1 text-white">
+              <Pin className="size-3" aria-hidden="true" />
+            </span>
+          </button>
+        ))}
         {participants.map((p) => (
           <div
             key={p.email}
@@ -510,6 +545,10 @@ export function HuddleDock({
           onToggleVideo={toggleVideo}
           screensharing={screensharing}
           onToggleScreenshare={toggleScreenshare}
+          screenPaused={screenPaused}
+          onStopPresentation={stopScreenshare}
+          onContinuePresentation={continueScreenshare}
+          onPresentSomethingElse={changeScreenshare}
           audioInputs={audioInputs}
           videoInputs={videoInputs}
           selectedMicId={selectedMicId}
