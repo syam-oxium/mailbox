@@ -481,6 +481,17 @@ describe('HuddleDock + use-huddle', () => {
     expect(screen.getByRole('button', { name: 'Turn camera on' })).toBeInTheDocument();
   });
 
+  it('offers a full-screen toggle in the expanded huddle', async () => {
+    render(<HuddleDock myEmail="sam@acme.com" ticket={ticket} onClose={() => {}} />);
+    await flush();
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand huddle' }));
+    // Expanded view exposes Full screen alongside Copy link (when a conversation id is present) + minimize.
+    fireEvent.click(await screen.findByRole('button', { name: 'Full screen' }));
+    // The button flips to the exit affordance; the minimize button remains.
+    expect(await screen.findByRole('button', { name: 'Exit full screen' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Minimize huddle' })).toBeInTheDocument();
+  });
+
   it('falls back to audio-only when the camera is denied and disables the video toggle (M2)', async () => {
     // First getUserMedia (audio+video) rejects; the retry (audio-only) succeeds.
     getUserMedia

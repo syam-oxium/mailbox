@@ -1,15 +1,17 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, cn } from '@email-platform/ui';
 import {
   Check,
   Headphones,
   Link2,
   Loader2,
+  Maximize,
   Maximize2,
   Mic,
   MicOff,
+  Minimize,
   Minimize2,
   PhoneOff,
   Video,
@@ -154,7 +156,36 @@ export function HuddleDock({
     muted,
   });
 
-  const [display, setDisplay] = useState<'mini' | 'expanded'>('mini');
+  const [display, setDisplay] = useState<'mini' | 'expanded' | 'fullscreen'>('mini');
+
+  // The expanded/fullscreen panel element — target for the native Fullscreen API.
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  // Toggle true full screen. Calls the native Fullscreen API from the click (a user gesture, required
+  // by browsers); the panel ALSO fills the viewport via CSS (`inset-0`), so it still works if the API
+  // is blocked. Pressing Esc / exiting native fullscreen is caught below and drops back to `expanded`.
+  const toggleFullscreen = useCallback(() => {
+    setDisplay((d) => {
+      if (d === 'fullscreen') {
+        if (typeof document !== 'undefined' && document.fullscreenElement) {
+          void document.exitFullscreen?.().catch(() => {});
+        }
+        return 'expanded';
+      }
+      void panelRef.current?.requestFullscreen?.().catch(() => {});
+      return 'fullscreen';
+    });
+  }, []);
+
+  // Keep the display mode in sync when the user leaves native fullscreen via Esc or the browser UI.
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onChange = () => {
+      if (!document.fullscreenElement) setDisplay((d) => (d === 'fullscreen' ? 'expanded' : d));
+    };
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
 
   // Ring an org member into this huddle (Stage 2) — channel huddles only (a DM huddle is P2P and caps
   // at two). The action delivers an in-app invite message with an auto-join link; true = delivered.
@@ -372,11 +403,18 @@ export function HuddleDock({
     </div>
   );
 
+  const isFull = display === 'fullscreen';
   return (
     <div
+      ref={panelRef}
       role="dialog"
       aria-label="Huddle"
-      className="fixed bottom-4 right-4 z-50 flex h-[min(78vh,640px)] w-[min(720px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
+      className={cn(
+        'z-50 flex flex-col overflow-hidden bg-card',
+        isFull
+          ? 'fixed inset-0 z-[70] h-[100dvh] w-screen'
+          : 'fixed bottom-4 right-4 h-[min(78vh,640px)] w-[min(720px,calc(100vw-2rem))] rounded-2xl border border-border shadow-2xl',
+      )}
     >
       <header className="flex items-center gap-2 border-b border-border px-3 py-2">
         <span
@@ -399,6 +437,20 @@ export function HuddleDock({
           </p>
         </div>
         {conversationId && <CopyLinkButton conversationId={conversationId} />}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label={isFull ? 'Exit full screen' : 'Full screen'}
+          onClick={toggleFullscreen}
+          className="px-2"
+        >
+          {isFull ? (
+            <Minimize className="size-4" aria-hidden="true" />
+          ) : (
+            <Maximize className="size-4" aria-hidden="true" />
+          )}
+        </Button>
         <Button
           type="button"
           variant="outline"
