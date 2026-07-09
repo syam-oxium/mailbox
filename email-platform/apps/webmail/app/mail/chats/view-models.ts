@@ -5,8 +5,10 @@
  * the client components can import the types without pulling client code into the server bundle.
  */
 
-// Type-only import — erased at compile time, so it never pulls chat runtime into the client bundle.
+// Type-only imports — erased at compile time, so they never pull server/runtime code (chat, node:fs
+// via the calendar-invite module) into the client bundle. `CalendarInviteVM` is plain JSON.
 import type { Attachment } from '@email-platform/chat';
+import type { CalendarInviteVM } from '@app/lib/calendar-invite';
 
 /** The signed-in user, resolved on the server. */
 export interface ChatsMe {
@@ -114,6 +116,12 @@ export interface AttachmentVM {
   durationMs?: number;
   /** Voice: ~40–64 peak samples in 0..1 for the static waveform bar. */
   waveform?: number[];
+  /**
+   * For a `kind:'event'` attachment: the invitation parsed from the stored `.ics`, built server-side so
+   * the row can render the rich event card + RSVP. Absent when the bytes don't parse (the row then falls
+   * back to a file card). Plain JSON (ISO strings) so it crosses the server→client boundary cleanly.
+   */
+  calendarInvite?: CalendarInviteVM;
 }
 
 /**

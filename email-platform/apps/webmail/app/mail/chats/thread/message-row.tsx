@@ -12,10 +12,12 @@ import {
 } from '@email-platform/ui';
 import { MessageSquare, Pin, Forward } from 'lucide-react';
 import { avatarClass, formatListTime } from '@app/lib/ui-helpers';
+import { EventInviteCard } from '@app/components/event-invite-card';
 import { PresenceDot } from '../presence-dot';
 import { MessageActions } from './message-actions';
 import { ReactionChips } from './reaction-chips';
 import { AttachmentList } from './attachment-list';
+import { respondToChatInvite } from '../actions';
 import type { MessageVM, ComposerFormat } from './types';
 
 export interface MessageRowProps {
@@ -125,6 +127,12 @@ export function MessageRow({
   const deleted = Boolean(message.deletedAt);
   const senderLabel = message.senderName || message.senderEmail;
   const replyCount = message.replyCount ?? 0;
+
+  // Event attachments that parsed to an invitation render as the rich EventInviteCard; everything else
+  // (files, images, audio, and any event whose .ics failed to parse) stays on the download-card path.
+  const attachments = message.attachments ?? [];
+  const eventInvites = attachments.filter((a) => a.kind === 'event' && a.calendarInvite);
+  const otherAttachments = attachments.filter((a) => !(a.kind === 'event' && a.calendarInvite));
 
   const saveEdit = () => {
     const trimmed = draft.trim();
@@ -248,9 +256,20 @@ export function MessageRow({
           </p>
         )}
 
-        {!deleted && !editing && message.attachments && message.attachments.length > 0 && (
-          <AttachmentList attachments={message.attachments} />
+        {!deleted && !editing && otherAttachments.length > 0 && (
+          <AttachmentList attachments={otherAttachments} />
         )}
+
+        {!deleted &&
+          !editing &&
+          eventInvites.map((a) => (
+            <EventInviteCard
+              key={a.id}
+              messageId={message.id}
+              invite={a.calendarInvite!}
+              onRespond={(value) => respondToChatInvite(message.id, a.id, value)}
+            />
+          ))}
 
         {!deleted && !editing && replyCount > 0 && (
           <button

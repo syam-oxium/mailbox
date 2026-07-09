@@ -11,10 +11,11 @@ import {
   cn,
   hasChatMarkdown,
 } from '@email-platform/ui';
-import { ArrowUp, Loader2, Mic, Paperclip, Plus, Type, X } from 'lucide-react';
+import { ArrowUp, Calendar, Loader2, Mic, Paperclip, Plus, Type, X } from 'lucide-react';
 import { FormattingToolbar } from './formatting-toolbar';
 import { LinkDialog } from './link-dialog';
 import { AttachMenu } from './attach-menu';
+import { EventComposeModal } from './event-compose-modal';
 import { VoiceRecorderBar } from './voice-recorder-bar';
 import { useAttachmentUploads } from './use-attachment-uploads';
 import { voiceRecordingSupported } from './use-voice-recorder';
@@ -44,6 +45,7 @@ export function Composer({
   const [showToolbar, setShowToolbar] = useState(true);
   const [linkOpen, setLinkOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [eventOpen, setEventOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [voiceOk, setVoiceOk] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -207,6 +209,8 @@ export function Composer({
                     <span className="flex size-10 items-center justify-center rounded bg-sidebar-accent text-muted-foreground">
                       {d.kind === 'voice' || d.kind === 'audio' ? (
                         <Mic className="size-4" aria-hidden="true" />
+                      ) : d.kind === 'event' ? (
+                        <Calendar className="size-4" aria-hidden="true" />
                       ) : (
                         <Paperclip className="size-4" aria-hidden="true" />
                       )}
@@ -292,6 +296,7 @@ export function Composer({
                       onClose={() => setMenuOpen(false)}
                       onPickFiles={openPicker}
                       onRecordVoice={() => setRecording(true)}
+                      onComposeEvent={() => setEventOpen(true)}
                     />
                   )}
                 </div>
@@ -359,6 +364,13 @@ export function Composer({
         onOpenChange={setLinkOpen}
         initialText={selectedText()}
         onInsert={onInsertLink}
+      />
+
+      <EventComposeModal
+        open={eventOpen}
+        onOpenChange={setEventOpen}
+        conversationId={conversationId}
+        onCreated={(payload) => uploads.addEvent(payload)}
       />
     </form>
   );

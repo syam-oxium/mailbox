@@ -7,6 +7,7 @@ import {
   parseMentions,
   canSee,
   normalizeEmail,
+  type Attachment,
   type ChannelVisibility,
   type ChatMessage,
   type MessageFormat,
@@ -14,11 +15,16 @@ import {
   type RosterEntry,
 } from '@email-platform/chat';
 import { sanitizeEmailHtml, chatMarkdownToHtml, isSafeLinkUrl } from '@email-platform/ui';
+import type { PartStat } from '@email-platform/calendar';
+import { randomBytes } from 'node:crypto';
 import { buildAttachments } from '@app/lib/chat-attachment-refs';
 import type { AttachmentDraftRef } from '@app/lib/chat-attachments';
+import { buildEventIcs, type EventDraftInput } from '@app/lib/chat-event-ics';
+import { buildChatEventInvite } from '@app/lib/chat-event-invites';
+import { signUploadToken } from '@app/lib/chat-upload-token';
 import { displayName } from '@app/lib/ui-helpers';
 import { toAttachmentVM } from './view-models';
-import type { MessageVM, ThreadSummaryVM } from './view-models';
+import type { AttachmentVM, MessageVM, ThreadSummaryVM } from './view-models';
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Something went wrong.';
@@ -84,6 +90,123 @@ export async function sendChatMessage(
       ...(format ? { format } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
     });
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+// ── Calendar events (S9 — WhatsApp-style "Event" attachment) ─────────────────────────────────────
+
+/** Fixed content-type for a chat event's stored `.ics` (the allowlist caps `text/calendar` at 256KB). */
+const EVENT_CONTENT_TYPE = 'text/calendar';
+
+/** Result of {@link createEventAttachmentAction}: an opaque upload token + the composer's draft hints. */
+export interface CreateEventAttachmentResult {
+  ok: boolean;
+  message?: string;
+  /** The signed upload token to attach through the normal draft→send path (never a raw storageKey). */
+  token?: string;
+  filename?: string;
+  contentType?: string;
+  size?: number;
+}
+
+/**
+ * Create a calendar "event" attachment from the compose modal (S9) and hand the composer a signed upload
+ * token — the SAME token shape `/api/chats/attachments` mints — so an event rides the identical
+ * draft→send path as a file or voice note and no raw `storageKey` ever reaches the client. Authorizes
+ * exactly like the upload route: the creator must be able to `canSee` the target conversation (a
+ * non-member gets a 404-style result, never leaking existence). The `.ics` is validated + serialized by
+ * the pure `buildEventIcs` (organizer is ALWAYS `platform.owner`); the bytes go to the shared blob store
+ * (which MINTS the `att_...` key), and the token binds that key to (conversation, uploader).
+ */
+export async function createEventAttachmentAction(
+  conversationId: string,
+  input: EventDraftInput,
+): Promise<CreateEventAttachmentResult> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    const me = platform.owner;
+    // Ownership binding at creation (mirrors the upload route): the creator must see the conversation.
+    // A 404-style message so a non-member cannot probe conversation existence.
+    const conversation = await platform.chat.getConversation(conversationId);
+    if (!conversation || !canSee(conversation, me)) {
+      return { ok: false, message: 'Conversation not found.' };
+    }
+
+    const uid = `chat-evt-${randomBytes(9).toString('base64url')}@chat.local`;
+    const built = buildEventIcs(input, me, displayName(me), uid);
+    if (!built.ok) return { ok: false, message: built.message };
+
+    const bytes = new TextEncoder().encode(built.ics);
+    const stored = await platform.blobs.put(bytes, {
+      contentType: EVENT_CONTENT_TYPE,
+      filename: built.filename,
+    });
+
+    // The client receives ONLY an opaque token — never the raw storageKey — redeemed at send exactly
+    // like an uploaded file, so the confused-deputy fix holds for events too.
+    const token = signUploadToken(
+      {
+        storageKey: stored.id,
+        conversationId,
+        uploader: normalizeEmail(me),
+        filename: built.filename,
+        contentType: EVENT_CONTENT_TYPE,
+        size: stored.size,
+      },
+      Date.now(),
+    );
+
+    return {
+      ok: true,
+      token,
+      filename: built.filename,
+      contentType: EVENT_CONTENT_TYPE,
+      size: stored.size,
+    };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/** The three user-facing RSVP choices → iCalendar participation statuses (mirrors the mail invite flow). */
+const CHAT_RSVP: Record<string, PartStat> = {
+  yes: 'ACCEPTED',
+  maybe: 'TENTATIVE',
+  no: 'DECLINED',
+};
+
+/**
+ * RSVP to a calendar event attached to a chat message (S9). Re-reads the stored `.ics` server-side
+ * (never trusting a client payload), gated by `getMessageForViewer` so only a viewer who can see the
+ * conversation may respond — a missing message OR an unauthorized viewer both surface as an identical
+ * "not found", never leaking existence. Upserts the event into the responder's calendar via the same
+ * calendar port mail uses and emails the organizer an iTIP REPLY. Idempotent per (message, attachment).
+ * The responder is ALWAYS the signed-in owner — never a client-supplied value.
+ */
+export async function respondToChatInvite(
+  messageId: string,
+  attachmentId: string,
+  response: 'yes' | 'maybe' | 'no',
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  const partstat = CHAT_RSVP[response];
+  if (!partstat) return { ok: false, message: 'Invalid response.' };
+  try {
+    const me = platform.owner;
+    const message = await platform.chat.getMessageForViewer(messageId, me);
+    if (!message || message.deletedAt) return { ok: false, message: 'Invitation not found.' };
+    const meta = message.attachments?.find((a) => a.id === attachmentId);
+    if (!meta || !meta.storageKey || meta.kind !== 'event') {
+      return { ok: false, message: 'Invitation not found.' };
+    }
+    const blob = await platform.blobs.get(meta.storageKey);
+    if (!blob) return { ok: false, message: 'Invitation content is unavailable.' };
+    const ics = new TextDecoder().decode(blob.bytes);
+    await platform.calendar.respondToInvitation(platform.calendarId, me, ics, partstat);
     revalidateChats();
     return { ok: true };
   } catch (error: unknown) {
@@ -243,7 +366,10 @@ export async function listPinnedAction(
     }
     const pinnedIds = new Set(conversation.pinnedMessageIds ?? []);
     const pinned = await platform.chat.listPinnedMessages(conversationId);
-    return { ok: true, pinned: pinned.map((m) => toMessageVM(m, me, pinnedIds)) };
+    return {
+      ok: true,
+      pinned: await Promise.all(pinned.map((m) => toMessageVM(m, me, pinnedIds))),
+    };
   } catch (error: unknown) {
     return { ok: false, message: getErrorMessage(error) };
   }
@@ -357,13 +483,33 @@ function reactionsFor(message: ChatMessage, me: string): MessageVM['reactions'] 
  * unpinned (thread replies aren't surfaced in the pin panel). `forwardedFrom` carries a resolved
  * original-sender name for the quote card.
  */
-function toMessageVM(message: ChatMessage, me: string, pinnedIds?: Set<string>): MessageVM {
+/**
+ * Base attachment VM, enriched with the parsed invitation when it is a chat event (S9). Non-event
+ * attachments are returned unchanged (no blob read); an event whose `.ics` doesn't parse falls back to
+ * the plain base VM so the row degrades to a download card rather than breaking.
+ */
+async function toAttachmentVMFor(
+  messageId: string,
+  a: Attachment,
+  viewer: string,
+): Promise<AttachmentVM> {
+  const base = toAttachmentVM(messageId, a);
+  if (a.kind !== 'event') return base;
+  const calendarInvite = await buildChatEventInvite(a, viewer);
+  return calendarInvite ? { ...base, calendarInvite } : base;
+}
+
+async function toMessageVM(
+  message: ChatMessage,
+  me: string,
+  pinnedIds?: Set<string>,
+): Promise<MessageVM> {
   const meNorm = normalizeEmail(me);
   // A soft-deleted message shows neither body nor attachments (the body is already blanked on read).
   const attachments =
     message.deletedAt || !message.attachments?.length
       ? undefined
-      : message.attachments.map((a) => toAttachmentVM(message.id, a));
+      : await Promise.all(message.attachments.map((a) => toAttachmentVMFor(message.id, a, me)));
   return {
     id: message.id,
     conversationId: message.conversationId,
@@ -412,7 +558,10 @@ export async function listThreadAction(
     }
     const pinnedIds = new Set(conversation.pinnedMessageIds ?? []);
     const replies = await platform.chat.listThread(parentId);
-    return { ok: true, replies: replies.map((r) => toMessageVM(r, me, pinnedIds)) };
+    return {
+      ok: true,
+      replies: await Promise.all(replies.map((r) => toMessageVM(r, me, pinnedIds))),
+    };
   } catch (error: unknown) {
     return { ok: false, message: getErrorMessage(error) };
   }

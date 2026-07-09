@@ -74,6 +74,17 @@ export interface UseAttachmentUploads {
   hasReady: boolean;
   addFiles: (files: FileList | File[]) => void;
   addBlob: (blob: Blob, filename: string, meta: BlobMeta) => void;
+  /**
+   * Attach an already-created event (.ics) from its signed upload token — no file upload happens (the
+   * event was serialized + stored by `createEventAttachmentAction`, which returned the token). The draft
+   * is inserted already `done` so it sends through the identical draft→ref path as an uploaded file.
+   */
+  addEvent: (payload: {
+    token: string;
+    filename: string;
+    contentType: string;
+    size: number;
+  }) => void;
   removeDraft: (localId: string) => void;
   clear: () => void;
   /** The refs for a send: only successfully-uploaded drafts, shaped for `sendChatMessage`. */
@@ -174,6 +185,25 @@ export function useAttachmentUploads(conversationId: string | null): UseAttachme
     [upload],
   );
 
+  const addEvent = useCallback(
+    (payload: { token: string; filename: string; contentType: string; size: number }) => {
+      const localId = nextLocalId();
+      setDrafts((prev) => [
+        ...prev,
+        {
+          localId,
+          filename: payload.filename,
+          contentType: payload.contentType,
+          size: payload.size,
+          kind: 'event',
+          status: 'done',
+          token: payload.token,
+        },
+      ]);
+    },
+    [],
+  );
+
   const removeDraft = useCallback((localId: string) => {
     setDrafts((prev) => {
       const found = prev.find((d) => d.localId === localId);
@@ -218,6 +248,7 @@ export function useAttachmentUploads(conversationId: string | null): UseAttachme
     hasReady: drafts.some((d) => d.status === 'done' && d.token),
     addFiles,
     addBlob,
+    addEvent,
     removeDraft,
     clear,
     toRefs,
