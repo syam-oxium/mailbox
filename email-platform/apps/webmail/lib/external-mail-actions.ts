@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { sanitizeEmailHtml } from '@email-platform/ui';
 import type { AddAccountInput, MailServerSettings } from '@email-platform/external-mailbox';
 import { platform } from './platform';
 import { getActor } from './session';
@@ -87,29 +88,66 @@ export async function removeExternalAccount(id: string): Promise<ActionResult> {
   return { ok: true };
 }
 
-/** Send a plain-text message from a linked account through that account's own SMTP server. */
+/** Rough plain-text alternative for HTML mail, for clients that prefer/require text parts. */
+function textAlternative(html: string): string {
+  return html
+    .replace(/<(br|\/p|\/div|\/li)>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * Send from a linked account via the SHARED composer (same board as the primary mailbox): rich
+ * HTML body + file attachments, submitted with the same FormData contract as `sendMail` plus an
+ * `accountId`. Relays through THAT account's SMTP server, so the mail genuinely comes from the
+ * external address. Attachment bytes travel straight to SMTP and are never stored on our side.
+ */
 export async function sendExternalMail(
   _prev: ActionResult,
   formData: FormData,
 ): Promise<ActionResult> {
   const actor = getActor();
-  if (!actor) return { ok: false, message: 'Please sign in.' };
+  if (!actor) return { ok: false, message: 'Not authenticated' };
 
   const accountId = text(formData, 'accountId');
   const to = recipients(text(formData, 'to'));
   const cc = recipients(text(formData, 'cc'));
+  const bcc = recipients(text(formData, 'bcc'));
   const subject = text(formData, 'subject');
-  const body = String(formData.get('body') ?? '').trim();
+  // The compose body is rich HTML from the editor — sanitize before it leaves (same as sendMail).
+  const html = sanitizeEmailHtml(String(formData.get('body') ?? ''));
   if (!accountId || to.length === 0) return { ok: false, message: 'Add at least one recipient.' };
-  if (!subject && !body) return { ok: false, message: 'Write a subject or a message.' };
+
+  const attachments = [];
+  for (const entry of formData.getAll('attachments')) {
+    if (!(entry instanceof File) || entry.size === 0) continue;
+    attachments.push({
+      filename: entry.name || 'attachment',
+      contentType: entry.type || 'application/octet-stream',
+      bytes: new Uint8Array(await entry.arrayBuffer()),
+    });
+  }
 
   try {
     await platform.externalMail.sendFromAccount({
       ownerEmail: actor.email,
       id: accountId,
-      mail: { to, ...(cc.length ? { cc } : {}), subject, text: body },
+      mail: {
+        to,
+        ...(cc.length ? { cc } : {}),
+        ...(bcc.length ? { bcc } : {}),
+        subject,
+        html,
+        text: textAlternative(html),
+        ...(attachments.length ? { attachments } : {}),
+      },
     });
-    return { ok: true, message: 'Sent.' };
+    return { ok: true, message: 'Message sent' };
   } catch (e) {
     return errorResult(e, 'Could not send the message.');
   }

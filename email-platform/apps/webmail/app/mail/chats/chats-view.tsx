@@ -714,17 +714,8 @@ export function ChatsView({
 
   return (
     <div className="flex h-full flex-col bg-background">
-      <header className="flex items-end justify-between gap-4 border-b border-border px-4 py-4 md:px-8">
-        <div className="min-w-0">
-          <h1 className="font-serif text-[1.75rem] font-normal leading-tight tracking-tight">
-            Chats
-          </h1>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            Channels and direct messages for your team.
-          </p>
-        </div>
-      </header>
-
+      {/* The "Chats" page title lives in the app top bar (see MailShell/AppTopbar), so the whole
+          height here belongs to the sidebar + conversation. */}
       <div className="grid min-h-0 flex-1 md:grid-cols-[16rem_1fr]">
         <WorkspaceSidebar
           conversations={conversations}

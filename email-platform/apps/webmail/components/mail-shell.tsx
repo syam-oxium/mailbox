@@ -58,6 +58,13 @@ export function MailShell({
     return isSystemFolder(p.split('/')[2] ?? '');
   }, [pathname]);
 
+  // Compact page title shown in the top bar for modules whose view has no in-page header (the chats
+  // header was removed so the conversation area gets the full height).
+  const topbarTitle = useMemo(
+    () => (decodeURIComponent(pathname).startsWith('/mail/chats') ? 'Chats' : null),
+    [pathname],
+  );
+
   const [navOpen, setNavOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
@@ -155,7 +162,7 @@ export function MailShell({
         </Sheet>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <AppTopbar onMenu={() => setNavOpen(true)} />
+          <AppTopbar onMenu={() => setNavOpen(true)} title={topbarTitle} />
           <main id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-hidden outline-none">
             {children}
           </main>

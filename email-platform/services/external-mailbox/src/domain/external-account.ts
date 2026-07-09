@@ -198,11 +198,22 @@ export interface ExternalMessage extends ExternalMessageSummary {
   text?: string;
 }
 
-/** An outgoing message sent from a linked account over its SMTP server. */
+/** A file attached to an outgoing external message (bytes travel straight to SMTP, never stored). */
+export interface OutgoingAttachment {
+  filename: string;
+  contentType: string;
+  bytes: Uint8Array;
+}
+
+/** An outgoing message sent from a linked account over its SMTP server. Needs `html` or `text`. */
 export interface OutgoingExternalMail {
   to: string[];
   cc?: string[];
   bcc?: string[];
   subject: string;
-  text: string;
+  /** Rich body from the shared composer; sanitized by the caller before it gets here. */
+  html?: string;
+  /** Plain-text body (or the plain-text alternative when `html` is set). */
+  text?: string;
+  attachments?: OutgoingAttachment[];
 }

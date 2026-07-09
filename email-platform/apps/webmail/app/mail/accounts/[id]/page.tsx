@@ -215,9 +215,7 @@ export default async function ExternalAccountPage({
                   <p className="whitespace-pre-wrap break-words text-sm">{open.text ?? ''}</p>
                 )}
                 <div className="border-t border-border pt-4">
-                  {/* Keyed by uid so switching messages remounts the reply form with fresh seeds. */}
                   <ExternalCompose
-                    key={open.uid}
                     accountId={account.id}
                     accountEmail={account.accountEmail}
                     initialTo={open.from.address}
@@ -227,7 +225,6 @@ export default async function ExternalAccountPage({
                         : `Re: ${open.subject}`
                     }
                     triggerLabel="Reply"
-                    inline
                   />
                 </div>
               </article>

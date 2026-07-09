@@ -10,7 +10,7 @@ import { ThemeToggle } from '@app/components/theme-toggle';
  * Slim top bar (Notion keeps chrome minimal — search + account live in the rail). Holds the mobile
  * nav trigger and the appearance + shortcut affordances. "/" focuses the rail search.
  */
-export function AppTopbar({ onMenu }: { onMenu: () => void }) {
+export function AppTopbar({ onMenu, title }: { onMenu: () => void; title?: string | null }) {
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const t = e.target as HTMLElement | null;
@@ -36,6 +36,11 @@ export function AppTopbar({ onMenu }: { onMenu: () => void }) {
       >
         <Menu className="size-5" aria-hidden="true" />
       </Button>
+      {title ? (
+        <h1 className="min-w-0 truncate px-1.5 font-serif text-[0.95rem] font-normal leading-none tracking-tight md:px-2">
+          {title}
+        </h1>
+      ) : null}
       <div className="ml-auto flex items-center gap-1">
         {/* Compact brand mark — moved here from the sidebar's top-left. */}
         <LogoMark className="h-5 w-auto" aria-label="Threadmail" />

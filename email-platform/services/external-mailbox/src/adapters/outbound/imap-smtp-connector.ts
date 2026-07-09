@@ -389,7 +389,17 @@ export class ImapSmtpConnector implements ExternalMailConnector {
         ...(mail.cc?.length ? { cc: mail.cc } : {}),
         ...(mail.bcc?.length ? { bcc: mail.bcc } : {}),
         subject: mail.subject,
-        text: mail.text,
+        ...(mail.html ? { html: mail.html } : {}),
+        ...(mail.text ? { text: mail.text } : {}),
+        ...(mail.attachments?.length
+          ? {
+              attachments: mail.attachments.map((a) => ({
+                filename: a.filename,
+                contentType: a.contentType,
+                content: Buffer.from(a.bytes),
+              })),
+            }
+          : {}),
       });
     } catch (err: unknown) {
       throw friendlyError(err, account, account.smtp.host);

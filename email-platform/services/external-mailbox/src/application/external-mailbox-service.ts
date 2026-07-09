@@ -381,6 +381,9 @@ export class ExternalMailboxService {
     const account = await this.ownedFresh(input);
     const { mail } = input;
     if (mail.to.length === 0) throw new ValidationError('At least one recipient is required');
+    if (!mail.html?.trim() && !mail.text?.trim()) {
+      throw new ValidationError('Write a message body');
+    }
     const validated: OutgoingExternalMail = {
       ...mail,
       to: mail.to.map((r) => parseAddress(r, 'To')),

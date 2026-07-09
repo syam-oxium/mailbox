@@ -572,6 +572,39 @@ describe('sendFromAccount', () => {
     expect(connector.sent[0]!.mail.subject).toBe('Hi');
   });
 
+  it('passes rich HTML bodies and attachments through to the connector', async () => {
+    const { service, connector } = makeService();
+    const view = await service.addAccount(passwordInput());
+    await service.sendFromAccount({
+      ownerEmail: OWNER,
+      id: view.id,
+      mail: {
+        to: ['ada@partner.com'],
+        subject: 'Rich',
+        html: '<p>Hello <strong>there</strong></p>',
+        text: 'Hello there',
+        attachments: [
+          { filename: 'a.txt', contentType: 'text/plain', bytes: new Uint8Array([104, 105]) },
+        ],
+      },
+    });
+    const sent = connector.sent[0]!.mail;
+    expect(sent.html).toContain('<strong>');
+    expect(sent.attachments?.[0]?.filename).toBe('a.txt');
+  });
+
+  it('rejects a message with no body at all', async () => {
+    const { service } = makeService();
+    const view = await service.addAccount(passwordInput());
+    await expect(
+      service.sendFromAccount({
+        ownerEmail: OWNER,
+        id: view.id,
+        mail: { to: ['ada@partner.com'], subject: 'x' },
+      }),
+    ).rejects.toThrow(ValidationError);
+  });
+
   it('rejects empty and malformed recipients', async () => {
     const { service } = makeService();
     const view = await service.addAccount(passwordInput());

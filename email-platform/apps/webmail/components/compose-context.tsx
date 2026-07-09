@@ -8,6 +8,11 @@ export interface ComposeInitial {
   subject?: string;
   /** HTML body to preload (e.g. a quoted forward). */
   body?: string;
+  /**
+   * Send through a linked external account (SYS-EXT-001) instead of the primary mailbox — the SAME
+   * composer surface, but From becomes the external address and submission relays over its SMTP.
+   */
+  external?: { accountId: string; accountEmail: string };
 }
 
 export interface ComposeApi {

@@ -7,6 +7,7 @@ import { Button, Input, Label, RichTextEditor, cn } from '@email-platform/ui';
 import { Popover, PopoverTrigger, PopoverContent } from '@email-platform/ui/popover';
 import { ShieldCheck, Minus, X, Trash2, PenLine, Check } from 'lucide-react';
 import { sendMail, undoReply, type ReplyResult } from '@app/lib/mail-actions';
+import { sendExternalMail } from '@app/lib/external-mail-actions';
 import { EMPTY_RESULT } from '@app/lib/action-types';
 import { SubmitButton, FormStatus } from '@app/components/form';
 import { RecipientField } from '@app/components/recipient-field';
@@ -47,7 +48,14 @@ export function ComposeWindow({
   /** The signature selected when this compose opened (personal default → company → none). */
   initialSignatureId?: string;
 }) {
-  const [state, formAction] = useFormState<ReplyResult, FormData>(sendMail, EMPTY_RESULT);
+  // Composing from a linked external account (SYS-EXT-001) uses the SAME surface but relays through
+  // that account's SMTP via its own action. Safe to choose at mount: the shell remounts the composer
+  // per open (key=composeSeq), so `initial` never changes underneath a live form.
+  const external = initial?.external;
+  const [state, formAction] = useFormState<ReplyResult, FormData>(
+    external ? sendExternalMail : sendMail,
+    EMPTY_RESULT,
+  );
   const [showCc, setShowCc] = useState(false);
   const [showBcc, setShowBcc] = useState(false);
   const [minimized, setMinimized] = useState(false);
@@ -152,15 +160,22 @@ export function ComposeWindow({
 
       {!minimized && (
         <form action={submit} noValidate className="flex min-h-0 flex-1 flex-col">
+          {external && <input type="hidden" name="accountId" value={external.accountId} />}
           <div className="flex min-h-0 flex-1 flex-col overflow-auto scrollbar-soft">
             <div className={fieldRow}>
               <span className={fieldLabel}>From</span>
               <span className="flex flex-1 items-center gap-2 py-2.5 text-sm font-medium">
-                {from}
-                <ShieldCheck
-                  className="size-3.5 text-success"
-                  aria-label="Verified sending address"
-                />
+                {external?.accountEmail ?? from}
+                {external ? (
+                  <span className="text-xs font-normal text-muted-foreground">
+                    connected account
+                  </span>
+                ) : (
+                  <ShieldCheck
+                    className="size-3.5 text-success"
+                    aria-label="Verified sending address"
+                  />
+                )}
               </span>
             </div>
 
@@ -245,11 +260,14 @@ export function ComposeWindow({
 
             <div className="space-y-2 px-4 pb-2">
               <AttachmentChips files={files} onFilesChange={setFiles} />
-              <OrgDocPicker
-                documents={orgDocuments}
-                selectedIds={orgDocIds}
-                onSelectedChange={setOrgDocIds}
-              />
+              {/* Company documents attach via the primary mailbox's blob store — not external SMTP. */}
+              {!external && (
+                <OrgDocPicker
+                  documents={orgDocuments}
+                  selectedIds={orgDocIds}
+                  onSelectedChange={setOrgDocIds}
+                />
+              )}
             </div>
 
             <div className="px-4">
