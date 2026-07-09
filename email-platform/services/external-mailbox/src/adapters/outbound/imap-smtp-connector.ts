@@ -89,37 +89,155 @@ function parsedAddresses(input?: AddressObject | AddressObject[]): ExternalAddre
   return objects.flatMap((o) => o.value.map((v) => toAddress(v)));
 }
 
+// ── Warm IMAP connection pool ─────────────────────────────────────────────────────────────────────
+// A fresh IMAP dial + login costs ~1s to Gmail, and the old code paid it on EVERY list load and EVERY
+// message open — so external mail felt sluggish. Instead we keep a small pool of WARM, authenticated
+// connections per account and reuse them: only the first read pays the handshake; subsequent
+// list/detail loads are just the fetch (~100–300ms). Idle connections are reaped after IMAP_IDLE_MS; a
+// reused connection the server has since dropped is discarded and the op retried once on a fresh one.
+// The `busy` flag guarantees an op never shares a connection with another op (imapflow is single-command
+// per connection), so concurrent list+detail loads use separate pooled connections.
+
+interface PooledImap {
+  client: ImapFlow;
+  lastUsed: number;
+  usable: boolean;
+  busy: boolean;
+}
+
+const IMAP_POOL = new Map<string, PooledImap[]>();
+const MAX_CONNS_PER_ACCOUNT = 3;
+const IMAP_IDLE_MS = 4 * 60_000;
+
+/** Pool key: stable per account (an OAuth token refresh does NOT invalidate an already-open session). */
+function imapPoolKey(account: ExternalMailAccount): string {
+  return `${account.imap.host}:${account.imap.port}:${account.credentials.user}`;
+}
+
+function newImapClient(account: ExternalMailAccount): ImapFlow {
+  const creds = account.credentials;
+  return new ImapFlow({
+    host: account.imap.host,
+    port: account.imap.port,
+    secure: account.imap.secure,
+    // XOAUTH2 for OAuth-connected accounts (Gmail/Outlook sign-in), password otherwise.
+    auth:
+      creds.method === 'oauth'
+        ? { user: creds.user, accessToken: creds.tokens.accessToken }
+        : { user: creds.user, pass: creds.pass },
+    logger: false,
+  });
+}
+
+let imapReaper: ReturnType<typeof setInterval> | null = null;
+function startImapReaper(): void {
+  if (imapReaper) return;
+  imapReaper = setInterval(() => {
+    const now = Date.now();
+    for (const [key, entries] of IMAP_POOL) {
+      const keep = entries.filter((e) => {
+        if (e.busy) return true; // never reap an in-flight connection
+        if (e.usable && now - e.lastUsed <= IMAP_IDLE_MS) return true;
+        void e.client.logout().catch(() => e.client.close());
+        return false;
+      });
+      if (keep.length) IMAP_POOL.set(key, keep);
+      else IMAP_POOL.delete(key);
+    }
+  }, 60_000);
+  imapReaper.unref?.();
+}
+
+/** Grab a warm connection (reused), or open a new one (pooled up to the cap, else a one-shot). */
+async function acquireImap(
+  account: ExternalMailAccount,
+): Promise<{ pooled: PooledImap | null; client: ImapFlow; reused: boolean }> {
+  startImapReaper();
+  const key = imapPoolKey(account);
+  const entries = IMAP_POOL.get(key) ?? [];
+  const idle = entries.find((e) => !e.busy && e.usable && e.client.usable);
+  if (idle) {
+    idle.busy = true;
+    return { pooled: idle, client: idle.client, reused: true };
+  }
+  if (entries.length < MAX_CONNS_PER_ACCOUNT) {
+    const client = newImapClient(account);
+    const pooled: PooledImap = { client, lastUsed: Date.now(), usable: true, busy: true };
+    client.on('close', () => {
+      pooled.usable = false;
+    });
+    client.on('error', () => {
+      pooled.usable = false;
+    });
+    await client.connect();
+    entries.push(pooled);
+    IMAP_POOL.set(key, entries);
+    return { pooled, client, reused: false };
+  }
+  // Pool saturated (rare — a person rarely has >3 concurrent IMAP ops): a one-shot overflow connection.
+  const client = newImapClient(account);
+  await client.connect();
+  return { pooled: null, client, reused: false };
+}
+
+/** Return a healthy connection to the pool (or close a one-shot overflow connection). */
+function releaseImap(pooled: PooledImap | null, client: ImapFlow): void {
+  if (pooled) {
+    pooled.busy = false;
+    pooled.lastUsed = Date.now();
+  } else {
+    void client.logout().catch(() => client.close());
+  }
+}
+
+/** Drop a failed connection: remove it from the pool and close it (never reuse a broken socket). */
+function discardImap(key: string, pooled: PooledImap | null, client: ImapFlow): void {
+  if (pooled) {
+    pooled.usable = false;
+    pooled.busy = false;
+    const entries = IMAP_POOL.get(key);
+    if (entries) {
+      const i = entries.indexOf(pooled);
+      if (i >= 0) entries.splice(i, 1);
+      if (entries.length === 0) IMAP_POOL.delete(key);
+    }
+  }
+  void client.logout().catch(() => client.close());
+}
+
 /**
- * The real {@link ExternalMailConnector}: IMAP (imapflow + mailparser) for reading, SMTP
- * (nodemailer) for sending. Connections are short-lived — dial, do one operation, log out — which
- * keeps this stateless across requests at the cost of a handshake per call; fine at "a person reads
- * their inbox" rates.
+ * The real {@link ExternalMailConnector}: IMAP (imapflow + mailparser) for reading, SMTP (nodemailer)
+ * for sending. IMAP connections are POOLED and kept warm per account (see the pool above) so only the
+ * first read pays the login handshake; the rest are just the fetch. SMTP stays one-shot (sends are
+ * infrequent).
  */
 export class ImapSmtpConnector implements ExternalMailConnector {
   private async withImap<T>(
     account: ExternalMailAccount,
     op: (client: ImapFlow) => Promise<T>,
   ): Promise<T> {
-    const creds = account.credentials;
-    const client = new ImapFlow({
-      host: account.imap.host,
-      port: account.imap.port,
-      secure: account.imap.secure,
-      // XOAUTH2 for OAuth-connected accounts (Gmail/Outlook sign-in), password otherwise.
-      auth:
-        creds.method === 'oauth'
-          ? { user: creds.user, accessToken: creds.tokens.accessToken }
-          : { user: creds.user, pass: creds.pass },
-      logger: false,
-    });
-    try {
-      await client.connect();
-      return await op(client);
-    } catch (err: unknown) {
-      throw friendlyError(err, account, account.imap.host);
-    } finally {
-      await client.logout().catch(() => client.close());
+    const key = imapPoolKey(account);
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      let handle: { pooled: PooledImap | null; client: ImapFlow; reused: boolean };
+      try {
+        handle = await acquireImap(account);
+      } catch (err: unknown) {
+        throw friendlyError(err, account, account.imap.host);
+      }
+      try {
+        const result = await op(handle.client);
+        releaseImap(handle.pooled, handle.client);
+        return result;
+      } catch (err: unknown) {
+        discardImap(key, handle.pooled, handle.client);
+        // A REUSED warm connection may be a socket the server dropped while idle — retry ONCE on a
+        // fresh one. A connection we just opened failing is a real error (bad creds / server down).
+        if (handle.reused && attempt === 1) continue;
+        throw friendlyError(err, account, account.imap.host);
+      }
     }
+    // Unreachable: the loop above either returns a result or throws.
+    throw new Error('IMAP operation failed');
   }
 
   private smtpTransport(account: ExternalMailAccount) {

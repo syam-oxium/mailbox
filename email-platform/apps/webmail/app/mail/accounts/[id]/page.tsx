@@ -52,25 +52,31 @@ export default async function ExternalAccountPage({
   const showRecipient = folder === 'sent' || folder === 'drafts';
   const folderQuery = folder === 'inbox' ? '' : `f=${folder}&`;
 
-  let messages: Awaited<ReturnType<typeof platform.externalMail.listFolder>> = [];
-  let loadError: string | null = null;
-  try {
-    messages = await platform.externalMail.listFolder({
-      ownerEmail: owner,
-      id: account.id,
-      folder,
-    });
-  } catch (e) {
-    loadError = e instanceof Error ? e.message : 'Could not load this folder.';
-  }
-
   const uid = searchParams.m ? Number.parseInt(searchParams.m, 10) : null;
-  const open =
-    uid !== null && !loadError && Number.isInteger(uid)
-      ? await platform.externalMail
+  const wantOpen = uid !== null && Number.isInteger(uid);
+
+  // Fetch the folder list AND the open message CONCURRENTLY — they're independent IMAP reads, and with
+  // the connector's warm-connection pool they run on separate connections, so opening a message costs
+  // max(list, detail) instead of list + detail sequentially.
+  const [listResult, openResult] = await Promise.all([
+    platform.externalMail
+      .listFolder({ ownerEmail: owner, id: account.id, folder })
+      .then((messages) => ({ ok: true as const, messages }))
+      .catch((e: unknown) => ({
+        ok: false as const,
+        error: e instanceof Error ? e.message : 'Could not load this folder.',
+      })),
+    wantOpen
+      ? platform.externalMail
           .readMessage({ ownerEmail: owner, id: account.id, folder, uid })
           .catch(() => null)
-      : null;
+      : Promise.resolve(null),
+  ]);
+
+  const messages = listResult.ok ? listResult.messages : [];
+  const loadError = listResult.ok ? null : listResult.error;
+  // If the folder itself couldn't load (broken account), don't render a detail from a half-working read.
+  const open = loadError ? null : openResult;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
