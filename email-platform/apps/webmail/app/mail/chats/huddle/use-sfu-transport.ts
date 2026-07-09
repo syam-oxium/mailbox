@@ -248,6 +248,20 @@ export function createSfuSession(
     return transport;
   };
 
+  /**
+   * Producers announced BEFORE our recv transport exists. The gateway fans the room's EXISTING
+   * producers out during `join` (late-joiner catch-up) — which lands while this client is still
+   * building its transports. Dropping those (the old behaviour) meant the late joiner NEVER saw or
+   * heard the peers already in the huddle: one-way media. They're buffered here and consumed by
+   * `start()` the moment the recv transport is up.
+   */
+  const pendingProducers: {
+    producerId: string;
+    userEmail: string;
+    kind: HuddleMediaKind;
+    source: SfuSource;
+  }[] = [];
+
   /** Consume a remote producer: create a paused consumer, attach the track, then resume it. */
   const consumeProducer = async (
     producerId: string,
@@ -255,7 +269,11 @@ export function createSfuSession(
     kind: HuddleMediaKind,
     source: SfuSource,
   ): Promise<void> => {
-    if (!recvTransport) return;
+    if (!recvTransport) {
+      // Too early (catch-up during join) — queue it; start() drains once the recv transport is up.
+      pendingProducers.push({ producerId, userEmail, kind, source });
+      return;
+    }
     producerOwners.set(producerId, { userEmail, kind, source });
     let res: ConsumeResponsePayload;
     try {
@@ -292,6 +310,10 @@ export function createSfuSession(
 
   /** Drop every consumer of a closed producer + tell the hook so the tile stops rendering its track. */
   const dropProducer = (producerId: string): void => {
+    // A producer that closed while still QUEUED (announced during join, peer left before our recv
+    // transport came up) must never be consumed later — remove it from the catch-up buffer.
+    const queuedIdx = pendingProducers.findIndex((p) => p.producerId === producerId);
+    if (queuedIdx !== -1) pendingProducers.splice(queuedIdx, 1);
     const owner = producerOwners.get(producerId);
     producerOwners.delete(producerId);
     let notified = false;
@@ -318,6 +340,15 @@ export function createSfuSession(
       sendTransport = await buildTransport('send');
       recvTransport = await buildTransport('recv');
       if (closed) return;
+
+      // Drain the producers announced during join (late-joiner catch-up) now that the recv transport
+      // exists — THIS is what lets a late joiner see/hear the peers already in the huddle. Fired
+      // before/alongside producing so inbound media attaches as early as possible; each consume is
+      // independent (a failure soft-skips inside consumeProducer, never blocking the others).
+      const queued = pendingProducers.splice(0, pendingProducers.length);
+      for (const p of queued) {
+        void consumeProducer(p.producerId, p.userEmail, p.kind, p.source);
+      }
 
       // Publish the local mic (always present) + camera (present unless the audio-only fallback ran).
       const audioTrack = localStream.getAudioTracks()[0];
@@ -410,6 +441,7 @@ export function createSfuSession(
   const close = (): void => {
     if (closed) return;
     closed = true;
+    pendingProducers.length = 0;
     for (const { timer } of pending.values()) clearTimeout(timer);
     pending.clear();
     for (const { consumer } of consumers.values()) consumer.close();

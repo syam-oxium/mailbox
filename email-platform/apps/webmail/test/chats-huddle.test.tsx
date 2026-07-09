@@ -839,3 +839,133 @@ describe('HuddleDock + use-huddle — channel (SFU)', () => {
     expect(lastSocket?.sent.some((m) => m.type === 'leave')).toBe(true);
   });
 });
+
+// --- Late-joiner catch-up (the one-way-media bug) ------------------------------
+// The gateway fans the room's EXISTING producers out as `newProducer` DURING join — which reaches the
+// client BEFORE its recv transport exists. The session must BUFFER those and consume them once
+// `start()` has built the transports; dropping them (the old behaviour) meant a late joiner never saw
+// or heard the peers already in the huddle (proven live: the late joiner sent ZERO consume RPCs).
+describe('createSfuSession — late-joiner catch-up buffering', () => {
+  type SentRpc = { type: string; payload: unknown; id?: string };
+
+  async function driveStartThroughTransports(
+    session: import('@app/app/mail/chats/huddle/use-sfu-transport').SfuSession,
+    sent: SentRpc[],
+  ): Promise<Promise<void>> {
+    const stream = {
+      getAudioTracks: () => [new MockTrack('audio')],
+      getVideoTracks: () => [],
+      getTracks: () => [new MockTrack('audio')],
+    } as unknown as MediaStream;
+    const startP = session.start(stream);
+    const flush = () => act(async () => {});
+    // Reply to each RPC the session sends, in order: caps → send transport → recv transport.
+    const reply = (type: string, payload: unknown) => {
+      const env = [...sent].reverse().find((e) => e.type === type && e.id);
+      expect(env, `expected a pending ${type} rpc`).toBeDefined();
+      session.onSignal({ v: 1, type, id: env!.id!, ts: '', payload } as never);
+    };
+    await flush();
+    reply('getRouterRtpCapabilities', { routerRtpCapabilities: { codecs: [] } });
+    await flush();
+    reply('createWebRtcTransport', {
+      direction: 'send',
+      id: 't-send',
+      iceParameters: {},
+      iceCandidates: [],
+      dtlsParameters: {},
+    });
+    await flush();
+    reply('createWebRtcTransport', {
+      direction: 'recv',
+      id: 't-recv',
+      iceParameters: {},
+      iceCandidates: [],
+      dtlsParameters: {},
+    });
+    await flush();
+    return startP;
+  }
+
+  it('consumes a producer announced BEFORE the recv transport exists (buffered, not dropped)', async () => {
+    const sent: SentRpc[] = [];
+    const remote: { email: string; kind: string; source: string }[] = [];
+    const { createSfuSession } = await import('@app/app/mail/chats/huddle/use-sfu-transport');
+    const session = createSfuSession({
+      send: (type, payload, id) => sent.push({ type, payload, ...(id ? { id } : {}) }),
+      onRemoteTrack: (email, kind, source) => remote.push({ email, kind, source }),
+      onProducerClosed: () => {},
+      onError: () => {},
+    });
+
+    // The catch-up newProducer lands during join — before start() has run at all.
+    session.onSignal({
+      v: 1,
+      type: 'newProducer',
+      id: 'sig-1',
+      ts: '',
+      payload: {
+        producerId: 'prod-A',
+        userEmail: 'Sooraj@Oxium.org',
+        kind: 'audio',
+        appData: { source: 'mic' },
+      },
+    } as never);
+    expect(sent.some((e) => e.type === 'consume')).toBe(false); // nothing consumable yet
+
+    await driveStartThroughTransports(session, sent);
+
+    // The buffered producer is consumed the moment the recv transport is up.
+    const consume = sent.find((e) => e.type === 'consume');
+    expect(consume).toBeDefined();
+    expect((consume!.payload as { producerId: string }).producerId).toBe('prod-A');
+    // Reply to the consume rpc → the track attaches + the consumer resumes.
+    session.onSignal({
+      v: 1,
+      type: 'consume',
+      id: consume!.id!,
+      ts: '',
+      payload: {
+        id: 'cons-1',
+        producerId: 'prod-A',
+        kind: 'audio',
+        rtpParameters: {},
+        appData: { source: 'mic' },
+      },
+    } as never);
+    await act(async () => {});
+    expect(remote).toEqual([{ email: 'sooraj@oxium.org', kind: 'audio', source: 'mic' }]);
+    expect(sent.some((e) => e.type === 'resumeConsumer')).toBe(true);
+    session.close();
+  });
+
+  it('a producer that closes while still buffered is never consumed', async () => {
+    const sent: SentRpc[] = [];
+    const { createSfuSession } = await import('@app/app/mail/chats/huddle/use-sfu-transport');
+    const session = createSfuSession({
+      send: (type, payload, id) => sent.push({ type, payload, ...(id ? { id } : {}) }),
+      onRemoteTrack: () => {},
+      onProducerClosed: () => {},
+      onError: () => {},
+    });
+    session.onSignal({
+      v: 1,
+      type: 'newProducer',
+      id: 'sig-1',
+      ts: '',
+      payload: { producerId: 'prod-gone', userEmail: 'a@x.com', kind: 'audio' },
+    } as never);
+    // The peer leaves before our transports are up — the buffered entry must be discarded.
+    session.onSignal({
+      v: 1,
+      type: 'producerClosed',
+      id: 'sig-2',
+      ts: '',
+      payload: { producerId: 'prod-gone' },
+    } as never);
+
+    await driveStartThroughTransports(session, sent);
+    expect(sent.some((e) => e.type === 'consume')).toBe(false);
+    session.close();
+  });
+});
