@@ -3,12 +3,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, cn } from '@email-platform/ui';
 import {
+  Circle,
   Mic,
   MicOff,
   Monitor,
   MonitorOff,
   PhoneOff,
   Settings,
+  Square,
   Video,
   VideoOff,
 } from 'lucide-react';
@@ -34,6 +36,12 @@ export interface HuddleControlsProps {
   selectedCamId?: string;
   onSelectMic?: (deviceId: string) => void;
   onSelectCam?: (deviceId: string) => void;
+  /** True while a local recording is in progress (turns the Record button into a Stop button). */
+  recording?: boolean;
+  /** Start/stop recording the huddle. Omitted (or when unsupported) keeps the Record button hidden. */
+  onToggleRecording?: () => void;
+  /** A short label shown on the Record button while recording (e.g. the mm:ss elapsed timer). */
+  recordingLabel?: string;
   onLeave: () => void;
 }
 
@@ -141,6 +149,9 @@ export function HuddleControls({
   selectedCamId,
   onSelectMic,
   onSelectCam,
+  recording = false,
+  onToggleRecording,
+  recordingLabel,
   onLeave,
 }: HuddleControlsProps) {
   return (
@@ -196,6 +207,24 @@ export function HuddleControls({
             <Monitor className="size-4" aria-hidden="true" />
           )}
           {screensharing ? 'Stop sharing' : 'Share screen'}
+        </Button>
+      )}
+      {onToggleRecording && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-pressed={recording}
+          aria-label={recording ? 'Stop recording' : 'Record huddle'}
+          onClick={onToggleRecording}
+          className={cn('gap-1.5', recording && 'border-destructive/50 text-destructive')}
+        >
+          {recording ? (
+            <Square className="size-4 fill-current" aria-hidden="true" />
+          ) : (
+            <Circle className="size-4 fill-destructive text-destructive" aria-hidden="true" />
+          )}
+          {recording ? (recordingLabel ?? 'Stop') : 'Record'}
         </Button>
       )}
       {onSelectMic && (

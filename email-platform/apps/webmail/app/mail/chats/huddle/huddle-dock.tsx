@@ -4,6 +4,7 @@ import { useCallback, useMemo } from 'react';
 import { cn } from '@email-platform/ui';
 import { Headphones, Loader2 } from 'lucide-react';
 import { useHuddle, type HuddleParticipantView } from './use-huddle';
+import { useHuddleRecorder, formatElapsed, recordGridCols } from './use-huddle-recorder';
 import { ParticipantTile } from './participant-tile';
 import { ScreenTile } from './screen-tile';
 import { HuddleControls } from './huddle-controls';
@@ -75,6 +76,15 @@ export function HuddleDock({ myEmail, ticket, onClose, variant = 'band' }: Huddl
     leave,
   } = useHuddle({ myEmail, ticket });
 
+  // Client-side recording (composites the live tiles + mixes audio → downloadable .webm). Reads the
+  // same streams the dock renders; never touches the socket/peer engine.
+  const recorder = useHuddleRecorder({
+    localStream,
+    remoteStreams,
+    localScreenStream,
+    remoteScreenStreams,
+  });
+
   const leaveAndClose = () => {
     leave();
     onClose();
@@ -123,6 +133,9 @@ export function HuddleDock({ myEmail, ticket, onClose, variant = 'band' }: Huddl
       selectedCamId={selectedCamId}
       onSelectMic={selectMic}
       onSelectCam={selectCam}
+      recording={recorder.isRecording}
+      onToggleRecording={recorder.supported ? recorder.toggle : undefined}
+      recordingLabel={recorder.isRecording ? formatElapsed(recorder.elapsedSec) : undefined}
       onLeave={leaveAndClose}
     />
   );
@@ -212,13 +225,88 @@ export function HuddleDock({ myEmail, ticket, onClose, variant = 'band' }: Huddl
       </div>
     );
 
-  // PANEL: a full-height column — the video area fills + scrolls, the controls pin to the bottom.
+  // PANEL: a video-call stage that fills the column. A presenter drives a hero tile with the
+  // participants as a bottom filmstrip; otherwise every participant fills a cell of a grid that spans
+  // the whole stage (so tiles are never squeezed into a strip). Audio-only people show a big avatar.
   if (panel) {
+    const cols = recordGridCols(participants.length);
+    const rows = Math.max(1, Math.ceil(participants.length / cols));
+    const panelStage = presenter ? (
+      <div className="flex h-full w-full flex-col gap-2">
+        <div className="min-h-0 flex-1">
+          <ScreenTile
+            presenterEmail={presenter.email}
+            isSelf={presenter.email === selfEmail}
+            stream={screenFor(presenter)}
+          />
+        </div>
+        <div className="flex h-16 shrink-0 items-center gap-2 overflow-x-auto scrollbar-soft sm:h-20">
+          {participants.map((p) => (
+            <div
+              key={p.email}
+              className="flex aspect-video h-full shrink-0 items-center justify-center overflow-hidden rounded-lg bg-black/40 p-0.5 ring-1 ring-white/10"
+            >
+              <ParticipantTile
+                participant={p}
+                speaking={p.email === selfEmail && speaking}
+                stream={streamFor(p)}
+                fill
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+    ) : (
+      <div
+        className="grid h-full w-full gap-2"
+        style={{
+          gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+          gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+        }}
+      >
+        {participants.map((p) => (
+          <div
+            key={p.email}
+            className="relative flex min-h-0 items-center justify-center overflow-hidden rounded-xl bg-black/40 p-1 ring-1 ring-white/10"
+          >
+            <ParticipantTile
+              participant={p}
+              speaking={p.email === selfEmail && speaking}
+              stream={streamFor(p)}
+              fill
+            />
+          </div>
+        ))}
+      </div>
+    );
+
     return (
-      <div aria-label="Huddle" className="flex h-full min-h-0 flex-col bg-accent/40">
-        <div className="min-h-0 flex-1 overflow-auto p-3">{tiles || audioStrip}</div>
-        <div className="flex flex-col gap-2 border-t border-border p-3">
-          <div className="flex items-center gap-3">{statusBlock}</div>
+      <div aria-label="Huddle" className="flex h-full min-h-0 flex-col bg-background">
+        <div className="relative min-h-0 flex-1 overflow-hidden bg-zinc-900 p-2 sm:p-3">
+          {connecting ? (
+            <div className="flex h-full items-center justify-center text-sm text-white/70">
+              <Loader2 className="mr-2 size-4 animate-spin" aria-hidden="true" />
+              Connecting…
+            </div>
+          ) : failed ? (
+            <div className="flex h-full flex-col items-center justify-center gap-1 px-4 text-center">
+              <p className="text-sm font-medium text-white">Huddle unavailable</p>
+              <p className="text-xs text-white/60">
+                The connection dropped. Try leaving and starting the huddle again.
+              </p>
+            </div>
+          ) : (
+            panelStage
+          )}
+          {recorder.isRecording && (
+            <span className="absolute right-3 top-3 z-10 flex items-center gap-1.5 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-medium text-white ring-1 ring-white/20">
+              <span className="size-2 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
+              REC {formatElapsed(recorder.elapsedSec)}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-accent/40 px-3 py-2">
+          <div className="flex items-center gap-2">{statusBlock}</div>
           {controls}
         </div>
       </div>
