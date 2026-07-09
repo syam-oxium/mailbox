@@ -21,8 +21,9 @@ import { useActiveSpeaker } from './use-active-speaker';
 import { ParticipantTile } from './participant-tile';
 import { ScreenTile } from './screen-tile';
 import { HuddleControls } from './huddle-controls';
-import { HuddleRosterButton } from './huddle-roster';
-import type { HuddleTicket } from './actions';
+import { HuddleRosterButton, type RingCandidate } from './huddle-roster';
+import { huddleJoinUrl } from './ring';
+import { ringToHuddle, type HuddleTicket } from './actions';
 
 export interface HuddleDockProps {
   /** The signed-in user's email — for the deterministic-initiator tie-break in `use-huddle`. */
@@ -40,6 +41,8 @@ export interface HuddleDockProps {
   conversationTitle?: string;
   /** The conversation kind, to phrase the info label (`#channel` vs `with <name>`). */
   conversationKind?: 'channel' | 'dm';
+  /** Org members offered in the roster's "ring someone" search (channel huddles only, Stage 2). */
+  orgUsers?: RingCandidate[];
 }
 
 /** A short, human status line for the dock while the call is coming up or has ended. */
@@ -58,12 +61,14 @@ function statusLabel(status: ReturnType<typeof useHuddle>['status']): string {
   }
 }
 
-/** "Copy link" button — copies the huddle's conversation URL, with a transient "Copied" confirmation. */
+/** "Copy link" button — copies the huddle's AUTO-JOIN deep link (`?huddle=1`), with a transient
+ * "Copied" confirmation. A signed-in recipient who opens it lands in the conversation and joins the
+ * huddle directly (membership still enforced server-side at ticket mint). */
 function CopyLinkButton({ conversationId }: { conversationId: string }) {
   const [copied, setCopied] = useState(false);
   const onCopy = useCallback(async () => {
     try {
-      const url = `${window.location.origin}/mail/chats?c=${encodeURIComponent(conversationId)}`;
+      const url = `${window.location.origin}${huddleJoinUrl(conversationId)}`;
       await navigator.clipboard.writeText(url);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
@@ -104,6 +109,7 @@ export function HuddleDock({
   conversationId,
   conversationTitle,
   conversationKind,
+  orgUsers,
 }: HuddleDockProps) {
   const {
     status,
@@ -149,6 +155,18 @@ export function HuddleDock({
   });
 
   const [display, setDisplay] = useState<'mini' | 'expanded'>('mini');
+
+  // Ring an org member into this huddle (Stage 2) — channel huddles only (a DM huddle is P2P and caps
+  // at two). The action delivers an in-app invite message with an auto-join link; true = delivered.
+  const canRing = ticket?.kind === 'channel' && !!conversationId && !!orgUsers;
+  const handleRing = useCallback(
+    async (email: string): Promise<boolean> => {
+      if (!conversationId) return false;
+      const result = await ringToHuddle(conversationId, email);
+      return result.ok;
+    },
+    [conversationId],
+  );
 
   // The call ended (I left, or the socket dropped a connected call) → close the dock. This is the SINGLE
   // close path, so leaving calls `leave()` only (never `onClose` directly) and the dock never
@@ -265,7 +283,12 @@ export function HuddleDock({
                 <VideoOff className="size-4" aria-hidden="true" />
               )}
             </Button>
-            <HuddleRosterButton participants={participants} speakingEmails={speakingEmails} />
+            <HuddleRosterButton
+              participants={participants}
+              speakingEmails={speakingEmails}
+              orgUsers={canRing ? orgUsers : undefined}
+              onRing={canRing ? handleRing : undefined}
+            />
           </div>
           <div className="flex items-center gap-1">
             <Button
@@ -408,7 +431,12 @@ export function HuddleDock({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-accent/40 px-3 py-2">
-        <HuddleRosterButton participants={participants} speakingEmails={speakingEmails} />
+        <HuddleRosterButton
+          participants={participants}
+          speakingEmails={speakingEmails}
+          orgUsers={canRing ? orgUsers : undefined}
+          onRing={canRing ? handleRing : undefined}
+        />
         <HuddleControls
           muted={muted}
           onToggleMute={toggleMute}
