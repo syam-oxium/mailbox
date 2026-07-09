@@ -166,6 +166,8 @@ export default async function FolderPage({
             m.attachments,
             platform.owner,
             now,
+            // Overlay the viewer's stored RSVP so an accepted invite doesn't render "Awaiting" forever.
+            (uid) => platform.calendar.findByUid(platform.calendarId, uid),
           );
           const inviteIds = new Set(invites.map((i) => i.attachmentId));
           return {

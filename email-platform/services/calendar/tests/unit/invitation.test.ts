@@ -89,6 +89,35 @@ describe('CalendarService.respondToInvitation (SYS-CAL-002)', () => {
     expect(imip.messages[0]?.method).toBe('REPLY');
   });
 
+  it('matches the responder to their attendee row case-insensitively (no duplicate row)', async () => {
+    const { service } = createCalendar();
+    // The ICS lists syamraju@oxiumai.com; the session actor is differently cased. An exact-match would
+    // append a second attendee row and leave the real one stuck at NEEDS-ACTION.
+    const event = await service.respondToInvitation(
+      'cal:syamraju@oxiumai.com',
+      'SyamRaju@OxiumAI.com',
+      GOOGLE_INVITE,
+      'ACCEPTED',
+    );
+    expect(event.attendees).toHaveLength(2);
+    expect(event.attendees.find((a) => a.email === 'syamraju@oxiumai.com')?.partstat).toBe(
+      'ACCEPTED',
+    );
+  });
+
+  it('findByUid returns the stored event for a UID (and undefined otherwise)', async () => {
+    const { service } = createCalendar();
+    const cal = 'cal:syamraju@oxiumai.com';
+    expect(await service.findByUid(cal, 'puw-abft-xob@google.com')).toBeUndefined();
+    await service.respondToInvitation(cal, 'syamraju@oxiumai.com', GOOGLE_INVITE, 'ACCEPTED');
+    const found = await service.findByUid(cal, 'puw-abft-xob@google.com');
+    expect(found?.summary).toBe('JaisPro & Oxium');
+    expect(found?.attendees.find((a) => a.email === 'syamraju@oxiumai.com')?.partstat).toBe(
+      'ACCEPTED',
+    );
+    expect(await service.findByUid(cal, 'other-uid@x')).toBeUndefined();
+  });
+
   it('dedupes by UID and updates the partstat on a second response (no duplicate event)', async () => {
     const { service, repo } = createCalendar();
     const cal = 'cal:syamraju@oxiumai.com';

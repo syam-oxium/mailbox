@@ -319,6 +319,15 @@ export class CalendarService {
   }
 
   /**
+   * Look up an event by its iCalendar UID within a calendar. Used by reading surfaces to overlay the
+   * viewer's STORED participation status onto an invite card — the `.ics` bytes on the email never
+   * change, so without this a saved RSVP would still render as "Awaiting" after a reload.
+   */
+  async findByUid(calendarId: string, uid: string): Promise<CalendarEvent | undefined> {
+    return (await this.deps.repo.eventsByCalendar(calendarId)).find((e) => e.uid === uid);
+  }
+
+  /**
    * Respond to an inbound invitation (iTIP REPLY). Upserts the event into `calendarId` keyed by its
    * iCalendar UID (responding twice never duplicates), records the responder's participation status,
    * and — when the invite names a distinct organizer — emails them the REPLY via the iMIP port.
@@ -353,8 +362,12 @@ export class CalendarService {
       reminderMinutes: [],
       sequence: ve.sequence ?? 0,
     };
-    const attendees: EventAttendee[] = base.attendees.some((a) => a.email === responder)
-      ? base.attendees.map((a) => (a.email === responder ? { ...a, partstat } : a))
+    // Match the responder to their attendee row case-insensitively — Google/Outlook ICS often carries
+    // a differently-cased mailto: than our session email, and an exact match would APPEND a duplicate
+    // attendee row instead of updating the real one (leaving the original stuck at NEEDS-ACTION).
+    const isResponder = (email: string) => email.toLowerCase() === responder.toLowerCase();
+    const attendees: EventAttendee[] = base.attendees.some((a) => isResponder(a.email))
+      ? base.attendees.map((a) => (isResponder(a.email) ? { ...a, partstat } : a))
       : [...base.attendees, { email: responder, partstat }];
     const event: CalendarEvent = { ...base, attendees };
     await this.deps.repo.putEvent(event);
