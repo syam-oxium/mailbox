@@ -8,6 +8,44 @@
       "port": 3000
     },
     {
+      "name": "webmail-observed",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "METRICS_ENABLED=true",
+        "OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318",
+        "OTEL_SERVICE_NAME=webmail",
+        "SENTRY_DSN=http://a8b68eeb8c46ab504d723838a260832a@localhost:9000/2",
+        "SENTRY_ENVIRONMENT=development",
+        "IDENTITY_STORE_DIR=/Users/syamraju/Projects/observability/dev-appdata",
+        "MAILBOX_STORE_DIR=/Users/syamraju/Projects/observability/dev-appdata/mailboxes",
+        "DOMAIN_STORE_PATH=/Users/syamraju/Projects/observability/dev-appdata/domains.json",
+        "ATTACHMENT_STORE_DIR=/Users/syamraju/Projects/observability/dev-appdata/attachments",
+        "pnpm",
+        "--dir",
+        "email-platform/apps/webmail",
+        "dev"
+      ],
+      "port": 3000
+    },
+    {
+      "name": "webmail-demo",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "SEED_DEMO_DATA=true",
+        "IDENTITY_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/a73ec4de-5c92-46a7-8b8a-0a04e3ab357a/scratchpad/preview-appdata",
+        "MAILBOX_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/a73ec4de-5c92-46a7-8b8a-0a04e3ab357a/scratchpad/preview-appdata/mailboxes",
+        "DOMAIN_STORE_PATH=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/a73ec4de-5c92-46a7-8b8a-0a04e3ab357a/scratchpad/preview-appdata/domains.json",
+        "ATTACHMENT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/a73ec4de-5c92-46a7-8b8a-0a04e3ab357a/scratchpad/preview-appdata/attachments",
+        "CHAT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/a73ec4de-5c92-46a7-8b8a-0a04e3ab357a/scratchpad/preview-appdata/chat",
+        "CHAT_ATTACHMENT_TOKEN_SECRET=devpreviewsecret0123456789abcdef",
+        "pnpm",
+        "--dir",
+        "email-platform/apps/webmail",
+        "dev"
+      ],
+      "port": 3000
+    },
+    {
       "name": "admin",
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["--dir", "email-platform/apps/admin-console", "dev"],
