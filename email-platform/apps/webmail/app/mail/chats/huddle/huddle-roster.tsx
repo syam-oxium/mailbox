@@ -72,6 +72,13 @@ export interface HuddleRosterButtonProps {
   orgUsers?: RingCandidate[];
   /** Ring `email` to join this huddle. Resolves true when the ring was delivered. */
   onRing?: (email: string) => Promise<boolean>;
+  /**
+   * Which button edge the popover anchors to. Use `'left'` when the button sits at the LEFT of its
+   * container (the expanded panel's footer) so the popover opens rightward INSIDE the panel instead of
+   * overhanging — and getting clipped at — the panel's left border. Defaults to `'right'` (mini widget,
+   * where the popover overhangs leftward over the page).
+   */
+  align?: 'left' | 'right';
 }
 
 /**
@@ -85,6 +92,7 @@ export function HuddleRosterButton({
   speakingEmails,
   orgUsers,
   onRing,
+  align = 'right',
 }: HuddleRosterButtonProps) {
   const [pinned, setPinned] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -149,7 +157,13 @@ export function HuddleRosterButton({
         {participants.length}
       </Button>
       {open && (
-        <div className="absolute bottom-full right-0 z-40 mb-2 w-64 rounded-2xl border border-border bg-popover p-2 text-left shadow-lg">
+        <div
+          className={cn(
+            // Height-capped + scrollable so a big roster/ring list never outgrows the panel it opens in.
+            'absolute bottom-full z-40 mb-2 max-h-[min(60vh,420px)] w-64 overflow-y-auto rounded-2xl border border-border bg-popover p-2 text-left shadow-lg scrollbar-soft',
+            align === 'left' ? 'left-0' : 'right-0',
+          )}
+        >
           <p className="px-1.5 pb-1 text-xs font-medium text-muted-foreground">
             In this huddle · {participants.length}
           </p>

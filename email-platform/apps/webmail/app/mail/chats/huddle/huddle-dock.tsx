@@ -246,9 +246,12 @@ export function HuddleDock({
       <div
         role="dialog"
         aria-label="Huddle"
-        className="fixed bottom-4 right-4 z-50 w-72 overflow-hidden rounded-2xl border border-border bg-card shadow-xl"
+        // No overflow-hidden here: the roster popover opens UPWARD past the widget's top edge and
+        // overhangs its left border — clipping the container cut it off. Inner sections carry the
+        // rounding instead so the corners still look right.
+        className="fixed bottom-4 right-4 z-50 w-72 rounded-2xl border border-border bg-card shadow-xl"
       >
-        <div className="relative flex items-center gap-1.5 overflow-x-auto scrollbar-soft bg-zinc-900 p-2">
+        <div className="relative flex items-center gap-1.5 overflow-x-auto scrollbar-soft rounded-t-2xl bg-zinc-900 p-2">
           {failed ? (
             <div className="flex h-20 w-full items-center justify-center px-2 text-center text-xs text-white/70">
               Huddle unavailable — try leaving and starting again.
@@ -281,7 +284,7 @@ export function HuddleDock({
           )}
           {recBadge}
         </div>
-        <div className="flex items-center justify-between gap-1 border-t border-border bg-accent/40 px-2 py-1.5">
+        <div className="flex items-center justify-between gap-1 rounded-b-2xl border-t border-border bg-accent/40 px-2 py-1.5">
           <div className="flex items-center gap-1">
             <Button
               type="button"
@@ -410,7 +413,9 @@ export function HuddleDock({
       role="dialog"
       aria-label="Huddle"
       className={cn(
-        'z-50 flex flex-col overflow-hidden bg-card',
+        // No overflow-hidden: the roster/device popovers open upward over the stage and must never be
+        // clipped at the panel border. The stage + footer carry their own rounding/overflow instead.
+        'z-50 flex flex-col bg-card',
         isFull
           ? 'fixed inset-0 z-[70] h-[100dvh] w-screen'
           : 'fixed bottom-4 right-4 h-[min(78vh,640px)] w-[min(720px,calc(100vw-2rem))] rounded-2xl border border-border shadow-2xl',
@@ -482,12 +487,20 @@ export function HuddleDock({
         {recBadge}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-accent/40 px-3 py-2">
+      <div
+        className={cn(
+          'flex flex-wrap items-center justify-between gap-2 border-t border-border bg-accent/40 px-3 py-2',
+          !isFull && 'rounded-b-2xl',
+        )}
+      >
+        {/* The button sits at the footer's LEFT edge — anchor its popover left so it opens rightward
+            INSIDE the panel (right-anchoring hung it past the panel border, where it was cut off). */}
         <HuddleRosterButton
           participants={participants}
           speakingEmails={speakingEmails}
           orgUsers={canRing ? orgUsers : undefined}
           onRing={canRing ? handleRing : undefined}
+          align="left"
         />
         <HuddleControls
           muted={muted}
