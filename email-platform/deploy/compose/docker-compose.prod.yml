@@ -22,6 +22,11 @@ x-app-env: &app-env
   MAIL_DKIM_SELECTOR: grovia
   MAIL_DMARC_POLICY: quarantine
   MAIL_DMARC_RUA: ${MAIL_DMARC_RUA:-}
+  # External calendar linking (SYS-CAL-009). Set both in /opt/mailbox/.env to enable the "Connect
+  # Google Calendar" flow; unset the connector stays disabled ("Set up credentials"). Register redirect
+  # URI https://${WEBMAIL_DOMAIN}/api/calendar/connect/google/callback in the Google OAuth client.
+  GOOGLE_CALENDAR_CLIENT_ID: ${GOOGLE_CALENDAR_CLIENT_ID:-}
+  GOOGLE_CALENDAR_CLIENT_SECRET: ${GOOGLE_CALENDAR_CLIENT_SECRET:-}
 
 services:
   caddy:

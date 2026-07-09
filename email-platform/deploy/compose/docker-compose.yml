@@ -49,6 +49,11 @@ x-app-env: &app-env
   SENTRY_DSN: ${SENTRY_DSN:-}
   SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  # External calendar linking (SYS-CAL-009). Set both to enable the "Connect Google Calendar" flow;
+  # left unset the connector stays disabled ("Set up credentials"). Register the redirect URI
+  # https://${WEBMAIL_DOMAIN}/api/calendar/connect/google/callback in the Google OAuth client.
+  GOOGLE_CALENDAR_CLIENT_ID: ${GOOGLE_CALENDAR_CLIENT_ID:-}
+  GOOGLE_CALENDAR_CLIENT_SECRET: ${GOOGLE_CALENDAR_CLIENT_SECRET:-}
 
 services:
   caddy:
