@@ -17,6 +17,7 @@ import {
   providerLabel,
   toAccountView,
   type ExternalAccountView,
+  type ExternalFolder,
   type ExternalMailAccount,
   type ExternalMailProvider,
   type ExternalMessage,
@@ -236,14 +237,18 @@ export class ExternalMailboxService {
    * Newest-first INBOX listing for an owned account. A failing pull marks the account `error`
    * (persisted, shown in the UI) and rethrows; a successful pull clears a previous error.
    */
-  async listInbox(input: {
+  async listFolder(input: {
     ownerEmail: string;
     id: string;
+    folder?: ExternalFolder;
     limit?: number;
   }): Promise<ExternalMessageSummary[]> {
     const account = await this.ownedFresh(input);
     return this.withStatusTracking(account, () =>
-      this.deps.connector.listInbox(account, { limit: input.limit ?? 30 }),
+      this.deps.connector.listFolder(account, {
+        folder: input.folder ?? 'inbox',
+        limit: input.limit ?? 30,
+      }),
     );
   }
 
@@ -251,11 +256,12 @@ export class ExternalMailboxService {
   async readMessage(input: {
     ownerEmail: string;
     id: string;
+    folder?: ExternalFolder;
     uid: number;
   }): Promise<ExternalMessage | null> {
     const account = await this.ownedFresh(input);
     return this.withStatusTracking(account, () =>
-      this.deps.connector.fetchMessage(account, input.uid),
+      this.deps.connector.fetchMessage(account, input.folder ?? 'inbox', input.uid),
     );
   }
 

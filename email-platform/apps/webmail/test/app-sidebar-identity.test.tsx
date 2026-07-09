@@ -2,7 +2,10 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import type { WebmailIdentity } from '@app/lib/identity';
 
-vi.mock('next/navigation', () => ({ usePathname: () => '/mail/Inbox' }));
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/mail/Inbox',
+  useSearchParams: () => new URLSearchParams(),
+}));
 vi.mock('@app/lib/actions', () => ({ logout: vi.fn() }));
 
 import { AppSidebar } from '@app/components/app-sidebar';

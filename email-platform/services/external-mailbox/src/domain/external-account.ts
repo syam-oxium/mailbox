@@ -150,18 +150,42 @@ export function providerLabel(provider: ExternalMailProvider): string {
   return PROVIDER_PRESETS[provider].label;
 }
 
+/**
+ * The standard mail sections offered for every linked account, mirroring the primary mailbox nav.
+ * Each maps to a real IMAP mailbox on the provider via RFC 6154 SPECIAL-USE flags (Gmail/Outlook/
+ * Yahoo/iCloud all advertise them), with name heuristics as fallback; `starred` falls back to a
+ * flagged-message search in INBOX when the server has no \Flagged mailbox.
+ */
+export type ExternalFolder = 'inbox' | 'starred' | 'sent' | 'drafts' | 'spam' | 'trash' | 'archive';
+
+export const EXTERNAL_FOLDERS: { key: ExternalFolder; label: string }[] = [
+  { key: 'inbox', label: 'Inbox' },
+  { key: 'starred', label: 'Starred' },
+  { key: 'sent', label: 'Sent' },
+  { key: 'drafts', label: 'Drafts' },
+  { key: 'spam', label: 'Spam' },
+  { key: 'trash', label: 'Trash' },
+  { key: 'archive', label: 'Archive' },
+];
+
+export function isExternalFolder(value: string): value is ExternalFolder {
+  return EXTERNAL_FOLDERS.some((f) => f.key === value);
+}
+
 /** A parsed mailbox address as shown in list rows and headers. */
 export interface ExternalAddress {
   name: string;
   address: string;
 }
 
-/** One row of an external inbox listing — envelope data only (bodies are fetched on open). */
+/** One row of an external folder listing — envelope data only (bodies are fetched on open). */
 export interface ExternalMessageSummary {
-  /** IMAP UID — stable within the mailbox, used to fetch the full message. */
+  /** IMAP UID — stable within its mailbox (pass the same folder back to fetch the message). */
   uid: number;
   subject: string;
   from: ExternalAddress;
+  /** Envelope recipients — lets Sent/Drafts rows show "To …" instead of the user's own name. */
+  to?: ExternalAddress[];
   date: Date;
   seen: boolean;
 }

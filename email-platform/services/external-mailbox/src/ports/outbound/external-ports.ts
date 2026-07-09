@@ -1,4 +1,5 @@
 import type {
+  ExternalFolder,
   ExternalMailAccount,
   ExternalMailProvider,
   ExternalMessage,
@@ -23,13 +24,17 @@ export interface ExternalAccountRepo {
 export interface ExternalMailConnector {
   /** Prove the settings work (IMAP login + SMTP login) before an account is saved. */
   verify(account: ExternalMailAccount): Promise<void>;
-  /** Newest-first envelope listing of the account's INBOX. */
-  listInbox(
+  /** Newest-first envelope listing of one standard folder (missing folder on the server → empty). */
+  listFolder(
     account: ExternalMailAccount,
-    opts: { limit: number },
+    opts: { folder: ExternalFolder; limit: number },
   ): Promise<ExternalMessageSummary[]>;
-  /** Fetch + parse one message by UID (marking it seen), or null when it no longer exists. */
-  fetchMessage(account: ExternalMailAccount, uid: number): Promise<ExternalMessage | null>;
+  /** Fetch + parse one message by folder+UID (marking it seen), or null when it no longer exists. */
+  fetchMessage(
+    account: ExternalMailAccount,
+    folder: ExternalFolder,
+    uid: number,
+  ): Promise<ExternalMessage | null>;
   /** Send a message through the account's SMTP server, from the account's own address. */
   send(account: ExternalMailAccount, mail: OutgoingExternalMail): Promise<void>;
 }

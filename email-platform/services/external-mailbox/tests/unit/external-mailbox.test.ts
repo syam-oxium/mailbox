@@ -6,6 +6,7 @@ import {
   type AddAccountInput,
   type ExternalMailAccount,
   type ExternalMailConnector,
+  type ExternalFolder,
   type ExternalMailProvider,
   type ExternalMessage,
   type ExternalMessageSummary,
@@ -22,18 +23,27 @@ class FakeConnector implements ExternalMailConnector {
   inbox: ExternalMessageSummary[] = [];
   message: ExternalMessage | null = null;
   lastAccount: ExternalMailAccount | null = null;
+  lastFolder: ExternalFolder | null = null;
 
   async verify(account: ExternalMailAccount): Promise<void> {
     this.verifyCalls += 1;
     this.lastAccount = account;
     if (this.failVerify) throw new Error('Sign-in failed');
   }
-  async listInbox(account: ExternalMailAccount): Promise<ExternalMessageSummary[]> {
+  async listFolder(
+    account: ExternalMailAccount,
+    opts: { folder: ExternalFolder; limit: number },
+  ): Promise<ExternalMessageSummary[]> {
     this.lastAccount = account;
+    this.lastFolder = opts.folder;
     if (this.failList) throw new Error('Could not reach imap.example.com');
     return this.inbox;
   }
-  async fetchMessage(): Promise<ExternalMessage | null> {
+  async fetchMessage(
+    _account: ExternalMailAccount,
+    folder: ExternalFolder,
+  ): Promise<ExternalMessage | null> {
+    this.lastFolder = folder;
     return this.message;
   }
   async send(account: ExternalMailAccount, mail: OutgoingExternalMail): Promise<void> {
@@ -296,7 +306,7 @@ describe('OAuth connect (sign in with Google/Microsoft)', () => {
       },
     });
 
-    await service.listInbox({ ownerEmail: OWNER, id: view.id });
+    await service.listFolder({ ownerEmail: OWNER, id: view.id });
 
     expect(oauth.refreshCalls).toBe(1);
     const after = await repo.get(view.id);
@@ -330,7 +340,7 @@ describe('OAuth connect (sign in with Google/Microsoft)', () => {
     });
     oauth.failRefresh = true;
 
-    await expect(service.listInbox({ ownerEmail: OWNER, id: view.id })).rejects.toThrow(
+    await expect(service.listFolder({ ownerEmail: OWNER, id: view.id })).rejects.toThrow(
       'reconnect',
     );
     const after = await repo.get(view.id);
@@ -381,7 +391,7 @@ describe('inbox + status tracking', () => {
     ];
     await repo.put({ ...(await repo.get(view.id))!, status: 'error', error: 'old failure' });
 
-    const rows = await service.listInbox({ ownerEmail: OWNER, id: view.id });
+    const rows = await service.listFolder({ ownerEmail: OWNER, id: view.id });
     expect(rows).toHaveLength(1);
     const after = await repo.get(view.id);
     expect(after?.status).toBe('connected');
@@ -392,12 +402,28 @@ describe('inbox + status tracking', () => {
     const { service, repo, connector } = makeService();
     const view = await service.addAccount(passwordInput());
     connector.failList = true;
-    await expect(service.listInbox({ ownerEmail: OWNER, id: view.id })).rejects.toThrow(
+    await expect(service.listFolder({ ownerEmail: OWNER, id: view.id })).rejects.toThrow(
       'Could not reach',
     );
     const after = await repo.get(view.id);
     expect(after?.status).toBe('error');
     expect(after?.error).toContain('Could not reach');
+  });
+});
+
+describe('folders', () => {
+  it('defaults to inbox and passes the requested folder through to the connector', async () => {
+    const { service, connector } = makeService();
+    const view = await service.addAccount(passwordInput());
+
+    await service.listFolder({ ownerEmail: OWNER, id: view.id });
+    expect(connector.lastFolder).toBe('inbox');
+
+    await service.listFolder({ ownerEmail: OWNER, id: view.id, folder: 'sent' });
+    expect(connector.lastFolder).toBe('sent');
+
+    await service.readMessage({ ownerEmail: OWNER, id: view.id, folder: 'trash', uid: 4 });
+    expect(connector.lastFolder).toBe('trash');
   });
 });
 

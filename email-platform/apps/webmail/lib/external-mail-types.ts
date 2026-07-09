@@ -20,6 +20,24 @@ export interface ExternalAccountVM {
   error?: string;
 }
 
+/**
+ * The standard sections shown under each connected account, mirroring the primary mailbox nav.
+ * MIRRORS the service's `EXTERNAL_FOLDERS` (domain/external-account.ts) — kept as a client-safe
+ * copy because client components must not import the service package.
+ */
+export type ExternalFolderKey =
+  'inbox' | 'starred' | 'sent' | 'drafts' | 'spam' | 'trash' | 'archive';
+
+export const EXTERNAL_FOLDER_NAV: { key: ExternalFolderKey; label: string }[] = [
+  { key: 'inbox', label: 'Inbox' },
+  { key: 'starred', label: 'Starred' },
+  { key: 'sent', label: 'Sent' },
+  { key: 'drafts', label: 'Drafts' },
+  { key: 'spam', label: 'Spam' },
+  { key: 'trash', label: 'Trash' },
+  { key: 'archive', label: 'Archive' },
+];
+
 /** Provider choice metadata for the manual (password) "Add account" form. */
 export interface ExternalProviderOptionVM {
   provider: ExternalMailProviderVM;

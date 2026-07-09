@@ -1,14 +1,50 @@
-import { ImapFlow } from 'imapflow';
+import { ImapFlow, type ListResponse } from 'imapflow';
 import { simpleParser, type AddressObject } from 'mailparser';
 import { createTransport } from 'nodemailer';
 import type {
   ExternalAddress,
+  ExternalFolder,
   ExternalMailAccount,
   ExternalMessage,
   ExternalMessageSummary,
   OutgoingExternalMail,
 } from '../../domain/external-account';
 import type { ExternalMailConnector } from '../../ports/outbound/external-ports';
+
+/** RFC 6154 SPECIAL-USE flag for each non-inbox section (what well-behaved servers advertise). */
+const SPECIAL_USE: Partial<Record<ExternalFolder, string>> = {
+  starred: '\\Flagged',
+  sent: '\\Sent',
+  drafts: '\\Drafts',
+  spam: '\\Junk',
+  trash: '\\Trash',
+  archive: '\\All',
+};
+
+/** Case-insensitive mailbox-name fallbacks for servers that don't advertise SPECIAL-USE. */
+const NAME_HINTS: Partial<Record<ExternalFolder, string[]>> = {
+  sent: ['sent items', 'sent mail', 'sent messages', 'sent'],
+  drafts: ['drafts', 'draft'],
+  spam: ['junk e-mail', 'junk email', 'junk', 'spam', 'bulk mail'],
+  trash: ['deleted items', 'deleted messages', 'trash', 'bin', 'deleted'],
+  archive: ['all mail', 'archive', 'archives'],
+};
+
+/** The IMAP mailbox backing a section, or null when the server simply doesn't have one. */
+function resolveMailboxPath(boxes: ListResponse[], folder: ExternalFolder): string | null {
+  if (folder === 'inbox') return 'INBOX';
+  const special = SPECIAL_USE[folder];
+  const bySpecialUse = boxes.find((b) => b.specialUse === special);
+  if (bySpecialUse) return bySpecialUse.path;
+  for (const hint of NAME_HINTS[folder] ?? []) {
+    const byName = boxes.find((b) => {
+      const leaf = b.path.split(b.delimiter || '/').pop() ?? b.path;
+      return leaf.toLowerCase() === hint || b.path.toLowerCase() === hint;
+    });
+    if (byName) return byName.path;
+  }
+  return null;
+}
 
 /**
  * Map raw socket/protocol failures to a message we can show the user verbatim. Provider errors can
@@ -112,42 +148,78 @@ export class ImapSmtpConnector implements ExternalMailConnector {
     }
   }
 
-  async listInbox(
+  async listFolder(
     account: ExternalMailAccount,
-    opts: { limit: number },
+    opts: { folder: ExternalFolder; limit: number },
   ): Promise<ExternalMessageSummary[]> {
     return this.withImap(account, async (client) => {
-      const lock = await client.getMailboxLock('INBOX');
-      try {
-        const mailbox = client.mailbox;
-        const total = mailbox && typeof mailbox === 'object' ? mailbox.exists : 0;
-        if (!total) return [];
-        const first = Math.max(1, total - opts.limit + 1);
-        const out: ExternalMessageSummary[] = [];
-        for await (const msg of client.fetch(`${first}:*`, {
-          uid: true,
-          envelope: true,
-          flags: true,
-          internalDate: true,
-        })) {
-          out.push({
-            uid: msg.uid,
-            subject: msg.envelope?.subject || '(no subject)',
-            from: toAddress(msg.envelope?.from?.[0]),
-            date: toDate(msg.envelope?.date, msg.internalDate),
-            seen: msg.flags?.has('\\Seen') ?? false,
-          });
-        }
-        return out.sort((a, b) => b.date.getTime() - a.date.getTime());
-      } finally {
-        lock.release();
+      const boxes = opts.folder === 'inbox' ? [] : await client.list();
+      const path = resolveMailboxPath(boxes, opts.folder);
+
+      // No mailbox for this section. For `starred` fall back to the flagged messages in INBOX
+      // (starring IS just \Flagged on most servers); anything else genuinely has no content.
+      if (!path) {
+        if (opts.folder !== 'starred') return [];
+        return this.listRange(client, 'INBOX', opts.limit, { flagged: true });
       }
+      return this.listRange(client, path, opts.limit);
     });
   }
 
-  async fetchMessage(account: ExternalMailAccount, uid: number): Promise<ExternalMessage | null> {
+  /** Newest-first envelope rows from one mailbox — the last `limit` messages, or a search subset. */
+  private async listRange(
+    client: ImapFlow,
+    path: string,
+    limit: number,
+    search?: { flagged: boolean },
+  ): Promise<ExternalMessageSummary[]> {
+    const lock = await client.getMailboxLock(path);
+    try {
+      const mailbox = client.mailbox;
+      const total = mailbox && typeof mailbox === 'object' ? mailbox.exists : 0;
+      if (!total) return [];
+
+      let range: string;
+      if (search) {
+        const uids = (await client.search(search, { uid: true })) || [];
+        if (uids.length === 0) return [];
+        range = uids.slice(-limit).join(',');
+      } else {
+        range = `${Math.max(1, total - limit + 1)}:*`;
+      }
+
+      const out: ExternalMessageSummary[] = [];
+      for await (const msg of client.fetch(
+        range,
+        { uid: true, envelope: true, flags: true, internalDate: true },
+        search ? { uid: true } : {},
+      )) {
+        out.push({
+          uid: msg.uid,
+          subject: msg.envelope?.subject || '(no subject)',
+          from: toAddress(msg.envelope?.from?.[0]),
+          to: (msg.envelope?.to ?? []).map((a) => toAddress(a)),
+          date: toDate(msg.envelope?.date, msg.internalDate),
+          seen: msg.flags?.has('\\Seen') ?? false,
+        });
+      }
+      return out.sort((a, b) => b.date.getTime() - a.date.getTime());
+    } finally {
+      lock.release();
+    }
+  }
+
+  async fetchMessage(
+    account: ExternalMailAccount,
+    folder: ExternalFolder,
+    uid: number,
+  ): Promise<ExternalMessage | null> {
     return this.withImap(account, async (client) => {
-      const lock = await client.getMailboxLock('INBOX');
+      // Starred falls back to INBOX (its rows come from the flagged search there).
+      const boxes = folder === 'inbox' ? [] : await client.list();
+      const path = resolveMailboxPath(boxes, folder) ?? (folder === 'starred' ? 'INBOX' : null);
+      if (!path) return null;
+      const lock = await client.getMailboxLock(path);
       try {
         const msg = await client.fetchOne(
           String(uid),

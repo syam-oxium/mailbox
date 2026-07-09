@@ -2,6 +2,11 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Avatar, AvatarFallback, Badge, cn } from '@email-platform/ui';
 import { AlertCircle, Settings } from 'lucide-react';
+import {
+  EXTERNAL_FOLDERS,
+  isExternalFolder,
+  type ExternalFolder,
+} from '@email-platform/external-mailbox';
 import { platform } from '@app/lib/platform';
 import { avatarClass, formatFullTime, formatListTime, initials } from '@app/lib/ui-helpers';
 import { SafeHtml } from '@app/components/safe-html';
@@ -32,7 +37,7 @@ export default async function ExternalAccountPage({
   searchParams,
 }: {
   params: { id: string };
-  searchParams: { m?: string };
+  searchParams: { m?: string; f?: string };
 }) {
   const owner = platform.owner;
   const account = await platform.externalMail
@@ -40,19 +45,30 @@ export default async function ExternalAccountPage({
     .catch(() => null);
   if (!account) notFound();
 
-  let messages: Awaited<ReturnType<typeof platform.externalMail.listInbox>> = [];
+  const folder: ExternalFolder =
+    searchParams.f && isExternalFolder(searchParams.f) ? searchParams.f : 'inbox';
+  const folderLabel = EXTERNAL_FOLDERS.find((f) => f.key === folder)?.label ?? 'Inbox';
+  // Sent/Drafts rows lead with the recipient — the sender is always the user themselves there.
+  const showRecipient = folder === 'sent' || folder === 'drafts';
+  const folderQuery = folder === 'inbox' ? '' : `f=${folder}&`;
+
+  let messages: Awaited<ReturnType<typeof platform.externalMail.listFolder>> = [];
   let loadError: string | null = null;
   try {
-    messages = await platform.externalMail.listInbox({ ownerEmail: owner, id: account.id });
+    messages = await platform.externalMail.listFolder({
+      ownerEmail: owner,
+      id: account.id,
+      folder,
+    });
   } catch (e) {
-    loadError = e instanceof Error ? e.message : 'Could not load this inbox.';
+    loadError = e instanceof Error ? e.message : 'Could not load this folder.';
   }
 
   const uid = searchParams.m ? Number.parseInt(searchParams.m, 10) : null;
   const open =
     uid !== null && !loadError && Number.isInteger(uid)
       ? await platform.externalMail
-          .readMessage({ ownerEmail: owner, id: account.id, uid })
+          .readMessage({ ownerEmail: owner, id: account.id, folder, uid })
           .catch(() => null)
       : null;
 
@@ -64,7 +80,10 @@ export default async function ExternalAccountPage({
           aria-hidden="true"
         />
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-sm font-semibold">{account.displayName}</h1>
+          <h1 className="truncate text-sm font-semibold">
+            {account.displayName}
+            <span className="font-normal text-muted-foreground"> · {folderLabel}</span>
+          </h1>
           <p className="truncate text-xs text-muted-foreground">
             {account.accountEmail} · {account.providerLabel} · live via IMAP
           </p>
@@ -96,15 +115,23 @@ export default async function ExternalAccountPage({
             )}
           >
             {messages.length === 0 ? (
-              <p className="p-6 text-center text-sm text-muted-foreground">This inbox is empty.</p>
+              <p className="p-6 text-center text-sm text-muted-foreground">
+                Nothing in {folderLabel}.
+              </p>
             ) : (
               <ul>
                 {messages.map((m) => {
                   const active = uid === m.uid;
+                  // Sent/Drafts: lead with who it's addressed to; everywhere else, the sender.
+                  const principal =
+                    showRecipient && m.to?.[0]
+                      ? `To ${m.to.map(addressLabel).join(', ')}`
+                      : addressLabel(m.from);
+                  const avatarSeed = showRecipient && m.to?.[0] ? m.to[0].address : m.from.address;
                   return (
                     <li key={m.uid}>
                       <Link
-                        href={`/mail/accounts/${account.id}?m=${m.uid}`}
+                        href={`/mail/accounts/${account.id}?${folderQuery}m=${m.uid}`}
                         aria-current={active ? 'page' : undefined}
                         className={cn(
                           'flex gap-3 border-b border-border px-4 py-3 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
@@ -113,9 +140,9 @@ export default async function ExternalAccountPage({
                       >
                         <Avatar className="mt-0.5 size-8 shrink-0">
                           <AvatarFallback
-                            className={cn('text-xs font-semibold', avatarClass(m.from.address))}
+                            className={cn('text-xs font-semibold', avatarClass(avatarSeed))}
                           >
-                            {initials(addressLabel(m.from))}
+                            {initials(principal.replace(/^To /, ''))}
                           </AvatarFallback>
                         </Avatar>
                         <span className="min-w-0 flex-1">
@@ -126,7 +153,7 @@ export default async function ExternalAccountPage({
                                 m.seen ? 'text-muted-foreground' : 'font-semibold',
                               )}
                             >
-                              {addressLabel(m.from)}
+                              {principal}
                             </span>
                             <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                               {formatListTime(m.date.toISOString())}
@@ -153,7 +180,11 @@ export default async function ExternalAccountPage({
             {open ? (
               <article className="mx-auto max-w-3xl space-y-4 p-4 md:p-6">
                 <Link
-                  href={`/mail/accounts/${account.id}`}
+                  href={
+                    folder === 'inbox'
+                      ? `/mail/accounts/${account.id}`
+                      : `/mail/accounts/${account.id}?f=${folder}`
+                  }
                   className="text-xs font-medium text-muted-foreground hover:text-foreground md:hidden"
                 >
                   ← Back to list
