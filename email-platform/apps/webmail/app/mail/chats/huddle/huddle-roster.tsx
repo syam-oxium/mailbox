@@ -178,7 +178,10 @@ export function HuddleRosterButton({
                   {candidates.map((u) => {
                     const state = ringStates[u.email];
                     return (
-                      <li key={u.email} className="flex items-center gap-2.5 rounded-lg px-1.5 py-1">
+                      <li
+                        key={u.email}
+                        className="flex items-center gap-2.5 rounded-lg px-1.5 py-1"
+                      >
                         <Avatar className="size-7 shrink-0">
                           <AvatarFallback
                             className={cn('text-[10px] font-semibold', avatarClass(u.email))}

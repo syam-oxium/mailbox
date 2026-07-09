@@ -4,11 +4,7 @@
     {
       "name": "webmail",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": [
-        "--dir",
-        "email-platform/apps/webmail",
-        "dev"
-      ],
+      "runtimeArgs": ["--dir", "email-platform/apps/webmail", "dev"],
       "port": 3000
     },
     {
@@ -55,11 +51,7 @@
     {
       "name": "admin",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": [
-        "--dir",
-        "email-platform/apps/admin-console",
-        "dev"
-      ],
+      "runtimeArgs": ["--dir", "email-platform/apps/admin-console", "dev"],
       "port": 3001
     },
     {

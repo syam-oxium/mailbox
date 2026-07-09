@@ -41,7 +41,11 @@ const checkbox =
  * rich-text body, associated from-addresses). All persistence flows through server actions, which
  * sanitize the HTML and revalidate the settings page.
  */
-export function SignatureManager({ signatures, defaultSignatureId, companySignatureHtml = '' }: Props) {
+export function SignatureManager({
+  signatures,
+  defaultSignatureId,
+  companySignatureHtml = '',
+}: Props) {
   // `null` = the create form is closed; a string id (or '') = editing that signature ('' = new).
   const [editing, setEditing] = useState<SignatureView | 'new' | null>(null);
 
