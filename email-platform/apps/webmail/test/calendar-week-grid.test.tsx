@@ -234,6 +234,8 @@ describe('CalendarView', () => {
         todayIso="2026-07-07"
         occurrences={occurrences}
         calendars={CALENDARS}
+        connections={[]}
+        providers={[]}
       />,
     );
   }

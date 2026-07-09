@@ -22,6 +22,15 @@ import { TimeZonePicker } from './timezone-picker';
 const HOUR_HEIGHT = 48;
 const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+/** Event block colour by calendar token — the primary calendar plus the overlay palette. */
+const EVENT_COLOR: Record<string, string> = {
+  primary: 'border-primary/30 bg-primary/15 hover:bg-primary/25',
+  highlight: 'border-highlight/40 bg-highlight/25 hover:bg-highlight/40',
+  success: 'border-success/30 bg-success/15 hover:bg-success/25',
+  warning: 'border-warning/30 bg-warning/20 hover:bg-warning/30',
+  destructive: 'border-destructive/30 bg-destructive/15 hover:bg-destructive/25',
+};
+
 interface WeekGridProps {
   weekStart: Date;
   today: Date;
@@ -289,26 +298,49 @@ export function WeekGrid({
                   );
                 })}
 
-                {/* Positioned event blocks. */}
-                {timed.map(({ occ, top, height }) => (
-                  <button
-                    key={occ.key}
-                    type="button"
-                    onClick={() => onSelectEvent(occ)}
-                    className={cn(
-                      'absolute inset-x-1 flex flex-col overflow-hidden rounded-md border border-primary/30 bg-primary/15 px-1.5 py-0.5 text-left text-[11px] leading-tight text-foreground shadow-soft transition-colors hover:bg-primary/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                      selectedEventId === occ.event.id && 'ring-2 ring-ring',
-                    )}
-                    style={{ top, height }}
-                  >
-                    <span className="truncate font-medium">{occ.event.title}</span>
-                    {height > 28 && (
-                      <span className="truncate text-[10px] text-muted-foreground">
-                        {formatRange(occ)}
-                      </span>
-                    )}
-                  </button>
-                ))}
+                {/* Positioned event blocks. Read-only overlay events (from a connected external
+                    calendar) render as a non-interactive block in the connection's colour. */}
+                {timed.map(({ occ, top, height }) => {
+                  const colorClass =
+                    EVENT_COLOR[occ.event.color ?? 'primary'] ?? EVENT_COLOR.primary;
+                  const base =
+                    'absolute inset-x-1 flex flex-col overflow-hidden rounded-md border px-1.5 py-0.5 text-left text-[11px] leading-tight text-foreground shadow-soft transition-colors';
+                  const body = (
+                    <>
+                      <span className="truncate font-medium">{occ.event.title}</span>
+                      {height > 28 && (
+                        <span className="truncate text-[10px] text-muted-foreground">
+                          {formatRange(occ)}
+                        </span>
+                      )}
+                    </>
+                  );
+                  return occ.event.readOnly ? (
+                    <div
+                      key={occ.key}
+                      className={cn(base, colorClass, 'cursor-default opacity-90')}
+                      style={{ top, height }}
+                      title="From a connected calendar"
+                    >
+                      {body}
+                    </div>
+                  ) : (
+                    <button
+                      key={occ.key}
+                      type="button"
+                      onClick={() => onSelectEvent(occ)}
+                      className={cn(
+                        base,
+                        colorClass,
+                        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        selectedEventId === occ.event.id && 'ring-2 ring-ring',
+                      )}
+                      style={{ top, height }}
+                    >
+                      {body}
+                    </button>
+                  );
+                })}
 
                 {/* Current-time indicator on today's column. */}
                 {showNowLine && dayIndex === todayIndex && (

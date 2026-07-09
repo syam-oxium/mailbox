@@ -3,11 +3,18 @@
 import { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { CalendarPlus } from 'lucide-react';
-import type { CalendarVM, EventVM, OccurrenceVM } from './calendar-types';
+import type {
+  CalendarConnectionVM,
+  CalendarVM,
+  EventVM,
+  OccurrenceVM,
+  ProviderStatusVM,
+} from './calendar-types';
 import { addDays, browserTimeZone, parseDateParam, startOfWeek, toDateParam } from './date-utils';
 import { CalendarHeader } from './calendar-header';
 import { MiniMonth } from './mini-month';
 import { CalendarList } from './calendar-list';
+import { CalendarConnections } from './calendar-connections';
 import { WeekGrid } from './week-grid';
 import { EventEditor } from './event-editor';
 import { createEvent, deleteEvent, sendInvite, updateEvent } from './actions';
@@ -21,6 +28,10 @@ interface CalendarViewProps {
   todayIso: string;
   occurrences: OccurrenceVM[];
   calendars: CalendarVM[];
+  /** Connected external calendars (Google / Outlook), shown in the left rail. */
+  connections: CalendarConnectionVM[];
+  /** Providers this deployment offers and whether each is credential-configured. */
+  providers: ProviderStatusVM[];
 }
 
 /** Default length of an event created by clicking an empty slot. */
@@ -47,6 +58,8 @@ export function CalendarView({
   todayIso,
   occurrences,
   calendars,
+  connections,
+  providers,
 }: CalendarViewProps) {
   const router = useRouter();
   const [, startTransition] = useTransition();
@@ -59,9 +72,10 @@ export function CalendarView({
 
   const [view, setView] = useState<ViewMode>('week');
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
-  const [visibleCalendarIds, setVisibleCalendarIds] = useState<string[]>(() =>
-    calendars.map((c) => c.id),
-  );
+  const [visibleCalendarIds, setVisibleCalendarIds] = useState<string[]>(() => [
+    ...calendars.map((c) => c.id),
+    ...connections.map((c) => c.calendarId),
+  ]);
   const [timeZones, setTimeZones] = useState<string[]>(() => [browserTimeZone()]);
 
   const visibleOccurrences = useMemo(
@@ -162,6 +176,12 @@ export function CalendarView({
           visibleIds={visibleCalendarIds}
           onToggle={toggleCalendar}
         />
+        <CalendarConnections
+          connections={connections}
+          providers={providers}
+          visibleIds={visibleCalendarIds}
+          onToggle={toggleCalendar}
+        />
       </aside>
 
       {/* CENTER: header + week grid (or a soft placeholder for Day/Month). */}
@@ -181,7 +201,10 @@ export function CalendarView({
             occurrences={visibleOccurrences}
             selectedEventId={selectedEventId}
             timeZones={timeZones}
-            onSelectEvent={(occ) => setSelectedEventId(occ.event.id)}
+            onSelectEvent={(occ) => {
+              // External overlay events are read-only — clicking one does not open the editor.
+              if (!occ.event.readOnly) setSelectedEventId(occ.event.id);
+            }}
             onCreateAt={onCreateAt}
             onAddTimeZone={addTimeZone}
             onRemoveTimeZone={removeTimeZone}

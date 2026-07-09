@@ -52,6 +52,10 @@ export interface EventVM {
   calendarId: string;
   /** The organizer's address — its participant row is labelled and cannot be removed. */
   organizer?: string;
+  /** Read-only overlay event from a connected external calendar — not editable/selectable. */
+  readOnly?: boolean;
+  /** UI colour token for the grid block (defaults to the primary calendar colour). */
+  color?: string;
 }
 
 export interface EventEditorProps {

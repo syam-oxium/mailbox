@@ -39,7 +39,11 @@ export interface CalendarConnector {
     redirectUri: string;
   }): Promise<{ tokens: OAuthTokens; accountEmail: string }>;
   /** Pull events in `[from, to)` for a connected account (read-only). */
-  listEvents(input: { tokens: OAuthTokens; from: Date; to: Date }): Promise<ExternalCalendarEvent[]>;
+  listEvents(input: {
+    tokens: OAuthTokens;
+    from: Date;
+    to: Date;
+  }): Promise<ExternalCalendarEvent[]>;
 }
 
 /** Thrown when a connector method is invoked but the deployment hasn't configured its credentials. */

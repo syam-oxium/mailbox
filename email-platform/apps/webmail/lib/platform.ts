@@ -33,8 +33,12 @@ import {
 } from '@email-platform/shared-mailbox';
 import {
   createCalendar,
+  createExternalCalendar,
   CalendarService,
+  ExternalCalendarService,
   FileCalendarRepo,
+  FileConnectionRepo,
+  connectorsFromEnv,
   serializeICalendar,
   type ImipPort,
 } from '@email-platform/calendar';
@@ -81,6 +85,7 @@ interface Shared {
   shared: SharedMailboxService;
   realtime: InProcessRealtime;
   calendar: CalendarService;
+  externalCalendar: ExternalCalendarService;
   contacts: ContactsService;
   directory: InMemoryDirectory;
   tasks: TasksService;
@@ -192,6 +197,13 @@ function buildShared(): Shared {
     imip: new MailboxImip(blobs),
     ...(calendarStoreDir ? { repo: new FileCalendarRepo(calendarStoreDir) } : {}),
   });
+  // External calendar connections (Google / Outlook). Connectors are built from env — unconfigured
+  // (and the UI shows a "set up credentials" state) until GOOGLE_/OUTLOOK_CALENDAR_CLIENT_ID+SECRET are
+  // set. Connections (with OAuth tokens) persist next to the calendar store when durable.
+  const ext = createExternalCalendar({
+    connectors: connectorsFromEnv(process.env),
+    ...(calendarStoreDir ? { repo: new FileConnectionRepo(calendarStoreDir) } : {}),
+  });
   const con = createContacts();
   // Durable per-user to-do list. Explicit TASKS_STORE_DIR wins; otherwise co-locate with the shared
   // identity data dir (<IDENTITY_STORE_DIR>/tasks). With neither set (demo/local) fall back to an
@@ -241,6 +253,7 @@ function buildShared(): Shared {
     shared: smb.service,
     realtime: smb.realtime,
     calendar: cal.service,
+    externalCalendar: ext.service,
     contacts: con.service,
     directory: con.directory,
     tasks: tsk.service,
@@ -305,6 +318,7 @@ interface Platform {
   shared: SharedMailboxService;
   realtime: InProcessRealtime;
   calendar: CalendarService;
+  externalCalendar: ExternalCalendarService;
   contacts: ContactsService;
   directory: InMemoryDirectory;
   tasks: TasksService;
@@ -327,6 +341,7 @@ export const platform: Platform = {
   shared: shared.shared,
   realtime: shared.realtime,
   calendar: shared.calendar,
+  externalCalendar: shared.externalCalendar,
   contacts: shared.contacts,
   directory: shared.directory,
   tasks: shared.tasks,

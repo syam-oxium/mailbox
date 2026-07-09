@@ -1,10 +1,54 @@
 import { platform, ensureSeeded } from '@app/lib/platform';
-import type { Occurrence } from '@email-platform/calendar';
+import type {
+  CalendarConnection,
+  ExternalCalendarEvent,
+  Occurrence,
+} from '@email-platform/calendar';
 import { CalendarView } from './calendar-view';
-import type { CalendarVM, EventVM, OccurrenceVM } from './calendar-types';
+import type {
+  CalendarConnectionVM,
+  CalendarVM,
+  EventVM,
+  OccurrenceVM,
+  ProviderStatusVM,
+} from './calendar-types';
 import { addDays, parseDateParam, startOfWeek, toDateParam } from './date-utils';
 
 export const dynamic = 'force-dynamic';
+
+/** A connected external calendar → its rail view-model (OAuth tokens are never included). */
+function toConnectionVM(c: CalendarConnection): CalendarConnectionVM {
+  return {
+    calendarId: `ext:${c.id}`,
+    connectionId: c.id,
+    provider: c.provider,
+    accountEmail: c.accountEmail,
+    displayName: c.displayName,
+    color: c.color,
+    status: c.status,
+    error: c.error,
+  };
+}
+
+/** A read-only external event → an OccurrenceVM tagged with its connection's calendar id + colour. */
+function toExternalOccurrenceVM(e: ExternalCalendarEvent, color: string): OccurrenceVM {
+  const calendarId = `ext:${e.connectionId}`;
+  const event: EventVM = {
+    id: `${calendarId}:${e.uid}`,
+    title: e.title,
+    start: e.start.toISOString(),
+    end: e.end.toISOString(),
+    allDay: e.allDay,
+    location: e.location,
+    rrule: null,
+    attendees: [],
+    reminderMinutes: [],
+    calendarId,
+    readOnly: true,
+    color,
+  };
+  return { key: `${event.id}-${event.start}`, start: event.start, end: event.end, event };
+}
 
 /** Flatten a service Occurrence into the serializable VM the client grid + editor consume. */
 function toOccurrenceVM(occ: Occurrence): OccurrenceVM {
@@ -54,12 +98,27 @@ export default async function CalendarPage({ searchParams }: { searchParams?: { 
     { id: platform.calendarId, name: platform.owner, color: 'primary' },
   ];
 
+  // External calendar connections (Google / Outlook) + their read-only overlay events for this week.
+  const connections = await platform.externalCalendar.listConnections(platform.owner);
+  const colorById = new Map(connections.map((c) => [c.id, c.color]));
+  const externalEvents = await platform.externalCalendar.overlayEvents({
+    ownerEmail: platform.owner,
+    from: weekStart,
+    to: weekEnd,
+  });
+  const externalOccurrences = externalEvents.map((e) =>
+    toExternalOccurrenceVM(e, colorById.get(e.connectionId) ?? 'highlight'),
+  );
+  const providers: ProviderStatusVM[] = platform.externalCalendar.providers();
+
   return (
     <CalendarView
       weekStartIso={toDateParam(weekStart)}
       todayIso={toDateParam(now)}
-      occurrences={occurrences.map(toOccurrenceVM)}
+      occurrences={[...occurrences.map(toOccurrenceVM), ...externalOccurrences]}
       calendars={calendars}
+      connections={connections.map(toConnectionVM)}
+      providers={providers}
     />
   );
 }

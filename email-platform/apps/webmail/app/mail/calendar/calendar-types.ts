@@ -23,3 +23,25 @@ export interface CalendarVM {
   name: string;
   color: string;
 }
+
+export type CalendarProviderVM = 'google' | 'outlook';
+
+/** A connected external calendar (Google / Outlook) as shown in the left rail. No tokens cross here. */
+export interface CalendarConnectionVM {
+  /** The overlay calendar id used for grid filtering: `ext:<connectionId>`. */
+  calendarId: string;
+  connectionId: string;
+  provider: CalendarProviderVM;
+  accountEmail: string;
+  displayName: string;
+  color: string;
+  status: 'connected' | 'error';
+  error?: string;
+}
+
+/** Whether a provider is available on this deployment and has credentials configured. */
+export interface ProviderStatusVM {
+  provider: CalendarProviderVM;
+  label: string;
+  configured: boolean;
+}
