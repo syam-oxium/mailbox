@@ -42,12 +42,14 @@ jobs:
       # The box's .env is the single production config (never rsynced — see hazard above). App
       # credentials that belong in it are kept as repo secrets and upserted here on every deploy, so
       # rotating one is just `gh secret set` + re-run. Empty/unset secrets are skipped, never written.
-      - name: Ensure external-mail OAuth credentials in the box .env (from repo secrets)
+      - name: Ensure external-mail + calendar OAuth credentials in the box .env (from repo secrets)
         env:
           GOOGLE_MAIL_CLIENT_ID: ${{ secrets.GOOGLE_MAIL_CLIENT_ID }}
           GOOGLE_MAIL_CLIENT_SECRET: ${{ secrets.GOOGLE_MAIL_CLIENT_SECRET }}
           OUTLOOK_MAIL_CLIENT_ID: ${{ secrets.OUTLOOK_MAIL_CLIENT_ID }}
           OUTLOOK_MAIL_CLIENT_SECRET: ${{ secrets.OUTLOOK_MAIL_CLIENT_SECRET }}
+          GOOGLE_CALENDAR_CLIENT_ID: ${{ secrets.GOOGLE_CALENDAR_CLIENT_ID }}
+          GOOGLE_CALENDAR_CLIENT_SECRET: ${{ secrets.GOOGLE_CALENDAR_CLIENT_SECRET }}
         run: |
           set -euo pipefail
           ENV_FILE=/opt/email-platform/deploy/compose/.env
@@ -69,6 +71,8 @@ jobs:
           upsert GOOGLE_MAIL_CLIENT_SECRET "$GOOGLE_MAIL_CLIENT_SECRET"
           upsert OUTLOOK_MAIL_CLIENT_ID "$OUTLOOK_MAIL_CLIENT_ID"
           upsert OUTLOOK_MAIL_CLIENT_SECRET "$OUTLOOK_MAIL_CLIENT_SECRET"
+          upsert GOOGLE_CALENDAR_CLIENT_ID "$GOOGLE_CALENDAR_CLIENT_ID"
+          upsert GOOGLE_CALENDAR_CLIENT_SECRET "$GOOGLE_CALENDAR_CLIENT_SECRET"
 
       - name: Rebuild + roll the compose stack forward
         run: |
