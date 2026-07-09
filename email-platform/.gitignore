@@ -11,4 +11,4 @@ coverage/
 playwright-report/
 test-results/
 # Alternate Next build dir (NEXT_DIST_DIR, e.g. a second local dev server)
-.next-alt/
+.next-*/
