@@ -39,7 +39,7 @@ import { useCollapseQuotes } from '@app/lib/use-collapse-quotes';
 import { InlineReply } from '@app/components/inline-reply';
 import { MessageAttachments } from '@app/components/message-attachments';
 import type { MessageAttachmentView } from '@app/lib/attachment-view';
-import { displayName, initials, avatarClass, stripHtml } from '@app/lib/ui-helpers';
+import { displayName, initials, avatarClass, stripHtml, TIME_LOCALE } from '@app/lib/ui-helpers';
 
 type ReplyState = { mode: 'reply' | 'forward'; message: ThreadViewMessage };
 
@@ -281,8 +281,8 @@ export function ThreadView({
                 >
                   <span>{o.label}</span>
                   <span className="text-xs text-muted-foreground">
-                    {o.at.toLocaleDateString(undefined, { weekday: 'short' })}{' '}
-                    {o.at.toLocaleTimeString(undefined, { hour: 'numeric' })}
+                    {o.at.toLocaleDateString(TIME_LOCALE, { weekday: 'short' })}{' '}
+                    {o.at.toLocaleTimeString(TIME_LOCALE, { hour: 'numeric', hour12: true })}
                   </span>
                 </DropdownMenuItem>
               ))}

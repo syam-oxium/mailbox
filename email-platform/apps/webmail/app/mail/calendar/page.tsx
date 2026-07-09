@@ -2,15 +2,16 @@ import { Badge } from '@email-platform/ui';
 import { CalendarClock, MapPin, Repeat, Users } from 'lucide-react';
 import { platform, ensureSeeded } from '@app/lib/platform';
 import { PageShell } from '@app/components/page-shell';
+import { TIME_LOCALE } from '@app/lib/ui-helpers';
 
 export const dynamic = 'force-dynamic';
 
 function formatDay(d: Date): string {
-  return d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+  return d.toLocaleDateString(TIME_LOCALE, { weekday: 'long', month: 'long', day: 'numeric' });
 }
 
 function formatTime(d: Date): string {
-  return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return d.toLocaleTimeString(TIME_LOCALE, { hour: 'numeric', minute: '2-digit', hour12: true });
 }
 
 export default async function CalendarPage() {
