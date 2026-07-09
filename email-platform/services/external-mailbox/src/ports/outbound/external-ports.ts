@@ -1,7 +1,9 @@
 import type {
   ExternalMailAccount,
+  ExternalMailProvider,
   ExternalMessage,
   ExternalMessageSummary,
+  OAuthTokens,
   OutgoingExternalMail,
 } from '../../domain/external-account';
 
@@ -27,6 +29,36 @@ export interface ExternalMailConnector {
   fetchMessage(account: ExternalMailAccount, uid: number): Promise<ExternalMessage | null>;
   /** Send a message through the account's SMTP server, from the account's own address. */
   send(account: ExternalMailAccount, mail: OutgoingExternalMail): Promise<void>;
+}
+
+/**
+ * A provider-specific OAuth adapter for the "sign in with Google/Microsoft" connect flow — the user
+ * is redirected to the provider's own login/consent page and never types a password here.
+ * `isConfigured()` gates the whole flow on the deployment having supplied client credentials, so the
+ * UI can show a clear "set up credentials" state instead of dead buttons. Adapters throw
+ * {@link ConnectorNotConfiguredError} if called while unconfigured.
+ */
+export interface MailOAuthConnector {
+  readonly provider: ExternalMailProvider;
+  /** True when this deployment has the client id/secret this provider needs. */
+  isConfigured(): boolean;
+  /** The provider's OAuth consent URL to redirect the user to. */
+  authorizeUrl(input: { state: string; redirectUri: string }): string;
+  /** Exchange an authorization `code` for tokens plus the connected account's email address. */
+  exchangeCode(input: {
+    code: string;
+    redirectUri: string;
+  }): Promise<{ tokens: OAuthTokens; accountEmail: string }>;
+  /** Trade the refresh token for a fresh access token (access tokens last ~1 hour). */
+  refresh(tokens: OAuthTokens): Promise<OAuthTokens>;
+}
+
+/** Thrown when a connector method is invoked but the deployment hasn't configured its credentials. */
+export class ConnectorNotConfiguredError extends Error {
+  constructor(readonly provider: ExternalMailProvider) {
+    super(`${provider} mail connector is not configured`);
+    this.name = 'ConnectorNotConfiguredError';
+  }
 }
 
 export interface Clock {

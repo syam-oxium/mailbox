@@ -211,7 +211,9 @@ function buildShared(): Shared {
     ...(calendarStoreDir ? { repo: new FileConnectionRepo(calendarStoreDir) } : {}),
   });
   // External email accounts (SYS-EXT-001): other addresses the user owns, read/sent live over
-  // IMAP/SMTP. The store file holds mail passwords, so it lives next to the identity data (0600).
+  // IMAP/SMTP. Gmail/Outlook connect via "sign in with…" OAuth (XOAUTH2) — the connectors default
+  // from env and stay disabled until GOOGLE_MAIL_/OUTLOOK_MAIL_CLIENT_ID+SECRET are set. The store
+  // file holds mail passwords/tokens, so it lives next to the identity data (0600).
   const externalMailStoreDir =
     process.env.EXTERNAL_MAIL_STORE_DIR?.trim() ||
     (identityDir ? `${identityDir}/external-mail` : undefined);

@@ -11,6 +11,8 @@ export interface ExternalAccountVM {
   id: string;
   provider: ExternalMailProviderVM;
   providerLabel: string;
+  /** `oauth` accounts reconnect via the provider's sign-in page; `password` accounts re-enter one. */
+  authMethod: 'oauth' | 'password';
   accountEmail: string;
   displayName: string;
   color: string;
@@ -18,7 +20,7 @@ export interface ExternalAccountVM {
   error?: string;
 }
 
-/** Provider choice metadata for the "Add account" form. */
+/** Provider choice metadata for the manual (password) "Add account" form. */
 export interface ExternalProviderOptionVM {
   provider: ExternalMailProviderVM;
   label: string;
@@ -26,4 +28,11 @@ export interface ExternalProviderOptionVM {
   passwordHint?: string;
   /** True when the user must supply IMAP/SMTP servers themselves. */
   needsServers: boolean;
+}
+
+/** A "sign in with…" provider button (Gmail/Outlook) and whether this deployment configured it. */
+export interface ExternalOAuthProviderVM {
+  provider: ExternalMailProviderVM;
+  label: string;
+  configured: boolean;
 }

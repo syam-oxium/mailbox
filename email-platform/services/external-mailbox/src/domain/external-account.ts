@@ -20,11 +20,23 @@ export interface MailServerSettings {
   secure: boolean;
 }
 
-/** IMAP/SMTP login material. Held server-side only — never sent to the browser. */
-export interface MailCredentials {
-  user: string;
-  pass: string;
+/** OAuth material for a connected account. Held server-side only — never sent to the browser. */
+export interface OAuthTokens {
+  accessToken: string;
+  refreshToken?: string;
+  /** Epoch ms at which `accessToken` expires, when the provider tells us. */
+  expiresAt?: number;
+  scope?: string;
 }
+
+/**
+ * IMAP/SMTP login material. Held server-side only — never sent to the browser.
+ * Password accounts log in with an app password; OAuth accounts (Gmail/Outlook "sign in with…")
+ * log in with XOAUTH2 using tokens granted on the provider's own consent screen.
+ */
+export type MailCredentials =
+  | { method: 'password'; user: string; pass: string }
+  | { method: 'oauth'; user: string; tokens: OAuthTokens };
 
 /**
  * A linked external email account. `id` is ours; `ownerEmail` is the webmail user who linked it;
@@ -52,6 +64,8 @@ export interface ExternalAccountView {
   id: string;
   provider: ExternalMailProvider;
   providerLabel: string;
+  /** How the account signs in — lets the UI offer "Reconnect" (oauth) vs. re-enter password. */
+  authMethod: MailAuthMethod;
   accountEmail: string;
   displayName: string;
   color: string;
@@ -65,6 +79,7 @@ export function toAccountView(account: ExternalMailAccount): ExternalAccountView
     id: account.id,
     provider: account.provider,
     providerLabel: providerLabel(account.provider),
+    authMethod: account.credentials.method,
     accountEmail: account.accountEmail,
     displayName: account.displayName,
     color: account.color,
@@ -76,10 +91,15 @@ export function toAccountView(account: ExternalMailAccount): ExternalAccountView
 /** Colours cycled through as accounts are added, so each account is visually distinct in the UI. */
 export const ACCOUNT_COLORS = ['highlight', 'success', 'warning', 'destructive'] as const;
 
+/** How a provider's accounts sign in: a redirect to the provider's own login (OAuth) or a password form. */
+export type MailAuthMethod = 'oauth' | 'password';
+
 /** Preset server settings for the providers we know; `custom` supplies its own. */
 export interface ProviderPreset {
   provider: ExternalMailProvider;
   label: string;
+  /** `oauth` presets connect via the provider's sign-in page; `password` presets use the form. */
+  authMethod: MailAuthMethod;
   imap?: MailServerSettings;
   smtp?: MailServerSettings;
   /** Shown next to the password field — most big providers need an app password, not the real one. */
@@ -90,21 +110,21 @@ export const PROVIDER_PRESETS: Record<ExternalMailProvider, ProviderPreset> = {
   gmail: {
     provider: 'gmail',
     label: 'Gmail',
+    authMethod: 'oauth',
     imap: { host: 'imap.gmail.com', port: 993, secure: true },
     smtp: { host: 'smtp.gmail.com', port: 465, secure: true },
-    passwordHint:
-      'Use a Google App Password (Google Account → Security → 2-Step Verification → App passwords).',
   },
   outlook: {
     provider: 'outlook',
     label: 'Outlook / Hotmail',
+    authMethod: 'oauth',
     imap: { host: 'outlook.office365.com', port: 993, secure: true },
     smtp: { host: 'smtp.office365.com', port: 587, secure: false },
-    passwordHint: 'Use an app password from your Microsoft account security settings.',
   },
   yahoo: {
     provider: 'yahoo',
     label: 'Yahoo Mail',
+    authMethod: 'password',
     imap: { host: 'imap.mail.yahoo.com', port: 993, secure: true },
     smtp: { host: 'smtp.mail.yahoo.com', port: 465, secure: true },
     passwordHint: 'Generate an app password under Yahoo Account Security.',
@@ -112,6 +132,7 @@ export const PROVIDER_PRESETS: Record<ExternalMailProvider, ProviderPreset> = {
   icloud: {
     provider: 'icloud',
     label: 'iCloud Mail',
+    authMethod: 'password',
     imap: { host: 'imap.mail.me.com', port: 993, secure: true },
     smtp: { host: 'smtp.mail.me.com', port: 587, secure: false },
     passwordHint: 'Create an app-specific password at appleid.apple.com.',
@@ -119,6 +140,7 @@ export const PROVIDER_PRESETS: Record<ExternalMailProvider, ProviderPreset> = {
   custom: {
     provider: 'custom',
     label: 'Other (IMAP/SMTP)',
+    authMethod: 'password',
     passwordHint: 'Your mailbox password, or an app password if your provider requires one.',
   },
 };

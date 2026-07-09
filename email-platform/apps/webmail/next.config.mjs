@@ -10,6 +10,9 @@ const nextConfig = {
   // Self-contained server bundle for the Docker image (`node server.js`, no pnpm install at runtime).
   output: 'standalone',
   outputFileTracingRoot: repoRoot,
+  // Overridable build dir so a second local dev server (or a dev server next to a build) doesn't
+  // corrupt the default .next of the one already running. E.g. NEXT_DIST_DIR=.next-alt next dev.
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   transpilePackages: [
     '@email-platform/ui',
     '@email-platform/contracts',
@@ -25,6 +28,7 @@ const nextConfig = {
     '@email-platform/huddle',
     '@email-platform/contacts',
     '@email-platform/tasks',
+    '@email-platform/external-mailbox',
   ],
   eslint: { ignoreDuringBuilds: true },
   typescript: { ignoreBuildErrors: false },

@@ -97,6 +97,12 @@ services:
       # the host network and advertises HUDDLE_EXTERNAL_IP, so the browser reaches turn: at that public IP.
       HUDDLE_TURN_HOST: ${HUDDLE_EXTERNAL_IP:?set the VPS public IP in .env}
       TURN_SECRET: ${TURN_SECRET:?set in .env}
+      # External email accounts (SYS-EXT-001) — "Sign in with Google/Microsoft" OAuth apps. Optional:
+      # with these unset the buttons render disabled and only manual IMAP/SMTP connect is offered.
+      GOOGLE_MAIL_CLIENT_ID: ${GOOGLE_MAIL_CLIENT_ID:-}
+      GOOGLE_MAIL_CLIENT_SECRET: ${GOOGLE_MAIL_CLIENT_SECRET:-}
+      OUTLOOK_MAIL_CLIENT_ID: ${OUTLOOK_MAIL_CLIENT_ID:-}
+      OUTLOOK_MAIL_CLIENT_SECRET: ${OUTLOOK_MAIL_CLIENT_SECRET:-}
     volumes:
       - appdata:/data
     expose:

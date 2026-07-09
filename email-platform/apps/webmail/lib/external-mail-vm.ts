@@ -1,5 +1,13 @@
-import type { ExternalAccountView, ProviderPreset } from '@email-platform/external-mailbox';
-import type { ExternalAccountVM, ExternalProviderOptionVM } from './external-mail-types';
+import type {
+  ExternalAccountView,
+  OAuthProviderStatus,
+  ProviderPreset,
+} from '@email-platform/external-mailbox';
+import type {
+  ExternalAccountVM,
+  ExternalOAuthProviderVM,
+  ExternalProviderOptionVM,
+} from './external-mail-types';
 
 /**
  * Server-side mappers from external-mailbox service views to the client-safe VMs. Import this only
@@ -12,6 +20,7 @@ export function toExternalAccountVM(a: ExternalAccountView): ExternalAccountVM {
     id: a.id,
     provider: a.provider,
     providerLabel: a.providerLabel,
+    authMethod: a.authMethod,
     accountEmail: a.accountEmail,
     displayName: a.displayName,
     color: a.color,
@@ -27,4 +36,8 @@ export function toExternalProviderOptionVM(p: ProviderPreset): ExternalProviderO
     ...(p.passwordHint !== undefined ? { passwordHint: p.passwordHint } : {}),
     needsServers: !p.imap || !p.smtp,
   };
+}
+
+export function toExternalOAuthProviderVM(p: OAuthProviderStatus): ExternalOAuthProviderVM {
+  return { provider: p.provider, label: p.label, configured: p.configured };
 }

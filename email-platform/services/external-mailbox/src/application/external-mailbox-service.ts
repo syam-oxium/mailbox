@@ -9,6 +9,7 @@ import type {
   ExternalAccountRepo,
   ExternalMailConnector,
   IdGenerator,
+  MailOAuthConnector,
 } from '../ports/outbound/external-ports';
 import {
   ACCOUNT_COLORS,
@@ -28,9 +29,21 @@ import {
 export interface ExternalMailboxDeps {
   repo: ExternalAccountRepo;
   connector: ExternalMailConnector;
+  /** OAuth adapters for "sign in with…" providers (Gmail/Outlook). */
+  oauth: MailOAuthConnector[];
   ids: IdGenerator;
   clock: Clock;
 }
+
+/** Whether an OAuth provider is available and set up, for rendering the connect buttons. */
+export interface OAuthProviderStatus {
+  provider: ExternalMailProvider;
+  label: string;
+  configured: boolean;
+}
+
+/** Refresh an OAuth access token this long before its stated expiry, to absorb clock skew. */
+const TOKEN_REFRESH_MARGIN_MS = 2 * 60 * 1000;
 
 export interface AddAccountInput {
   ownerEmail: string;
@@ -76,11 +89,91 @@ export class ExternalMailboxService {
     return Object.values(PROVIDER_PRESETS);
   }
 
+  /** The "sign in with…" providers and whether each has client credentials configured. */
+  oauthProviders(): OAuthProviderStatus[] {
+    return this.deps.oauth.map((c) => ({
+      provider: c.provider,
+      label: providerLabel(c.provider),
+      configured: c.isConfigured(),
+    }));
+  }
+
+  isOAuthConfigured(provider: ExternalMailProvider): boolean {
+    return this.oauthConnector(provider).isConfigured();
+  }
+
+  /** Begin an OAuth connect — the provider consent URL to redirect to. Throws if unconfigured. */
+  beginConnect(input: { provider: ExternalMailProvider; state: string; redirectUri: string }): string {
+    return this.oauthConnector(input.provider).authorizeUrl({
+      state: input.state,
+      redirectUri: input.redirectUri,
+    });
+  }
+
   /**
-   * Link a new account: validate, prove the credentials work against the real servers, then persist.
-   * Nothing is stored when verification fails, so the list never contains dead accounts.
+   * Finish an OAuth connect: exchange the code for tokens, prove IMAP/SMTP access actually works
+   * (a tenant can have IMAP disabled even after consent), then persist. Reconnecting an address
+   * that's already linked updates its tokens in place instead of duplicating the account.
+   */
+  async completeConnect(input: {
+    ownerEmail: string;
+    provider: ExternalMailProvider;
+    code: string;
+    redirectUri: string;
+  }): Promise<ExternalAccountView> {
+    const connector = this.oauthConnector(input.provider);
+    const { tokens, accountEmail } = await connector.exchangeCode({
+      code: input.code,
+      redirectUri: input.redirectUri,
+    });
+    if (!accountEmail) throw new Error('The provider did not return the account email');
+
+    const preset = PROVIDER_PRESETS[input.provider];
+    if (!preset.imap || !preset.smtp) {
+      throw new ValidationError(`${providerLabel(input.provider)} has no preset mail servers`);
+    }
+
+    const existing = await this.deps.repo.listByOwner(input.ownerEmail);
+    const previous = existing.find(
+      (a) => a.accountEmail.toLowerCase() === accountEmail.toLowerCase(),
+    );
+    const account: ExternalMailAccount = previous
+      ? {
+          ...previous,
+          status: 'connected',
+          error: undefined,
+          credentials: { method: 'oauth', user: accountEmail, tokens },
+        }
+      : {
+          id: this.deps.ids.next('extacct'),
+          ownerEmail: input.ownerEmail,
+          provider: input.provider,
+          accountEmail,
+          displayName: `${providerLabel(input.provider)} · ${accountEmail}`,
+          color: ACCOUNT_COLORS[existing.length % ACCOUNT_COLORS.length]!,
+          status: 'connected',
+          createdAt: this.deps.clock.now(),
+          imap: preset.imap,
+          smtp: preset.smtp,
+          credentials: { method: 'oauth', user: accountEmail, tokens },
+        };
+
+    await this.deps.connector.verify(account);
+    await this.deps.repo.put(account);
+    return toAccountView(account);
+  }
+
+  /**
+   * Link a new password-based account: validate, prove the credentials work against the real
+   * servers, then persist. Nothing is stored when verification fails, so the list never contains
+   * dead accounts. OAuth providers (Gmail/Outlook) must use the sign-in flow instead.
    */
   async addAccount(input: AddAccountInput): Promise<ExternalAccountView> {
+    if (PROVIDER_PRESETS[input.provider].authMethod === 'oauth') {
+      throw new ValidationError(
+        `Connect ${providerLabel(input.provider)} with its sign-in button — no password needed`,
+      );
+    }
     const accountEmail = parseAddress(input.accountEmail, 'Account email');
     if (!input.password) throw new ValidationError('Password is required');
     const { imap, smtp } = resolveServers(input);
@@ -101,7 +194,11 @@ export class ExternalMailboxService {
       createdAt: this.deps.clock.now(),
       imap,
       smtp,
-      credentials: { user: input.username?.trim() || accountEmail, pass: input.password },
+      credentials: {
+        method: 'password',
+        user: input.username?.trim() || accountEmail,
+        pass: input.password,
+      },
     };
 
     await this.deps.connector.verify(account);
@@ -137,7 +234,7 @@ export class ExternalMailboxService {
     id: string;
     limit?: number;
   }): Promise<ExternalMessageSummary[]> {
-    const account = await this.owned(input);
+    const account = await this.ownedFresh(input);
     return this.withStatusTracking(account, () =>
       this.deps.connector.listInbox(account, { limit: input.limit ?? 30 }),
     );
@@ -149,7 +246,7 @@ export class ExternalMailboxService {
     id: string;
     uid: number;
   }): Promise<ExternalMessage | null> {
-    const account = await this.owned(input);
+    const account = await this.ownedFresh(input);
     return this.withStatusTracking(account, () =>
       this.deps.connector.fetchMessage(account, input.uid),
     );
@@ -161,7 +258,7 @@ export class ExternalMailboxService {
     id: string;
     mail: OutgoingExternalMail;
   }): Promise<void> {
-    const account = await this.owned(input);
+    const account = await this.ownedFresh(input);
     const { mail } = input;
     if (mail.to.length === 0) throw new ValidationError('At least one recipient is required');
     const validated: OutgoingExternalMail = {
@@ -174,6 +271,12 @@ export class ExternalMailboxService {
     await this.withStatusTracking(account, () => this.deps.connector.send(account, validated));
   }
 
+  private oauthConnector(provider: ExternalMailProvider): MailOAuthConnector {
+    const connector = this.deps.oauth.find((c) => c.provider === provider);
+    if (!connector) throw new NotFoundError(`no sign-in connector for provider ${provider}`);
+    return connector;
+  }
+
   private async owned(input: { ownerEmail: string; id: string }): Promise<ExternalMailAccount> {
     const account = await this.deps.repo.get(input.id);
     if (!account) throw new NotFoundError(`account ${input.id} not found`);
@@ -181,6 +284,36 @@ export class ExternalMailboxService {
       throw new PermissionDeniedError('cannot use another user’s account');
     }
     return account;
+  }
+
+  /**
+   * An owned account with usable credentials: OAuth access tokens expire hourly, so when one is at
+   * (or near) expiry, trade the refresh token for a fresh one and persist it before the protocol
+   * connector dials in. Password accounts pass through untouched.
+   */
+  private async ownedFresh(input: { ownerEmail: string; id: string }): Promise<ExternalMailAccount> {
+    const account = await this.owned(input);
+    const creds = account.credentials;
+    if (creds.method !== 'oauth') return account;
+    const expiresAt = creds.tokens.expiresAt;
+    const stale =
+      expiresAt !== undefined &&
+      expiresAt - TOKEN_REFRESH_MARGIN_MS <= this.deps.clock.now().getTime();
+    if (!stale) return account;
+    try {
+      const tokens = await this.oauthConnector(account.provider).refresh(creds.tokens);
+      const refreshed: ExternalMailAccount = {
+        ...account,
+        credentials: { ...creds, tokens },
+      };
+      await this.deps.repo.put(refreshed);
+      return refreshed;
+    } catch {
+      // A dead refresh token means the grant was revoked — surface a reconnect-shaped error.
+      const message = 'Sign-in expired — reconnect this account from Settings.';
+      await this.deps.repo.put({ ...account, status: 'error', error: message });
+      throw new Error(message);
+    }
   }
 
   /** Run one connector operation, persisting `error` on failure and clearing it on recovery. */
