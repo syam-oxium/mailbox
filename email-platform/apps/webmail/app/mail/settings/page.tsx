@@ -1,5 +1,7 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@email-platform/ui';
+import { renderSignatureTemplate } from '@email-platform/identity-directory';
 import { platform } from '@app/lib/platform';
+import { resolveIdentity } from '@app/lib/identity';
 import {
   toExternalAccountVM,
   toExternalOAuthProviderVM,
@@ -48,6 +50,19 @@ export default async function SettingsPage({
       ? { ok: false, message: MAIL_ERRORS[searchParams.mailError] ?? 'Could not connect.' }
       : null;
 
+  // Render the org-wide signature template for THIS user (same as the composer does), so the
+  // Signatures section can show the "Company signature" the composer seeds by default.
+  const identity = await resolveIdentity(platform.owner);
+  const companySignatureHtml = identity.orgSignatureTemplate
+    ? renderSignatureTemplate(identity.orgSignatureTemplate, {
+        name: identity.name,
+        email: identity.email,
+        designation: identity.designation,
+        organization: identity.orgName,
+        website: identity.orgWebsite,
+      })
+    : '';
+
   return (
     <PageShell
       title="Settings"
@@ -63,7 +78,11 @@ export default async function SettingsPage({
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <SignatureManager signatures={s.signatures} defaultSignatureId={s.defaultSignatureId} />
+            <SignatureManager
+              signatures={s.signatures}
+              defaultSignatureId={s.defaultSignatureId}
+              companySignatureHtml={companySignatureHtml}
+            />
           </CardContent>
         </Card>
 
