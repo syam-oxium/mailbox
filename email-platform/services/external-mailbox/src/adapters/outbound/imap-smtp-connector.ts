@@ -14,11 +14,13 @@ import type { ExternalMailConnector } from '../../ports/outbound/external-ports'
  * Map raw socket/protocol failures to a message we can show the user verbatim. Provider errors can
  * leak server internals, so anything unrecognized becomes a generic-but-actionable line.
  */
-function friendlyError(err: unknown, host: string): Error {
+function friendlyError(err: unknown, account: ExternalMailAccount, host: string): Error {
   const e = err as { authenticationFailed?: boolean; code?: string; responseText?: string };
   if (e?.authenticationFailed || e?.code === 'EAUTH') {
     return new Error(
-      'Sign-in failed — check the address and password. Gmail/Outlook/Yahoo/iCloud require an app password, not your normal one.',
+      account.credentials.method === 'oauth'
+        ? 'Sign-in expired — reconnect this account from Settings to grant access again.'
+        : 'Sign-in failed — check the address and password. This provider requires an app password, not your normal one.',
     );
   }
   if (e?.code === 'ENOTFOUND' || e?.code === 'EAI_AGAIN') {
@@ -62,29 +64,38 @@ export class ImapSmtpConnector implements ExternalMailConnector {
     account: ExternalMailAccount,
     op: (client: ImapFlow) => Promise<T>,
   ): Promise<T> {
+    const creds = account.credentials;
     const client = new ImapFlow({
       host: account.imap.host,
       port: account.imap.port,
       secure: account.imap.secure,
-      auth: { user: account.credentials.user, pass: account.credentials.pass },
+      // XOAUTH2 for OAuth-connected accounts (Gmail/Outlook sign-in), password otherwise.
+      auth:
+        creds.method === 'oauth'
+          ? { user: creds.user, accessToken: creds.tokens.accessToken }
+          : { user: creds.user, pass: creds.pass },
       logger: false,
     });
     try {
       await client.connect();
       return await op(client);
     } catch (err: unknown) {
-      throw friendlyError(err, account.imap.host);
+      throw friendlyError(err, account, account.imap.host);
     } finally {
       await client.logout().catch(() => client.close());
     }
   }
 
   private smtpTransport(account: ExternalMailAccount) {
+    const creds = account.credentials;
     return createTransport({
       host: account.smtp.host,
       port: account.smtp.port,
       secure: account.smtp.secure,
-      auth: { user: account.credentials.user, pass: account.credentials.pass },
+      auth:
+        creds.method === 'oauth'
+          ? { type: 'OAuth2', user: creds.user, accessToken: creds.tokens.accessToken }
+          : { user: creds.user, pass: creds.pass },
     });
   }
 
@@ -95,7 +106,7 @@ export class ImapSmtpConnector implements ExternalMailConnector {
     try {
       await transport.verify();
     } catch (err: unknown) {
-      throw friendlyError(err, account.smtp.host);
+      throw friendlyError(err, account, account.smtp.host);
     } finally {
       transport.close();
     }
@@ -176,7 +187,7 @@ export class ImapSmtpConnector implements ExternalMailConnector {
         text: mail.text,
       });
     } catch (err: unknown) {
-      throw friendlyError(err, account.smtp.host);
+      throw friendlyError(err, account, account.smtp.host);
     } finally {
       transport.close();
     }

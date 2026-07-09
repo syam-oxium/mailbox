@@ -34,7 +34,14 @@ export default async function ThreadPage({ params }: { params: { id: string } })
   const now = new Date();
   const messages = await Promise.all(
     thread.messages.map(async (m) => {
-      const invites = await invitesForAttachments(platform.blobs, m.attachments, viewer, now);
+      const invites = await invitesForAttachments(
+        platform.blobs,
+        m.attachments,
+        viewer,
+        now,
+        // Overlay the viewer's stored RSVP so an accepted invite doesn't render "Awaiting" forever.
+        (uid) => platform.calendar.findByUid(platform.calendarId, uid),
+      );
       const inviteIds = new Set(invites.map((i) => i.attachmentId));
       return {
         id: m.id,

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useFormState } from 'react-dom';
 import { Button, Input, Label, RichTextEditor } from '@email-platform/ui';
-import { Pencil, Trash2, Star, Plus, X } from 'lucide-react';
+import { Pencil, Trash2, Star, Plus, X, Building2 } from 'lucide-react';
 import {
   createSignature,
   updateSignature,
@@ -12,6 +12,7 @@ import {
 } from '@app/lib/mail-actions';
 import { EMPTY_RESULT } from '@app/lib/action-types';
 import { SubmitButton, FormStatus } from '@app/components/form';
+import { COMPANY_SIGNATURE_ID, defaultSignatureSelection } from '@app/lib/signature-options';
 
 /** A managed signature as passed from the server (mirrors the domain `Signature`). */
 export interface SignatureView {
@@ -24,6 +25,11 @@ export interface SignatureView {
 interface Props {
   signatures: SignatureView[];
   defaultSignatureId: string | null;
+  /**
+   * The org-wide signature template rendered for this user (same HTML the composer seeds); empty or
+   * absent when the organization has no template. Shown read-only — it's managed on the org profile.
+   */
+  companySignatureHtml?: string;
 }
 
 const checkbox =
@@ -35,17 +41,54 @@ const checkbox =
  * rich-text body, associated from-addresses). All persistence flows through server actions, which
  * sanitize the HTML and revalidate the settings page.
  */
-export function SignatureManager({ signatures, defaultSignatureId }: Props) {
+export function SignatureManager({ signatures, defaultSignatureId, companySignatureHtml = '' }: Props) {
   // `null` = the create form is closed; a string id (or '') = editing that signature ('' = new).
   const [editing, setEditing] = useState<SignatureView | 'new' | null>(null);
 
+  // Mirror the composer's precedence (personal default → company → none) so the badge here matches
+  // what a new compose actually seeds.
+  const companyIsDefault =
+    defaultSignatureSelection({ signatures, defaultSignatureId, companySignatureHtml }) ===
+    COMPANY_SIGNATURE_ID;
+
   return (
     <div className="space-y-4">
+      {companySignatureHtml && (
+        <div className="rounded-lg border border-border bg-secondary/40 px-3 py-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Building2 className="size-4 text-muted-foreground" aria-hidden="true" />
+            <span className="text-sm font-medium">Company signature</span>
+            {companyIsDefault && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-highlight/40 px-2 py-0.5 text-[11px] font-medium text-highlight-foreground">
+                <Star className="size-3" aria-hidden="true" /> Default for new messages
+              </span>
+            )}
+            <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+              Managed by your organization
+            </span>
+          </div>
+          <div
+            className="mt-2 max-h-48 overflow-y-auto rounded-md border border-border bg-background px-3 py-2 text-sm [&_img]:max-w-full"
+            // Rendered server-side from the org profile's template — the same HTML the composer
+            // already seeds into the editor.
+            dangerouslySetInnerHTML={{ __html: companySignatureHtml }}
+          />
+          <p className="mt-2 text-xs text-muted-foreground">
+            Set on your organization&rsquo;s profile, so it can&rsquo;t be edited here. It&rsquo;s
+            added to new messages unless you make a personal signature your default.
+          </p>
+        </div>
+      )}
+
       {signatures.length === 0 && editing === null && (
         <div className="rounded-xl border border-dashed border-border bg-secondary/30 px-4 py-6 text-center">
-          <p className="text-sm font-medium">No signatures yet</p>
+          <p className="text-sm font-medium">
+            {companySignatureHtml ? 'No personal signatures yet' : 'No signatures yet'}
+          </p>
           <p className="mt-1 text-sm text-muted-foreground">
-            Add a signature and it will be appended to new messages you send.
+            {companySignatureHtml
+              ? 'Create one to use instead of the company signature on new messages.'
+              : 'Add a signature and it will be appended to new messages you send.'}
           </p>
           <Button type="button" className="mt-4" onClick={() => setEditing('new')}>
             <Plus className="size-4" aria-hidden="true" /> Create your first signature

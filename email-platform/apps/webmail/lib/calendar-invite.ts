@@ -100,24 +100,61 @@ export function buildInviteVM(
   };
 }
 
+/** The slice of a stored calendar event the invite card needs to overlay a saved RSVP. */
+export interface StoredInviteEvent {
+  attendees: readonly { email: string; partstat: string }[];
+}
+
+/**
+ * Overlay the viewer's STORED participation status (from their calendar) onto a parsed invite VM. The
+ * `.ics` bytes on the email are immutable, so after an RSVP the card would otherwise keep rendering
+ * the original "NEEDS-ACTION" forever. Pure — returns a new VM (or the input when nothing changes).
+ */
+export function overlayStoredResponse(
+  vm: CalendarInviteVM,
+  stored: StoredInviteEvent | undefined,
+  viewerEmail: string,
+): CalendarInviteVM {
+  const viewer = viewerEmail.toLowerCase();
+  const mine = stored?.attendees.find((a) => a.email.toLowerCase() === viewer);
+  if (!mine || mine.partstat === 'NEEDS-ACTION') return vm;
+  return {
+    ...vm,
+    yourResponse: mine.partstat,
+    guests: vm.guests.map((g) => (g.isYou ? { ...g, partstat: mine.partstat } : g)),
+  };
+}
+
 /**
  * Build invitation cards for every calendar attachment on a message, reading the `.ics` bytes from the
  * blob store. Shared by every reading surface (the folder split-pane and the standalone thread route)
  * so the invite card renders consistently wherever a message is shown.
+ *
+ * Deduped by event UID: providers (Google especially) attach the SAME invitation twice — a
+ * `text/calendar` MIME part AND an `application/ics` file — which would otherwise render two identical
+ * cards. The first parse of a UID wins.
+ *
+ * `storedEventByUid` (optional) resolves the viewer's stored calendar event for a UID so a saved RSVP
+ * overlays the card (see {@link overlayStoredResponse}).
  */
 export async function invitesForAttachments(
   blobs: AttachmentBlobStore,
   attachments: readonly AttachmentMeta[] | undefined,
   viewer: string,
   now: Date,
+  storedEventByUid?: (uid: string) => Promise<StoredInviteEvent | undefined>,
 ): Promise<CalendarInviteVM[]> {
   const out: CalendarInviteVM[] = [];
+  const seenUids = new Set<string>();
   for (const a of attachments ?? []) {
     if (!isCalendarInvite(a.contentType, a.filename)) continue;
     const blob = await blobs.get(a.blobId);
     if (!blob) continue;
     const vm = buildInviteVM(new TextDecoder().decode(blob.bytes), a.id, viewer, now);
-    if (vm) out.push(vm);
+    if (!vm || seenUids.has(vm.uid)) continue;
+    seenUids.add(vm.uid);
+    const stored = storedEventByUid ? await storedEventByUid(vm.uid) : undefined;
+    out.push(overlayStoredResponse(vm, stored, viewer));
   }
   return out;
 }

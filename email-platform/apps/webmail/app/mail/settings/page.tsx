@@ -1,6 +1,12 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@email-platform/ui';
+import { renderSignatureTemplate } from '@email-platform/identity-directory';
 import { platform } from '@app/lib/platform';
-import { toExternalAccountVM, toExternalProviderOptionVM } from '@app/lib/external-mail-vm';
+import { resolveIdentity } from '@app/lib/identity';
+import {
+  toExternalAccountVM,
+  toExternalOAuthProviderVM,
+  toExternalProviderOptionVM,
+} from '@app/lib/external-mail-vm';
 import { SettingsForm } from './settings-form';
 import { ExternalAccountsManager } from './external-accounts';
 import { ThemeControls } from '@app/components/theme-controls';
@@ -11,15 +17,51 @@ import { PageShell } from '@app/components/page-shell';
 
 export const dynamic = 'force-dynamic';
 
-export default async function SettingsPage() {
+/** Human text for the `mailError` param the OAuth connect routes bounce back with. */
+const MAIL_ERRORS: Record<string, string> = {
+  declined: 'Connection cancelled — access was not granted.',
+  not_configured: 'This provider is not set up on this deployment yet.',
+  state_mismatch: 'The sign-in could not be verified. Please try again.',
+  connect_failed: 'The provider signed you in but the mailbox could not be accessed.',
+  unknown_provider: 'Unknown provider.',
+};
+
+export default async function SettingsPage({
+  searchParams,
+}: {
+  searchParams: { mailConnected?: string; mailError?: string };
+}) {
   const s = await platform.repo.getSettings();
 
   // External email accounts (SYS-EXT-001), mapped to client-safe VMs (never the service records —
-  // those carry credentials and must not cross to the client).
+  // those carry credentials and must not cross to the client). OAuth providers (Gmail/Outlook)
+  // connect via their own sign-in page; the manual form only offers the password presets.
   const externalAccounts = (await platform.externalMail.listAccounts(platform.owner)).map(
     toExternalAccountVM,
   );
-  const externalProviders = platform.externalMail.providers().map(toExternalProviderOptionVM);
+  const externalProviders = platform.externalMail
+    .providers()
+    .filter((p) => p.authMethod === 'password')
+    .map(toExternalProviderOptionVM);
+  const oauthProviders = platform.externalMail.oauthProviders().map(toExternalOAuthProviderVM);
+  const mailNotice = searchParams.mailConnected
+    ? { ok: true, message: `${searchParams.mailConnected} connected.` }
+    : searchParams.mailError
+      ? { ok: false, message: MAIL_ERRORS[searchParams.mailError] ?? 'Could not connect.' }
+      : null;
+
+  // Render the org-wide signature template for THIS user (same as the composer does), so the
+  // Signatures section can show the "Company signature" the composer seeds by default.
+  const identity = await resolveIdentity(platform.owner);
+  const companySignatureHtml = identity.orgSignatureTemplate
+    ? renderSignatureTemplate(identity.orgSignatureTemplate, {
+        name: identity.name,
+        email: identity.email,
+        designation: identity.designation,
+        organization: identity.orgName,
+        website: identity.orgWebsite,
+      })
+    : '';
 
   return (
     <PageShell
@@ -36,7 +78,11 @@ export default async function SettingsPage() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <SignatureManager signatures={s.signatures} defaultSignatureId={s.defaultSignatureId} />
+            <SignatureManager
+              signatures={s.signatures}
+              defaultSignatureId={s.defaultSignatureId}
+              companySignatureHtml={companySignatureHtml}
+            />
           </CardContent>
         </Card>
 
@@ -44,12 +90,17 @@ export default async function SettingsPage() {
           <CardHeader>
             <CardTitle>Email accounts</CardTitle>
             <CardDescription>
-              Connect your other email addresses (Gmail, Outlook, Yahoo, iCloud, or any IMAP
-              server) and read and send their mail without leaving this mailbox.
+              Connect your other email addresses and read and send their mail without leaving this
+              mailbox. Gmail and Outlook connect with their own sign-in — no passwords to copy.
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <ExternalAccountsManager accounts={externalAccounts} providers={externalProviders} />
+            <ExternalAccountsManager
+              accounts={externalAccounts}
+              providers={externalProviders}
+              oauthProviders={oauthProviders}
+              notice={mailNotice}
+            />
           </CardContent>
         </Card>
 

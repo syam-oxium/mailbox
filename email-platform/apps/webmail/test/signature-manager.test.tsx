@@ -47,6 +47,37 @@ describe('SignatureManager (SYS-MBX-007)', () => {
     expect(screen.getByRole('button', { name: /Create your first signature/ })).toBeInTheDocument();
   });
 
+  it('shows the org-managed company signature with a preview and marks it as the default when no personal default exists', () => {
+    render(
+      <SignatureManager
+        signatures={[]}
+        defaultSignatureId={null}
+        companySignatureHtml="<p>Best regards, Ada at Acme</p>"
+      />,
+    );
+    expect(screen.getByText('Company signature')).toBeInTheDocument();
+    expect(screen.getByText('Managed by your organization')).toBeInTheDocument();
+    // The rendered template preview is visible so users can see what compose will seed.
+    expect(screen.getByText('Best regards, Ada at Acme')).toBeInTheDocument();
+    // With no personal default, the company signature is what new messages get.
+    expect(screen.getByText('Default for new messages')).toBeInTheDocument();
+    // The empty-state no longer claims "nothing exists" when the company signature is in play.
+    expect(screen.queryByText('No signatures yet')).not.toBeInTheDocument();
+    expect(screen.getByText('No personal signatures yet')).toBeInTheDocument();
+  });
+
+  it('does not mark the company signature as default when a personal default exists', () => {
+    render(
+      <SignatureManager
+        signatures={signatures}
+        defaultSignatureId="s1"
+        companySignatureHtml="<p>Best regards, Ada at Acme</p>"
+      />,
+    );
+    expect(screen.getByText('Company signature')).toBeInTheDocument();
+    expect(screen.queryByText('Default for new messages')).not.toBeInTheDocument();
+  });
+
   it('opens the create form with a name field, a rich-text body, and a "Save signature" button', () => {
     render(<SignatureManager signatures={[]} defaultSignatureId={null} />);
     fireEvent.click(screen.getByRole('button', { name: /Create your first signature/ }));
