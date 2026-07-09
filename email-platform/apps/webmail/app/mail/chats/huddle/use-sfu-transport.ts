@@ -127,8 +127,18 @@ export interface SfuSession {
  * Build a channel-huddle SFU session over an already-open signaling socket. The returned session is
  * inert until `start(localStream)` runs (which the hook calls once the mic/camera are grabbed and the
  * socket is open). Every mediasoup object is created here and torn down in `close()`.
+ *
+ * `iceServers` are the STUN+TURN servers from the minted ticket. mediasoup's server transport is
+ * ICE-Lite (it only offers HOST candidates on the VPS public IP), so a browser that cannot reach those
+ * UDP ports directly (restrictive NAT / UDP-blocked network) has NO media path unless it can gather a
+ * relay candidate. Passing the ticket's TURN server here lets mediasoup-client's RTCPeerConnection
+ * relay through coturn — the same fallback the DM (P2P) path already uses. Without it the SFU huddle
+ * silently fails to connect on those networks (transport → `failed`).
  */
-export function createSfuSession(callbacks: SfuSessionCallbacks): SfuSession {
+export function createSfuSession(
+  callbacks: SfuSessionCallbacks,
+  iceServers: RTCIceServer[] = [],
+): SfuSession {
   const { send, onRemoteTrack, onProducerClosed, onError } = callbacks;
 
   const device = new Device();
@@ -193,6 +203,12 @@ export function createSfuSession(callbacks: SfuSessionCallbacks): SfuSession {
       iceParameters: params.iceParameters as never,
       iceCandidates: params.iceCandidates as never,
       dtlsParameters: params.dtlsParameters as never,
+      // Give the browser the ticket's STUN+TURN so it can gather srflx/relay candidates (and fall back
+      // to the coturn relay when direct UDP to the SFU's host candidate is blocked). `'all'` still tries
+      // the direct path first, so a good network is unaffected and only restrictive ones pay for relay.
+      ...(iceServers.length > 0
+        ? { iceServers, iceTransportPolicy: 'all' as RTCIceTransportPolicy }
+        : {}),
     };
     const transport =
       direction === 'send'

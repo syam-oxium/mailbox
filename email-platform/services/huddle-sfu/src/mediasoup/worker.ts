@@ -79,6 +79,7 @@ interface RawTransport {
   connect(options: { dtlsParameters: unknown }): Promise<void>;
   produce(options: Record<string, unknown>): Promise<RawProducer>;
   consume(options: Record<string, unknown>): Promise<RawConsumer>;
+  on(event: string, listener: (...args: unknown[]) => void): void;
   close(): void;
 }
 interface RawProducer {
@@ -147,13 +148,23 @@ function wrapRouter(raw: RawRouter, config: SfuConfig): MsRouter {
   return {
     rtpCapabilities: raw.rtpCapabilities,
     canConsume: (params) => raw.canConsume(params),
-    createWebRtcTransport: async (_direction) => {
+    createWebRtcTransport: async (direction) => {
       const raw2 = await raw.createWebRtcTransport({
         listenIps: [{ ip: config.listenIp, announcedIp: config.announcedIp }],
         enableUdp: true,
         enableTcp: true,
         preferUdp: true,
       });
+      // Observe the ICE/DTLS lifecycle per transport. Whether a client's media actually connects (and
+      // over which path — a direct host tuple vs a coturn relay tuple) is otherwise invisible server-side;
+      // these lines are the single most useful signal when a huddle "connects to signaling but has no
+      // media". Low volume (a handful of lines per join), so kept on in production.
+      const tag = `[huddle-sfu] transport ${raw2.id} (${direction})`;
+      raw2.on('icestatechange', (state) => console.log(`${tag} ICE ${String(state)}`));
+      raw2.on('dtlsstatechange', (state) => console.log(`${tag} DTLS ${String(state)}`));
+      raw2.on('iceselectedtuplechange', (tuple) =>
+        console.log(`${tag} selected tuple ${JSON.stringify(tuple)}`),
+      );
       return wrapTransport(raw2);
     },
     close: () => raw.close(),

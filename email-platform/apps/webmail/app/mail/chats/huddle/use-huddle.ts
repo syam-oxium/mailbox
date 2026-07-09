@@ -903,14 +903,19 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
       // producer-closed callbacks onto the SAME `remoteStreams`/`participants` state the tiles render.
       // A DM never constructs one — the P2P `RTCPeerConnection` path below is completely unchanged.
       if (isChannel) {
-        sfuRef.current = createSfuSession({
-          send,
-          onRemoteTrack: attachRemoteSfuTrack,
-          onProducerClosed: dropRemoteSfuTrack,
-          onError: () => {
-            if (!cancelled) setStatus('failed');
+        sfuRef.current = createSfuSession(
+          {
+            send,
+            onRemoteTrack: attachRemoteSfuTrack,
+            onProducerClosed: dropRemoteSfuTrack,
+            onError: () => {
+              if (!cancelled) setStatus('failed');
+            },
           },
-        });
+          // Pass the ticket's STUN+TURN so the SFU transport can relay through coturn when direct UDP to
+          // the media server is blocked — without this, channel huddles fail on restrictive networks.
+          ticket.iceServers,
+        );
       }
 
       const ws = new WebSocket(`${ticket.wsUrl}?token=${encodeURIComponent(ticket.token)}`);
