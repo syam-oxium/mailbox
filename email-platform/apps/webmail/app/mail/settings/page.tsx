@@ -29,7 +29,7 @@ const MAIL_ERRORS: Record<string, string> = {
 export default async function SettingsPage({
   searchParams,
 }: {
-  searchParams: { mailConnected?: string; mailError?: string };
+  searchParams: { mailConnected?: string; mailError?: string; mailErrorDetail?: string };
 }) {
   const s = await platform.repo.getSettings();
 
@@ -44,10 +44,16 @@ export default async function SettingsPage({
     .filter((p) => p.authMethod === 'password')
     .map(toExternalProviderOptionVM);
   const oauthProviders = platform.externalMail.oauthProviders().map(toExternalOAuthProviderVM);
+  // `mailErrorDetail` is the provider's own diagnostic (e.g. Microsoft's AADSTS code) forwarded by
+  // the callback — rendered as text (React-escaped), capped there to 260 chars.
   const mailNotice = searchParams.mailConnected
     ? { ok: true, message: `${searchParams.mailConnected} connected.` }
     : searchParams.mailError
-      ? { ok: false, message: MAIL_ERRORS[searchParams.mailError] ?? 'Could not connect.' }
+      ? {
+          ok: false,
+          message: MAIL_ERRORS[searchParams.mailError] ?? 'Could not connect.',
+          detail: searchParams.mailErrorDetail,
+        }
       : null;
 
   // Render the org-wide signature template for THIS user (same as the composer does), so the

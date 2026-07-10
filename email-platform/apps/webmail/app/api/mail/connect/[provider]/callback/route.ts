@@ -44,9 +44,15 @@ export async function GET(
   };
 
   if (!PROVIDERS.has(provider)) return finish({ mailError: 'unknown_provider' });
-  // The provider can also bounce back with an OAuth error (e.g. the user declined consent).
+  // The provider can also bounce back with an OAuth error (a real user cancel, but also consent
+  // blocks like Microsoft's unverified-publisher policy). Surface the provider's own diagnostic
+  // (e.g. the AADSTS code in error_description) — "declined" alone is undebuggable.
   const oauthError = url.searchParams.get('error');
-  if (oauthError) return finish({ mailError: 'declined', provider });
+  if (oauthError) {
+    const description = url.searchParams.get('error_description') ?? '';
+    const detail = `${oauthError}${description ? `: ${description}` : ''}`.slice(0, 260);
+    return finish({ mailError: 'declined', provider, mailErrorDetail: detail });
+  }
   if (!code || !state || cookieState !== `${provider}:${state}`) {
     return finish({ mailError: 'state_mismatch', provider });
   }
@@ -62,7 +68,9 @@ export async function GET(
       redirectUri,
     });
     return finish({ mailConnected: view.accountEmail });
-  } catch {
-    return finish({ mailError: 'connect_failed', provider });
+  } catch (e) {
+    // Token exchange / IMAP verification failed — say which, so the fix is findable.
+    const detail = (e instanceof Error ? e.message : 'unknown error').slice(0, 260);
+    return finish({ mailError: 'connect_failed', provider, mailErrorDetail: detail });
   }
 }

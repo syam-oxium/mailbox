@@ -75,7 +75,7 @@ export function ExternalAccountsManager({
   providers: ExternalProviderOptionVM[];
   oauthProviders: ExternalOAuthProviderVM[];
   /** Outcome of an OAuth connect redirect (`?mailConnected=` / `?mailError=`), if any. */
-  notice?: { ok: boolean; message: string } | null;
+  notice?: { ok: boolean; message: string; detail?: string } | null;
 }) {
   const router = useRouter();
   const [state, formAction] = useFormState(addExternalAccount, EMPTY_RESULT);
@@ -94,15 +94,18 @@ export function ExternalAccountsManager({
   return (
     <div className="space-y-6">
       {notice && (
-        <p
+        <div
           role="status"
           className={cn(
-            'rounded-lg px-3 py-2.5 text-sm',
+            'space-y-1 rounded-lg px-3 py-2.5 text-sm',
             notice.ok ? 'bg-success/10 text-success' : 'bg-destructive/10 text-destructive',
           )}
         >
-          {notice.message}
-        </p>
+          <p>{notice.message}</p>
+          {notice.detail && (
+            <p className="break-words font-mono text-xs opacity-80">{notice.detail}</p>
+          )}
+        </div>
       )}
 
       {accounts.length === 0 ? (
