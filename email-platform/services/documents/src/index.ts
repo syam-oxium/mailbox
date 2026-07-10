@@ -31,10 +31,19 @@ export {
   SequentialIds,
   SystemClock,
 } from './adapters/outbound/in-memory';
-export { FileAuditLog, FileDocumentRepo, FileSignatureRequestRepo } from './adapters/outbound/file-store';
+export {
+  FileAuditLog,
+  FileDocumentRepo,
+  FileSignatureRequestRepo,
+} from './adapters/outbound/file-store';
 export { FileDocumentBlobStore } from './adapters/outbound/file-blob-store';
 export { PdfLibStamper } from './adapters/outbound/pdf-stamper';
-export { FileRsaSealer, InMemorySealer, sha256Hex, verifySeal } from './adapters/outbound/rsa-sealer';
+export {
+  FileRsaSealer,
+  InMemorySealer,
+  sha256Hex,
+  verifySeal,
+} from './adapters/outbound/rsa-sealer';
 
 import { DocumentsService, type DocumentsDeps } from './application/documents-service';
 import {

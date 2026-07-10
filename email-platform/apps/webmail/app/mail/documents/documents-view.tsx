@@ -28,8 +28,14 @@ function formatWhen(iso: string): string {
 }
 
 const APPROVAL_BADGE: Record<string, { label: string; className: string }> = {
-  pending: { label: 'Approval pending', className: 'bg-amber-500/15 text-amber-600 dark:text-amber-400' },
-  approved: { label: 'Approved', className: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' },
+  pending: {
+    label: 'Approval pending',
+    className: 'bg-amber-500/15 text-amber-600 dark:text-amber-400',
+  },
+  approved: {
+    label: 'Approved',
+    className: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
+  },
   rejected: { label: 'Rejected', className: 'bg-red-500/15 text-red-600 dark:text-red-400' },
 };
 
@@ -134,7 +140,10 @@ export function DocumentsView({ documents }: { documents: DocumentListItem[] }) 
                     </Badge>
                   )}
                   {doc.approvalStatus && (
-                    <Badge variant="secondary" className={APPROVAL_BADGE[doc.approvalStatus]?.className}>
+                    <Badge
+                      variant="secondary"
+                      className={APPROVAL_BADGE[doc.approvalStatus]?.className}
+                    >
                       {APPROVAL_BADGE[doc.approvalStatus]?.label}
                     </Badge>
                   )}

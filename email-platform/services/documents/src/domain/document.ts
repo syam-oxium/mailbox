@@ -4,7 +4,10 @@
  * mutations return new objects (docs/adr/doc-signing-control-plan.md).
  */
 
+import { normalizeEmail } from './email';
 import type { ApprovalFlow } from './approval';
+
+export { normalizeEmail };
 
 export type ShareRole = 'viewer' | 'editor';
 
@@ -53,10 +56,6 @@ export interface DocumentRecord {
 export interface DocumentActor {
   email: string;
   canManageAll?: boolean;
-}
-
-export function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase();
 }
 
 export function shareFor(doc: DocumentRecord, email: string): ShareEntry | null {

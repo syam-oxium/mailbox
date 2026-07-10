@@ -38,7 +38,14 @@ const DOC: DocumentRecord = {
       uploadedAt: '2026-07-10T10:00:00.000Z',
     },
   ],
-  shares: [{ email: 'peer@acme.com', role: 'viewer', addedBy: 'owner@acme.com', addedAt: '2026-07-10T10:00:00.000Z' }],
+  shares: [
+    {
+      email: 'peer@acme.com',
+      role: 'viewer',
+      addedBy: 'owner@acme.com',
+      addedAt: '2026-07-10T10:00:00.000Z',
+    },
+  ],
   lock: null,
   approval: null,
 };
@@ -130,7 +137,13 @@ describe('pdf stamper', () => {
       requestId: 'sigreq-1',
       completedAt: '2026-07-10T10:00:00.000Z',
       signers: [
-        { name: 'Alice', email: 'alice@ext.com', signedAt: 't1', typedName: 'Alice A', ip: '1.2.3.4' },
+        {
+          name: 'Alice',
+          email: 'alice@ext.com',
+          signedAt: 't1',
+          typedName: 'Alice A',
+          ip: '1.2.3.4',
+        },
         { name: 'Bob', email: 'bob@ext.com', signedAt: 't2', typedName: 'Bob B' },
       ],
     });

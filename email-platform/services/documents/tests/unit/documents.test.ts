@@ -58,7 +58,11 @@ describe('doc control', () => {
     const { service } = setup();
     const doc = await createDoc(service);
     expect(doc.versions).toHaveLength(1);
-    expect(doc.versions[0]).toMatchObject({ version: 1, filename: 'contract.pdf', uploadedBy: 'owner@acme.com' });
+    expect(doc.versions[0]).toMatchObject({
+      version: 1,
+      filename: 'contract.pdf',
+      uploadedBy: 'owner@acme.com',
+    });
     const detail = await service.getDocument(OWNER, doc.id);
     expect(detail.audit.map((e) => e.action)).toContain('created');
   });
@@ -125,7 +129,12 @@ describe('approval workflow', () => {
   it('routes approvers in order and settles on the last approval', async () => {
     const { service, notifier } = setup();
     const doc = await createDoc(service);
-    await service.requestApproval(OWNER, doc.id, ['first@acme.com', 'second@acme.com'], 'please review');
+    await service.requestApproval(
+      OWNER,
+      doc.id,
+      ['first@acme.com', 'second@acme.com'],
+      'please review',
+    );
     expect(notifier.sent.at(-1)).toMatchObject({ to: ['first@acme.com'] });
     // out of turn
     await expect(
@@ -133,7 +142,12 @@ describe('approval workflow', () => {
     ).rejects.toThrow(/turn/);
     await service.decideApproval({ email: 'first@acme.com' }, doc.id, 'approved');
     expect(notifier.sent.at(-1)).toMatchObject({ to: ['second@acme.com'] });
-    const settled = await service.decideApproval({ email: 'second@acme.com' }, doc.id, 'approved', 'lgtm');
+    const settled = await service.decideApproval(
+      { email: 'second@acme.com' },
+      doc.id,
+      'approved',
+      'lgtm',
+    );
     expect(settled.approval?.status).toBe('approved');
     expect(notifier.sent.at(-1)).toMatchObject({ to: ['owner@acme.com'] });
   });
@@ -233,7 +247,12 @@ describe('signing', () => {
     const detail = await service.getDocument(OWNER, doc.id);
     const actions = detail.audit.map((e) => e.action);
     expect(actions).toEqual(
-      expect.arrayContaining(['signature_requested', 'signature_viewed', 'signed', 'completed_sealed']),
+      expect.arrayContaining([
+        'signature_requested',
+        'signature_viewed',
+        'signed',
+        'completed_sealed',
+      ]),
     );
   });
 

@@ -35,7 +35,13 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     'documents.manage',
   ],
   supervisor: ['shared_mailbox.assign', 'shared_mailbox.manage', 'mailbox.read', 'documents.use'],
-  agent: ['mailbox.read', 'mailbox.write', 'mailbox.send', 'shared_mailbox.assign', 'documents.use'],
+  agent: [
+    'mailbox.read',
+    'mailbox.write',
+    'mailbox.send',
+    'shared_mailbox.assign',
+    'documents.use',
+  ],
   compliance_officer: ['compliance.retention.manage', 'compliance.ediscovery.run', 'documents.use'],
   user: ['mailbox.read', 'mailbox.write', 'mailbox.send', 'documents.use'],
 };

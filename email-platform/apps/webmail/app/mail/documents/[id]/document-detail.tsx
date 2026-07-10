@@ -242,7 +242,9 @@ export function DocumentDetailView(props: DocumentDetailProps) {
       <div className="grid gap-6 lg:grid-cols-2">
         <VersionsCard {...props} pending={pending} />
         <div className="space-y-6">
-          {props.approval && <ApprovalCard {...props} approval={props.approval} onAct={act} pending={pending} />}
+          {props.approval && (
+            <ApprovalCard {...props} approval={props.approval} onAct={act} pending={pending} />
+          )}
           <SigningCard {...props} onAct={act} pending={pending} />
           {props.canManage && <SharingCard {...props} onAct={act} pending={pending} />}
           <AuditCard audit={props.audit} />
@@ -271,7 +273,10 @@ function VersionsCard(props: DocumentDetailProps & { pending: boolean }) {
       const form = new FormData();
       form.set('file', file);
       if (note.trim()) form.set('note', note.trim());
-      const res = await fetch(`/api/documents/${props.id}/versions`, { method: 'POST', body: form });
+      const res = await fetch(`/api/documents/${props.id}/versions`, {
+        method: 'POST',
+        body: form,
+      });
       const body = (await res.json()) as { error?: string };
       if (!res.ok) {
         setError(body.error ?? 'Upload failed.');
@@ -296,7 +301,13 @@ function VersionsCard(props: DocumentDetailProps & { pending: boolean }) {
         {props.canEdit && (
           <div className="space-y-2 rounded-xl border border-dashed border-border p-3">
             <div className="flex flex-col gap-2 sm:flex-row">
-              <Input ref={fileRef} type="file" aria-label="New version file" disabled={busy} className="flex-1 cursor-pointer" />
+              <Input
+                ref={fileRef}
+                type="file"
+                aria-label="New version file"
+                disabled={busy}
+                className="flex-1 cursor-pointer"
+              />
               <Input
                 value={note}
                 onChange={(e) => setNote(e.target.value)}

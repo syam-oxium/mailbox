@@ -16,7 +16,13 @@ export const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024;
  */
 const MAX_SERVE_BYTES = 30 * 1024 * 1024;
 
-const INLINE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf']);
+const INLINE_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'application/pdf',
+]);
 
 const DANGEROUS_INLINE = new Set([
   'image/svg+xml',

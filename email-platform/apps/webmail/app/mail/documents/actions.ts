@@ -94,7 +94,12 @@ export async function requestApproval(
       .split(/[,;\s]+/)
       .map((e) => e.trim())
       .filter(Boolean);
-    await platform.documents.requestApproval(actor, documentId, approvers, message.trim() || undefined);
+    await platform.documents.requestApproval(
+      actor,
+      documentId,
+      approvers,
+      message.trim() || undefined,
+    );
     refresh(documentId);
     return 'Approval requested — the first approver has been emailed.';
   });
@@ -106,7 +111,12 @@ export async function decideApproval(
   comment: string,
 ): Promise<ActionResult> {
   return run(async (actor) => {
-    await platform.documents.decideApproval(actor, documentId, decision, comment.trim() || undefined);
+    await platform.documents.decideApproval(
+      actor,
+      documentId,
+      decision,
+      comment.trim() || undefined,
+    );
     refresh(documentId);
     return decision === 'approved' ? 'Approved.' : 'Rejected.';
   });

@@ -5,7 +5,7 @@
  */
 
 import { ConflictError, ValidationError } from '@email-platform/domain-core';
-import { normalizeEmail } from './document';
+import { normalizeEmail } from './email';
 
 export type SignerStatus = 'waiting' | 'pending' | 'signed' | 'declined';
 
@@ -79,7 +79,8 @@ export function createSigners(
   const cleaned = entries
     .map((e) => ({ email: normalizeEmail(e.email), name: e.name?.trim() || undefined }))
     .filter((e) => e.email.length > 0);
-  if (cleaned.length === 0) throw new ValidationError('a signature request needs at least one signer');
+  if (cleaned.length === 0)
+    throw new ValidationError('a signature request needs at least one signer');
   if (cleaned.length > MAX_SIGNERS) {
     throw new ValidationError(`a signature request supports at most ${MAX_SIGNERS} signers`);
   }
@@ -105,9 +106,11 @@ export function signerByToken(request: SignatureRequest, token: string): Signer 
 }
 
 function assertActionable(request: SignatureRequest, token: string): Signer {
-  if (request.status === 'cancelled') throw new ConflictError('this signature request was cancelled');
+  if (request.status === 'cancelled')
+    throw new ConflictError('this signature request was cancelled');
   if (request.status === 'declined') throw new ConflictError('this signature request was declined');
-  if (request.status === 'completed') throw new ConflictError('this document is already fully signed');
+  if (request.status === 'completed')
+    throw new ConflictError('this document is already fully signed');
   const signer = signerByToken(request, token);
   if (!signer) throw new ValidationError('unknown signer token');
   if (signer.status === 'signed') throw new ConflictError('you have already signed this document');
@@ -169,7 +172,12 @@ export function applyDecline(
   assertActionable(request, token);
   const signers = request.signers.map((s) =>
     s.token === token
-      ? { ...s, status: 'declined' as const, declinedAt: at, declineReason: reason?.trim() || undefined }
+      ? {
+          ...s,
+          status: 'declined' as const,
+          declinedAt: at,
+          declineReason: reason?.trim() || undefined,
+        }
       : s,
   );
   return { ...request, signers, status: 'declined' };

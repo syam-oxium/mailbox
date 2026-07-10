@@ -17,7 +17,11 @@ function generateKey(): SealKey {
     publicKeyEncoding: { type: 'spki', format: 'pem' },
     privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
   });
-  return { privateKeyPem: privateKey, publicKeyPem: publicKey, createdAt: new Date().toISOString() };
+  return {
+    privateKeyPem: privateKey,
+    publicKeyPem: publicKey,
+    createdAt: new Date().toISOString(),
+  };
 }
 
 function sealWith(key: SealKey, sha256Hex: string): Seal {

@@ -4,7 +4,7 @@
  */
 
 import { ConflictError, PermissionDeniedError, ValidationError } from '@email-platform/domain-core';
-import { normalizeEmail } from './document';
+import { normalizeEmail } from './email';
 
 export type ApprovalDecision = 'approved' | 'rejected';
 

@@ -53,7 +53,11 @@ export class FileDocumentBlobStore implements DocumentBlobStore {
         fs.readFile(join(this.dir, `${id}.json`), 'utf8'),
       ]);
       const meta = JSON.parse(rawMeta) as SidecarMeta;
-      return { bytes: new Uint8Array(bytes), contentType: meta.contentType, filename: meta.filename };
+      return {
+        bytes: new Uint8Array(bytes),
+        contentType: meta.contentType,
+        filename: meta.filename,
+      };
     } catch (err: unknown) {
       if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
       throw err;
@@ -63,9 +67,7 @@ export class FileDocumentBlobStore implements DocumentBlobStore {
   async delete(id: string): Promise<void> {
     if (!BLOB_ID.test(id)) return;
     await Promise.all(
-      [`${id}.bin`, `${id}.json`].map((name) =>
-        fs.rm(join(this.dir, name), { force: true }),
-      ),
+      [`${id}.bin`, `${id}.json`].map((name) => fs.rm(join(this.dir, name), { force: true })),
     );
   }
 }

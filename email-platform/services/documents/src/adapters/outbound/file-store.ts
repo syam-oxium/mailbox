@@ -4,7 +4,11 @@ import { tokenEquals } from './token-compare';
 import type { DocumentRecord } from '../../domain/document';
 import type { SignatureRequest, Signer } from '../../domain/signature';
 import type { AuditEvent } from '../../domain/audit';
-import type { AuditLog, DocumentRepo, SignatureRequestRepo } from '../../ports/outbound/repositories';
+import type {
+  AuditLog,
+  DocumentRepo,
+  SignatureRequestRepo,
+} from '../../ports/outbound/repositories';
 
 /**
  * Durable, mtime-aware keyed JSON store: an in-memory Map hydrated from a file, written through

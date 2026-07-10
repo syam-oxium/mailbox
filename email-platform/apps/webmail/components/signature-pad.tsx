@@ -90,7 +90,13 @@ export function SignaturePad({
         <p className="text-xs text-muted-foreground">
           {hasInk ? 'Looks good — or clear and redraw.' : 'Draw your signature above (optional).'}
         </p>
-        <Button type="button" variant="ghost" size="sm" onClick={clear} disabled={!hasInk || disabled}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={clear}
+          disabled={!hasInk || disabled}
+        >
           <Eraser className="mr-1 size-3.5" aria-hidden="true" />
           Clear
         </Button>

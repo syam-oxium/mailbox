@@ -1,6 +1,10 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import { ValidationError } from '@email-platform/domain-core';
-import type { CertificateData, CertificateSigner, PdfStamper } from '../../ports/outbound/repositories';
+import type {
+  CertificateData,
+  CertificateSigner,
+  PdfStamper,
+} from '../../ports/outbound/repositories';
 
 // A4 portrait, points.
 const PAGE_W = 595.28;
@@ -107,14 +111,22 @@ export class PdfLibStamper implements PdfStamper {
     };
     const header = (continued: boolean): void => {
       y = PAGE_H - MARGIN;
-      text(`Signature Certificate${continued ? ' (continued)' : ''}`, { size: 18, font: bold, gap: 10 });
+      text(`Signature Certificate${continued ? ' (continued)' : ''}`, {
+        size: 18,
+        font: bold,
+        gap: 10,
+      });
       if (!continued) {
         text(certificate.documentTitle, { size: 12, font: bold, gap: 8 });
         text(`Envelope ${certificate.requestId} · Completed ${certificate.completedAt}`, {
           color: MUTED,
           gap: 4,
         });
-        text(`Source document SHA-256: ${certificate.documentSha256}`, { size: 8, color: MUTED, gap: 8 });
+        text(`Source document SHA-256: ${certificate.documentSha256}`, {
+          size: 8,
+          color: MUTED,
+          gap: 8,
+        });
       }
       rule();
     };
@@ -154,7 +166,13 @@ export class PdfLibStamper implements PdfStamper {
     startY: number,
   ): Promise<number> {
     let y = startY;
-    page.drawText(winAnsiSafe(signer.name), { x: MARGIN, y: y - 11, size: 11, font: bold, color: INK });
+    page.drawText(winAnsiSafe(signer.name), {
+      x: MARGIN,
+      y: y - 11,
+      size: 11,
+      font: bold,
+      color: INK,
+    });
     y -= 17;
     const lines = [
       `Email: ${signer.email}`,
@@ -169,7 +187,12 @@ export class PdfLibStamper implements PdfStamper {
       try {
         const png = await doc.embedPng(dataUrlToPng(signer.signatureImage));
         const scaled = png.scaleToFit(180, 48);
-        page.drawImage(png, { x: MARGIN, y: y - scaled.height - 2, width: scaled.width, height: scaled.height });
+        page.drawImage(png, {
+          x: MARGIN,
+          y: y - scaled.height - 2,
+          width: scaled.width,
+          height: scaled.height,
+        });
         y -= scaled.height + 8;
       } catch {
         // An unparseable drawn image never blocks completion — the typed-name consent line stands.

@@ -18,7 +18,12 @@ import {
   type DocumentVersion,
   type ShareRole,
 } from '../domain/document';
-import { applyDecision, currentApprover, startApproval, type ApprovalDecision } from '../domain/approval';
+import {
+  applyDecision,
+  currentApprover,
+  startApproval,
+  type ApprovalDecision,
+} from '../domain/approval';
 import {
   activeSigner,
   allSigned,
@@ -131,7 +136,11 @@ export class DocumentsService {
 
   // ── Doc control ────────────────────────────────────────────────────────────
 
-  async createDocument(actor: DocumentActor, title: string, file: FileInput): Promise<DocumentRecord> {
+  async createDocument(
+    actor: DocumentActor,
+    title: string,
+    file: FileInput,
+  ): Promise<DocumentRecord> {
     const cleanTitle = title.trim() || file.filename.trim();
     if (!cleanTitle) throw new ValidationError('a document needs a title');
     this.assertUploadable(file);
@@ -209,7 +218,12 @@ export class DocumentsService {
       approval: null,
     };
     await this.deps.repo.save(updated);
-    await this.record(documentId, editor, 'version_added', `v${version.version} (${file.filename})`);
+    await this.record(
+      documentId,
+      editor,
+      'version_added',
+      `v${version.version} (${file.filename})`,
+    );
     return updated;
   }
 
@@ -232,7 +246,8 @@ export class DocumentsService {
 
   private async deleteDocumentLocked(actor: DocumentActor, documentId: string): Promise<void> {
     const doc = await this.requireDocument(documentId);
-    if (!canManage(doc, actor)) throw new PermissionDeniedError('only the owner can delete this document');
+    if (!canManage(doc, actor))
+      throw new PermissionDeniedError('only the owner can delete this document');
     const requests = await this.deps.requests.listByDocument(documentId);
     if (requests.some((r) => r.status === 'pending')) {
       throw new ConflictError('cancel the pending signature request before deleting');
@@ -267,7 +282,11 @@ export class DocumentsService {
     };
   }
 
-  async getVersionBytes(actor: DocumentActor, documentId: string, version: number): Promise<StoredBlob> {
+  async getVersionBytes(
+    actor: DocumentActor,
+    documentId: string,
+    version: number,
+  ): Promise<StoredBlob> {
     const doc = await this.requireDocument(documentId);
     if (!canView(doc, actor)) throw new NotFoundError(`document ${documentId} not found`);
     const v = versionOf(doc, version);
@@ -279,7 +298,12 @@ export class DocumentsService {
 
   // ── Sharing & locking ──────────────────────────────────────────────────────
 
-  share(actor: DocumentActor, documentId: string, email: string, role: ShareRole): Promise<DocumentRecord> {
+  share(
+    actor: DocumentActor,
+    documentId: string,
+    email: string,
+    role: ShareRole,
+  ): Promise<DocumentRecord> {
     return this.serialized(documentId, () => this.shareLocked(actor, documentId, email, role));
   }
 
@@ -290,15 +314,20 @@ export class DocumentsService {
     role: ShareRole,
   ): Promise<DocumentRecord> {
     const doc = await this.requireDocument(documentId);
-    if (!canManage(doc, actor)) throw new PermissionDeniedError('only the owner can share this document');
+    if (!canManage(doc, actor))
+      throw new PermissionDeniedError('only the owner can share this document');
     const target = normalizeEmail(email);
-    if (!target || !target.includes('@')) throw new ValidationError('enter a valid email to share with');
+    if (!target || !target.includes('@'))
+      throw new ValidationError('enter a valid email to share with');
     if (target === doc.ownerId) throw new ValidationError('the owner already has full access');
     const now = this.deps.clock.now().toISOString();
     const existing = shareFor(doc, target);
     const shares = existing
       ? doc.shares.map((s) => (s.email === target ? { ...s, role } : s))
-      : [...doc.shares, { email: target, role, addedBy: normalizeEmail(actor.email), addedAt: now }];
+      : [
+          ...doc.shares,
+          { email: target, role, addedBy: normalizeEmail(actor.email), addedAt: now },
+        ];
     const updated = { ...doc, shares, updatedAt: now };
     await this.deps.repo.save(updated);
     await this.record(documentId, actor.email, 'shared', `${target} as ${role}`);
@@ -315,7 +344,8 @@ export class DocumentsService {
     email: string,
   ): Promise<DocumentRecord> {
     const doc = await this.requireDocument(documentId);
-    if (!canManage(doc, actor)) throw new PermissionDeniedError('only the owner can change sharing');
+    if (!canManage(doc, actor))
+      throw new PermissionDeniedError('only the owner can change sharing');
     const target = normalizeEmail(email);
     if (!shareFor(doc, target)) throw new NotFoundError(`${target} does not have access`);
     const updated = {
@@ -367,7 +397,12 @@ export class DocumentsService {
     const now = this.deps.clock.now().toISOString();
     const updated: DocumentRecord = { ...doc, lock: null, updatedAt: now };
     await this.deps.repo.save(updated);
-    await this.record(documentId, actor.email, 'unlocked', holder ? undefined : 'released by owner');
+    await this.record(
+      documentId,
+      actor.email,
+      'unlocked',
+      holder ? undefined : 'released by owner',
+    );
     return updated;
   }
 
@@ -391,7 +426,8 @@ export class DocumentsService {
     message?: string,
   ): Promise<DocumentRecord> {
     const doc = await this.requireDocument(documentId);
-    if (!canManage(doc, actor)) throw new PermissionDeniedError('only the owner can request approval');
+    if (!canManage(doc, actor))
+      throw new PermissionDeniedError('only the owner can request approval');
     if (doc.approval?.status === 'pending') {
       throw new ConflictError('an approval is already in progress');
     }
@@ -406,7 +442,12 @@ export class DocumentsService {
     });
     const updated = { ...doc, approval: flow, updatedAt: now };
     await this.deps.repo.save(updated);
-    await this.record(documentId, actor.email, 'approval_requested', flow.steps.map((s) => s.approver).join(', '));
+    await this.record(
+      documentId,
+      actor.email,
+      'approval_requested',
+      flow.steps.map((s) => s.approver).join(', '),
+    );
     await this.notifyApprover(updated, currentApprover(flow));
     return updated;
   }
@@ -499,7 +540,8 @@ export class DocumentsService {
     const open = (await this.deps.requests.listByDocument(documentId)).filter(
       (r) => r.status === 'pending',
     );
-    if (open.length > 0) throw new ConflictError('a signature request is already out for this document');
+    if (open.length > 0)
+      throw new ConflictError('a signature request is already out for this document');
     // Must be exactly an http(s) ORIGIN — it is interpolated into outbound email HTML, so a
     // Host-header-derived value with quotes/brackets/paths must never survive to a template.
     const linkBase = input.linkBase.trim().replace(/\/$/, '');
@@ -552,10 +594,13 @@ export class DocumentsService {
     requestId: string,
   ): Promise<SignatureRequest> {
     const doc = await this.requireDocument(documentId);
-    if (!canManage(doc, actor)) throw new PermissionDeniedError('only the owner can cancel this request');
+    if (!canManage(doc, actor))
+      throw new PermissionDeniedError('only the owner can cancel this request');
     const request = await this.deps.requests.get(requestId);
-    if (!request || request.documentId !== documentId) throw new NotFoundError('signature request not found');
-    if (request.status !== 'pending') throw new ConflictError('this signature request is already settled');
+    if (!request || request.documentId !== documentId)
+      throw new NotFoundError('signature request not found');
+    if (request.status !== 'pending')
+      throw new ConflictError('this signature request is already settled');
     if (allSigned(request) && !request.finalizeError) {
       // Every signature has been collected — only sealing is outstanding. Cancelling here would
       // discard a fully-executed signing round; the owner should retry sealing instead. Once a
@@ -567,7 +612,9 @@ export class DocumentsService {
     const updated: SignatureRequest = { ...request, status: 'cancelled', cancelledAt: now };
     await this.deps.requests.save(updated);
     await this.record(documentId, actor.email, 'signature_cancelled');
-    const pendingSigners = request.signers.filter((s) => s.status === 'pending').map((s) => s.email);
+    const pendingSigners = request.signers
+      .filter((s) => s.status === 'pending')
+      .map((s) => s.email);
     if (pendingSigners.length > 0) {
       await this.notify(() =>
         this.deps.notifier.send({
@@ -694,10 +741,15 @@ export class DocumentsService {
   }
 
   /** Owner retry after a finalize failure (all signatures are already collected). */
-  retryFinalize(actor: DocumentActor, documentId: string, requestId: string): Promise<SignatureRequest> {
+  retryFinalize(
+    actor: DocumentActor,
+    documentId: string,
+    requestId: string,
+  ): Promise<SignatureRequest> {
     return this.serialized(documentId, async () => {
       const doc = await this.requireDocument(documentId);
-      if (!canManage(doc, actor)) throw new PermissionDeniedError('only the owner can retry sealing');
+      if (!canManage(doc, actor))
+        throw new PermissionDeniedError('only the owner can retry sealing');
       const request = await this.deps.requests.get(requestId);
       if (!request || request.documentId !== documentId) {
         throw new NotFoundError('signature request not found');
@@ -713,7 +765,9 @@ export class DocumentsService {
   async declineByToken(token: string, reason?: string): Promise<SignatureRequest> {
     const located = await this.deps.requests.getByToken(token);
     if (!located) throw new NotFoundError('this signing link is invalid or was cancelled');
-    return this.serialized(located.request.documentId, () => this.declineByTokenLocked(token, reason));
+    return this.serialized(located.request.documentId, () =>
+      this.declineByTokenLocked(token, reason),
+    );
   }
 
   private async declineByTokenLocked(token: string, reason?: string): Promise<SignatureRequest> {
@@ -740,7 +794,11 @@ export class DocumentsService {
   }
 
   /** Authed download of the sealed, completed PDF. */
-  async getSignedBytes(actor: DocumentActor, documentId: string, requestId: string): Promise<StoredBlob> {
+  async getSignedBytes(
+    actor: DocumentActor,
+    documentId: string,
+    requestId: string,
+  ): Promise<StoredBlob> {
     const doc = await this.requireDocument(documentId);
     if (!canView(doc, actor)) throw new NotFoundError(`document ${documentId} not found`);
     const request = await this.deps.requests.get(requestId);
@@ -777,7 +835,12 @@ export class DocumentsService {
     return v.blobId;
   }
 
-  private async record(documentId: string, actor: string, action: AuditAction, detail?: string): Promise<void> {
+  private async record(
+    documentId: string,
+    actor: string,
+    action: AuditAction,
+    detail?: string,
+  ): Promise<void> {
     await this.deps.audit.append({
       id: this.deps.ids.next('aud'),
       documentId,
