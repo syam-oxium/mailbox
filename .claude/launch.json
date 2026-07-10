@@ -8,6 +8,31 @@
       "port": 3000
     },
     {
+      "name": "webmail-demo-docs",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "SEED_DEMO_DATA=true",
+        "NEXT_DIST_DIR=.next-docs",
+        "GOOGLE_MAIL_CLIENT_SECRET=fake-secret",
+        "GOOGLE_MAIL_CLIENT_ID=fake-client-id.apps.googleusercontent.com",
+        "IDENTITY_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/8da68038-a062-4c97-82fa-2e9cebf1e07b/scratchpad/preview-appdata",
+        "MAILBOX_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/8da68038-a062-4c97-82fa-2e9cebf1e07b/scratchpad/preview-appdata/mailboxes",
+        "DOMAIN_STORE_PATH=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/8da68038-a062-4c97-82fa-2e9cebf1e07b/scratchpad/preview-appdata/domains.json",
+        "ATTACHMENT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/8da68038-a062-4c97-82fa-2e9cebf1e07b/scratchpad/preview-appdata/attachments",
+        "CHAT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/8da68038-a062-4c97-82fa-2e9cebf1e07b/scratchpad/preview-appdata/chat",
+        "CHAT_ATTACHMENT_TOKEN_SECRET=devpreviewsecret0123456789abcdef",
+        "pnpm",
+        "--dir",
+        "email-platform/apps/webmail",
+        "exec",
+        "next",
+        "dev",
+        "-p",
+        "3021"
+      ],
+      "port": 3021
+    },
+    {
       "name": "webmail-observed",
       "runtimeExecutable": "env",
       "runtimeArgs": [
