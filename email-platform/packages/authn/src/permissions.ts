@@ -19,6 +19,8 @@ export type Permission =
   | 'compliance.retention.manage'
   | 'compliance.ediscovery.run'
   | 'admin.billing.manage'
+  | 'documents.use'
+  | 'documents.manage'
   | '*';
 
 const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
@@ -29,11 +31,13 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     'admin.deliverability.view',
     'admin.quarantine.review',
     'admin.security_center.view',
+    'documents.use',
+    'documents.manage',
   ],
-  supervisor: ['shared_mailbox.assign', 'shared_mailbox.manage', 'mailbox.read'],
-  agent: ['mailbox.read', 'mailbox.write', 'mailbox.send', 'shared_mailbox.assign'],
-  compliance_officer: ['compliance.retention.manage', 'compliance.ediscovery.run'],
-  user: ['mailbox.read', 'mailbox.write', 'mailbox.send'],
+  supervisor: ['shared_mailbox.assign', 'shared_mailbox.manage', 'mailbox.read', 'documents.use'],
+  agent: ['mailbox.read', 'mailbox.write', 'mailbox.send', 'shared_mailbox.assign', 'documents.use'],
+  compliance_officer: ['compliance.retention.manage', 'compliance.ediscovery.run', 'documents.use'],
+  user: ['mailbox.read', 'mailbox.write', 'mailbox.send', 'documents.use'],
 };
 
 export function permissionsForRoles(roles: Role[]): Set<Permission> {
