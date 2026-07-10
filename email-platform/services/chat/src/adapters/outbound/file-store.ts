@@ -87,6 +87,18 @@ class JsonKeyedStore<T> {
   async values(): Promise<T[]> {
     return [...(await this.load()).values()];
   }
+  /** Remove every entry matching `predicate` (item, key), persisting once. No-op when nothing matches. */
+  async deleteWhere(predicate: (item: T, key: string) => boolean): Promise<void> {
+    const map = await this.load();
+    let removed = false;
+    for (const [key, item] of map) {
+      if (predicate(item, key)) {
+        map.delete(key);
+        removed = true;
+      }
+    }
+    if (removed) await this.persist(map);
+  }
 }
 
 /**
@@ -147,6 +159,14 @@ export class FileChatRepo implements ChatRepo {
   async getConversation(id: string): Promise<Conversation | null> {
     const raw = await this.conversations.byKey(id);
     return raw ? normalizeConversation(raw) : null;
+  }
+  async deleteConversation(id: string): Promise<void> {
+    await this.ensureVersion();
+    // Remove the conversation, its whole message history, and every user's state for it (the
+    // user-state key is `${email}|${conversationId}`). Each store persists once.
+    await this.conversations.deleteWhere((c) => c.id === id);
+    await this.messages.deleteWhere((m) => m.conversationId === id);
+    await this.userStates.deleteWhere((_s, key) => key.endsWith(`|${id}`));
   }
   async listConversations(userEmail: string): Promise<Conversation[]> {
     return (await this.conversations.values())

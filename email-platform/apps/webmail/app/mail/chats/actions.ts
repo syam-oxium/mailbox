@@ -553,6 +553,41 @@ export async function archiveChannel(
   }
 }
 
+/**
+ * Admin "Delete channel": hard-delete the channel for EVERYONE (creator/admin only). The service
+ * gates authorization and publishes `conversation.deleted` so every member's sidebar drops it live.
+ */
+export async function deleteChannel(
+  conversationId: string,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.deleteChannel(conversationId, platform.owner);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/**
+ * "Delete chat for me" (channels AND DMs): hide the conversation from the signed-in user's own
+ * sidebar. Per-user only — everyone else keeps it. Pass `hidden: false` to un-hide.
+ */
+export async function setConversationHidden(
+  conversationId: string,
+  hidden: boolean,
+): Promise<{ ok: boolean; message?: string }> {
+  if (!getActor()) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.chat.setHidden(conversationId, platform.owner, hidden);
+    revalidateChats();
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
 // ── Membership ─────────────────────────────────────────────────────────────────────────────────
 
 /** Join a public channel as the signed-in user (idempotent; publishes conversation.updated). */

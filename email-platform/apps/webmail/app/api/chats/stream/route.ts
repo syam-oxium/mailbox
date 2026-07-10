@@ -7,6 +7,7 @@ import {
   type ChatEventEnvelope,
   type TypingPayload,
   type PresencePayload,
+  type ConversationDeletedPayload,
 } from '@email-platform/chat';
 
 export const runtime = 'nodejs';
@@ -102,6 +103,16 @@ export async function GET(request: Request): Promise<Response> {
             .catch(() => {
               // A transient repo read failure must not tear down a healthy stream.
             });
+          return;
+        }
+
+        // A deleted channel can no longer be looked up to authorize, so the envelope SNAPSHOTS its
+        // recipients: deliver to everyone when it was public, else only to its (now former) members.
+        if (event.type === 'conversation.deleted') {
+          const p = event.payload as ConversationDeletedPayload;
+          if (p.wasPublic || p.memberEmails.some((m) => normalizeEmail(m) === meNorm)) {
+            deliver(event);
+          }
           return;
         }
 

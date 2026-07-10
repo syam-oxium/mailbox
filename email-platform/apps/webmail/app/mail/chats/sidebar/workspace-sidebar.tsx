@@ -33,6 +33,10 @@ export interface WorkspaceSidebarProps {
   onMoveToSection?: (conversationId: string, sectionId: string | null) => void;
   /** Toggle a custom section's collapsed flag (persisted per-user). */
   onToggleSectionCollapsed?: (section: SidebarSectionVM) => void;
+  /** "Delete chat for me": hide the conversation from this user's sidebar (channels + DMs). */
+  onHideConversation?: (conversationId: string) => void;
+  /** Admin "Delete channel": hard-delete for everyone (only offered on rows where `canDelete`). */
+  onDeleteChannel?: (conversationId: string) => Promise<{ ok: boolean; message?: string }>;
 }
 
 /**
@@ -57,6 +61,8 @@ export function WorkspaceSidebar({
   onToggleStar,
   onMoveToSection,
   onToggleSectionCollapsed,
+  onHideConversation,
+  onDeleteChannel,
 }: WorkspaceSidebarProps) {
   const [createOpen, setCreateOpen] = useState(false);
   const [createSectionOpen, setCreateSectionOpen] = useState(false);
@@ -75,6 +81,15 @@ export function WorkspaceSidebar({
   const sectionOf = (c: ConversationVM): string | undefined =>
     c.sectionId && sectionIds.has(c.sectionId) ? c.sectionId : undefined;
 
+  // "Deleted for me" rows stay OUT of the sidebar — unless they have unread activity (a new message
+  // resurfaces them so nothing is missed) or are the currently-open conversation.
+  const isVisible = (c: ConversationVM): boolean =>
+    !c.hidden || (unread[c.id] ?? 0) > 0 || c.id === activeId;
+  const visibleConversations = useMemo(
+    () => conversations.filter(isVisible),
+    [conversations, unread, activeId],
+  );
+
   // Partition into Slack sections, then order each by unread → recency → muted-last (§3.4). Sectioned
   // (and unstarred) conversations are pulled OUT of the default Channels/DMs groups — Slack semantics.
   const { starred, channels, dms } = useMemo(() => {
@@ -82,15 +97,15 @@ export function WorkspaceSidebar({
       list.map((conversation) => ({ conversation, unread: unread[conversation.id] ?? 0 }));
     const inDefaultGroup = (c: ConversationVM): boolean => !c.starred && !sectionOf(c);
     return {
-      starred: orderConversations(toRows(conversations.filter((c) => c.starred))),
+      starred: orderConversations(toRows(visibleConversations.filter((c) => c.starred))),
       channels: orderConversations(
-        toRows(conversations.filter((c) => c.kind === 'channel' && inDefaultGroup(c))),
+        toRows(visibleConversations.filter((c) => c.kind === 'channel' && inDefaultGroup(c))),
       ),
       dms: orderConversations(
-        toRows(conversations.filter((c) => c.kind === 'dm' && inDefaultGroup(c))),
+        toRows(visibleConversations.filter((c) => c.kind === 'dm' && inDefaultGroup(c))),
       ),
     };
-  }, [conversations, unread, sectionIds]);
+  }, [visibleConversations, unread, sectionIds]);
 
   // Rows filed under each custom section (channels + DMs mixed), ordered like every other group.
   const rowsBySection = useMemo(() => {
@@ -98,14 +113,14 @@ export function WorkspaceSidebar({
     for (const section of sortedSections) {
       // Exclude starred rows so a starred+sectioned conversation shows ONLY under Starred (which
       // takes precedence, matching `inDefaultGroup` above) instead of double-rendering here too.
-      const rows = conversations.filter((c) => !c.starred && sectionOf(c) === section.id);
+      const rows = visibleConversations.filter((c) => !c.starred && sectionOf(c) === section.id);
       map.set(
         section.id,
         orderConversations(rows.map((c) => ({ conversation: c, unread: unread[c.id] ?? 0 }))),
       );
     }
     return map;
-  }, [conversations, unread, sortedSections, sectionIds]);
+  }, [visibleConversations, unread, sortedSections, sectionIds]);
 
   const renderRow = (c: ConversationVM) => (
     <li key={c.id}>
@@ -121,6 +136,8 @@ export function WorkspaceSidebar({
         onMoveToSection={
           onMoveToSection ? (sectionId) => onMoveToSection(c.id, sectionId) : undefined
         }
+        onHide={onHideConversation ? () => onHideConversation(c.id) : undefined}
+        onDelete={onDeleteChannel && c.canDelete ? () => onDeleteChannel(c.id) : undefined}
       />
     </li>
   );

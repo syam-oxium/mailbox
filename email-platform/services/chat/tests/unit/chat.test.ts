@@ -1132,3 +1132,82 @@ describe('persisted ids survive a restart (RandomIds — the section-1 collision
     expect(a.id).not.toBe(b.id);
   });
 });
+
+describe('deleteChannel (admin-only hard delete) + setHidden (per-user delete-for-me)', () => {
+  it('lets the creator hard-delete a channel — messages + user-state gone, event published', async () => {
+    const repo = new InMemoryChatRepo();
+    const events: ChatEventEnvelope[] = [];
+    const realtime = new InProcessChatRealtime();
+    realtime.subscribe((e) => events.push(e));
+    const { service } = createChat({ repo, realtime });
+
+    const chan = await service.createChannel('doomed', 'admin@x.com', { visibility: 'private' });
+    await service.addMembers(chan.id, ['member@x.com'], 'admin@x.com');
+    await service.sendMessage(chan.id, 'admin@x.com', 'hi');
+    await service.setStarred(chan.id, 'member@x.com', true);
+
+    await service.deleteChannel(chan.id, 'admin@x.com');
+
+    expect(await service.getConversation(chan.id)).toBeNull();
+    expect(await repo.listMessages(chan.id)).toEqual([]);
+    expect(await repo.getUserState('member@x.com', chan.id)).toBeNull();
+    // A conversation.deleted event fired, snapshotting the (private) members for delivery.
+    const deleted = events.find((e) => e.type === 'conversation.deleted');
+    expect(deleted).toBeDefined();
+    const payload = deleted!.payload as {
+      conversationId: string;
+      wasPublic: boolean;
+      memberEmails: string[];
+    };
+    expect(payload.conversationId).toBe(chan.id);
+    expect(payload.wasPublic).toBe(false);
+    expect(payload.memberEmails).toEqual(expect.arrayContaining(['admin@x.com', 'member@x.com']));
+  });
+
+  it('refuses deletion by a non-creator, and refuses deleting a legacy channel with no admin', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('team', 'admin@x.com');
+    await service.addMembers(chan.id, ['member@x.com'], 'admin@x.com');
+    // A member who is not the creator cannot delete it.
+    await expect(service.deleteChannel(chan.id, 'member@x.com')).rejects.toThrow(/admin/i);
+    // Still there.
+    expect(await service.getConversation(chan.id)).not.toBeNull();
+
+    // A DM is never admin-deletable.
+    const dm = await service.ensureDm('a@x.com', 'b@x.com');
+    await expect(service.deleteChannel(dm.id, 'a@x.com')).rejects.toThrow(/only channels/i);
+  });
+
+  it('setHidden toggles a per-user hidden flag (delete-for-me), gated by canSee', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('shared', 'me@x.com'); // public
+    await service.setHidden(chan.id, 'me@x.com', true);
+    expect((await service.getUserState(chan.id, 'me@x.com'))?.hidden).toBe(true);
+    await service.setHidden(chan.id, 'me@x.com', false);
+    expect((await service.getUserState(chan.id, 'me@x.com'))?.hidden).toBe(false);
+
+    // Cannot hide a PRIVATE conversation you can't see.
+    const priv = await service.createChannel('secret', 'owner@x.com', { visibility: 'private' });
+    await expect(service.setHidden(priv.id, 'outsider@x.com', true)).rejects.toThrow(/view/i);
+  });
+
+  it('FileChatRepo.deleteConversation removes the row, its messages, and user-state on disk', async () => {
+    const dir = await fs.mkdtemp(join(tmpdir(), 'chat-del-'));
+    try {
+      const repo = new FileChatRepo(dir);
+      const svc1 = createChat({ repo, ids: new RandomIds() }).service;
+      const chan = await svc1.createChannel('gone', 'admin@x.com', { visibility: 'private' });
+      await svc1.sendMessage(chan.id, 'admin@x.com', 'bye');
+      await svc1.setStarred(chan.id, 'admin@x.com', true);
+      await svc1.deleteChannel(chan.id, 'admin@x.com');
+
+      // A FRESH repo over the same dir must NOT see the conversation, its messages, or the user-state.
+      const repo2 = new FileChatRepo(dir);
+      expect(await repo2.getConversation(chan.id)).toBeNull();
+      expect(await repo2.listMessages(chan.id)).toEqual([]);
+      expect(await repo2.getUserState('admin@x.com', chan.id)).toBeNull();
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});

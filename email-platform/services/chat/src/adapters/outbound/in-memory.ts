@@ -65,6 +65,12 @@ export class InMemoryChatRepo implements ChatRepo {
   async saveConversation(conversation: Conversation): Promise<void> {
     this.conversations.set(conversation.id, conversation);
   }
+  async deleteConversation(id: string): Promise<void> {
+    this.conversations.delete(id);
+    for (const [mid, m] of this.messages) if (m.conversationId === id) this.messages.delete(mid);
+    const suffix = `|${id}`;
+    for (const key of this.userStates.keys()) if (key.endsWith(suffix)) this.userStates.delete(key);
+  }
   async getConversation(id: string): Promise<Conversation | null> {
     const c = this.conversations.get(id);
     return c ? normalizeConversation(c) : null;

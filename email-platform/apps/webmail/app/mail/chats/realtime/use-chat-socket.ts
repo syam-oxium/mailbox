@@ -13,6 +13,7 @@ export type ChatEventType =
   | 'message.deleted'
   | 'reaction.updated'
   | 'conversation.updated'
+  | 'conversation.deleted'
   | 'typing'
   | 'presence';
 
@@ -111,6 +112,8 @@ export interface ChatSocketHandlers {
   onMessageDeleted: (message: StreamMessage) => void;
   onReactionUpdated: (message: StreamMessage) => void;
   onConversationUpdated: (conversation: StreamConversation) => void;
+  /** A channel was deleted for everyone (admin action) — drop it from the sidebar/close it if open. */
+  onConversationDeleted?: (conversationId: string) => void;
   onTyping?: (typing: StreamTyping) => void;
   onPresence?: (presence: StreamPresence) => void;
 }
@@ -157,6 +160,15 @@ export function routeEnvelope(envelope: ChatEventEnvelope, handlers: ChatSocketH
     case 'conversation.updated':
       if (conversation) handlers.onConversationUpdated(conversation);
       return;
+    case 'conversation.deleted': {
+      const conversationId =
+        (envelope.payload as { conversationId?: string })?.conversationId ??
+        envelope.conversationId;
+      if (handlers.onConversationDeleted && conversationId) {
+        handlers.onConversationDeleted(conversationId);
+      }
+      return;
+    }
     case 'typing': {
       const { userEmail, isTyping } = envelope.payload;
       const conversationId = envelope.payload.conversationId ?? envelope.conversationId;

@@ -18,6 +18,12 @@ export interface ListMessagesOptions {
 export interface ChatRepo {
   saveConversation(conversation: Conversation): Promise<void>;
   getConversation(id: string): Promise<Conversation | null>;
+  /**
+   * Hard-delete a conversation and EVERYTHING scoped to it: its messages + thread replies, and every
+   * user's per-conversation state (starred/muted/hidden/section membership). Idempotent — deleting a
+   * missing id is a no-op. Used by the channel-admin "Delete channel".
+   */
+  deleteConversation(id: string): Promise<void>;
   /** Channels the user can see (public or member) plus DMs the user is a member of. */
   listConversations(userEmail: string): Promise<Conversation[]>;
   saveMessage(message: ChatMessage): Promise<void>;

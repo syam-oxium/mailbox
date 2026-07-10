@@ -55,6 +55,12 @@ function toConversationVM(
     memberCount: conversation.memberEmails.length,
     isMember: conversation.memberEmails.some((m) => normalizeEmail(m) === meNorm),
     createdBy: conversation.createdBy ?? '',
+    // Admin = the channel's creator (only a channel with a recorded creator is deletable-for-everyone).
+    canDelete:
+      conversation.kind === 'channel' &&
+      !!conversation.createdBy &&
+      normalizeEmail(conversation.createdBy) === meNorm,
+    hidden: state?.hidden ?? false,
     starred: state?.starred ?? false,
     muted: state?.muted ?? false,
     notificationPref: state?.notificationPref ?? 'all',

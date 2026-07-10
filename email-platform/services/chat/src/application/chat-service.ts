@@ -22,6 +22,7 @@ import {
   type SidebarSection,
 } from '../domain/sidebar-section';
 import {
+  conversationDeletedEvent,
   conversationUpdatedEvent,
   messageCreatedEvent,
   messageDeletedEvent,
@@ -389,6 +390,34 @@ export class ChatService {
     return this.updateChannel(conversationId, actorEmail, (c) => ({ ...c, archivedAt: null }));
   }
 
+  /**
+   * Delete authorization is STRICTER than manage: only the channel's admin — its creator (`createdBy`)
+   * — may hard-delete it (destructive for everyone). A legacy channel with no recorded creator (e.g.
+   * the #general seed) has no admin and cannot be deleted, so the workspace default is never nuked.
+   */
+  private assertCanDelete(conversation: Conversation, actorEmail: string): void {
+    const actor = normalizeEmail(actorEmail);
+    if (conversation.createdBy && normalizeEmail(conversation.createdBy) === actor) return;
+    throw new PermissionDeniedError('only the channel admin can delete this channel');
+  }
+
+  /**
+   * Admin "Delete channel": hard-delete a CHANNEL and everything scoped to it (messages + every user's
+   * state) for EVERYONE. Only the creator may do it. Publishes `conversation.deleted` (recipients
+   * snapshotted from the conversation BEFORE deletion, since it can't be looked up afterward) so every
+   * member's sidebar drops it live. DMs are not admin-deletable — a DM has no admin; use hide instead.
+   */
+  async deleteChannel(conversationId: string, actorEmail: string): Promise<void> {
+    const conversation = await this.requireConversation(conversationId);
+    if (conversation.kind !== 'channel') {
+      throw new ValidationError('only channels can be deleted');
+    }
+    this.assertCanDelete(conversation, actorEmail);
+    const event = conversationDeletedEvent(this.eventMeta(), conversation, isPublic(conversation));
+    await this.deps.repo.deleteConversation(conversationId);
+    this.deps.realtime.publish(event);
+  }
+
   // ── Membership ───────────────────────────────────────────────────────────────────────────────
 
   /** Join a PUBLIC channel; idempotent. Denied for private channels and DMs. */
@@ -492,6 +521,24 @@ export class ChatService {
     pref: NotificationPref,
   ): Promise<UserConversationState> {
     return this.patchUserState(conversationId, userEmail, { notificationPref: pref });
+  }
+
+  /**
+   * "Delete chat for me": per-user hide (channels AND DMs). Only affects THIS user's sidebar — the
+   * conversation and its messages are untouched for everyone else. Gated by `canSee` so you can't
+   * poke state onto a conversation you can't access. A hidden conversation resurfaces on unread
+   * activity (the sidebar re-shows it) so a message is never silently lost.
+   */
+  async setHidden(
+    conversationId: string,
+    userEmail: string,
+    hidden: boolean,
+  ): Promise<UserConversationState> {
+    const conversation = await this.requireConversation(conversationId);
+    if (!canSee(conversation, userEmail)) {
+      throw new PermissionDeniedError('not allowed to view this conversation');
+    }
+    return this.patchUserState(conversationId, userEmail, { hidden });
   }
 
   async getUserState(

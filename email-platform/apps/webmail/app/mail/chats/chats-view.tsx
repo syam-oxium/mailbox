@@ -42,6 +42,8 @@ import {
   pinMessageAction,
   unpinMessageAction,
   forwardMessageAction,
+  deleteChannel as deleteChannelAction,
+  setConversationHidden,
 } from './actions';
 import type {
   ChatsMe,
@@ -383,6 +385,12 @@ export function ChatsView({
         // Sidebar/header metadata (name, topic, membership, visibility) is server-rendered; refresh.
         router.refresh();
       },
+      onConversationDeleted: (conversationId) => {
+        // An admin deleted this channel for everyone. If it's the one I'm viewing, leave it; then
+        // refresh so the server re-renders the sidebar without it.
+        if (conversationId === activeIdRef.current) router.push('/mail/chats');
+        else router.refresh();
+      },
       onTyping: (typing) => onTypingRef.current(typing),
       onPresence: (presence) => onPresenceRef.current(presence),
     }),
@@ -410,6 +418,31 @@ export function ChatsView({
       // Fire-and-refresh: per-user state is server-rendered, so re-fetch after toggling.
       const result = await setStarredAction(conversation.id, !conversation.starred);
       if (result.ok) router.refresh();
+    },
+    [router],
+  );
+
+  // "Delete chat for me": hide the conversation from my sidebar (per-user). If it's the one I'm
+  // viewing, navigate away; either way refresh so the server re-renders without it.
+  const onHideConversation = useCallback(
+    async (conversationId: string) => {
+      const result = await setConversationHidden(conversationId, true);
+      if (!result.ok) return;
+      if (conversationId === activeIdRef.current) router.push('/mail/chats');
+      else router.refresh();
+    },
+    [router],
+  );
+
+  // Admin "Delete channel": hard-delete for everyone. The realtime `conversation.deleted` also fires
+  // for me (I'm a member), but navigate away immediately for a snappy result rather than waiting.
+  const onDeleteChannel = useCallback(
+    async (conversationId: string) => {
+      const result = await deleteChannelAction(conversationId);
+      if (!result.ok) return { ok: false, message: result.message };
+      if (conversationId === activeIdRef.current) router.push('/mail/chats');
+      else router.refresh();
+      return { ok: true };
     },
     [router],
   );
@@ -734,6 +767,8 @@ export function ChatsView({
           onToggleStar={(c) => void onToggleStar(c)}
           onMoveToSection={(id, sectionId) => void onMoveToSection(id, sectionId)}
           onToggleSectionCollapsed={(s) => void onToggleSectionCollapsed(s)}
+          onHideConversation={(id) => void onHideConversation(id)}
+          onDeleteChannel={onDeleteChannel}
         />
 
         {/* Center + optional right thread panel. On wide screens the panel is a 3rd column; on narrow

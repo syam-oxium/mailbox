@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import {
   Avatar,
   AvatarFallback,
@@ -8,7 +9,7 @@ import {
   PopoverTrigger,
   cn,
 } from '@email-platform/ui';
-import { Check, FolderInput, Hash, Lock, Star } from 'lucide-react';
+import { Check, FolderInput, Hash, Lock, MoreHorizontal, Star, Trash2, X } from 'lucide-react';
 import { avatarClass } from '@app/lib/ui-helpers';
 import { PresenceDot } from '../presence-dot';
 import type { ConversationVM, SidebarSectionVM } from '../view-models';
@@ -72,6 +73,10 @@ export interface ConversationRowProps {
   onToggleStar: () => void;
   /** Move this row into a custom section, or back to its default group with `null`. Absent = no menu. */
   onMoveToSection?: (sectionId: string | null) => void;
+  /** "Delete chat for me": hide this conversation from the user's own sidebar. Absent = no option. */
+  onHide?: () => void;
+  /** Admin "Delete channel": hard-delete for everyone. Present ONLY when the user is the channel admin. */
+  onDelete?: () => Promise<{ ok: boolean; message?: string }>;
 }
 
 /**
@@ -92,6 +97,8 @@ export function ConversationRow({
   onSelect,
   onToggleStar,
   onMoveToSection,
+  onHide,
+  onDelete,
 }: ConversationRowProps) {
   const label = conversation.title;
   const muted = conversation.muted;
@@ -163,6 +170,14 @@ export function ConversationRow({
           onMoveToSection={onMoveToSection}
         />
       )}
+      {(onHide || onDelete) && (
+        <RowMoreMenu
+          label={label}
+          isChannel={conversation.kind === 'channel'}
+          onHide={onHide}
+          onDelete={onDelete}
+        />
+      )}
       <button
         type="button"
         aria-label={conversation.starred ? `Unstar ${label}` : `Star ${label}`}
@@ -184,6 +199,120 @@ export function ConversationRow({
         />
       </button>
     </div>
+  );
+}
+
+interface RowMoreMenuProps {
+  label: string;
+  isChannel: boolean;
+  onHide?: () => void;
+  onDelete?: () => Promise<{ ok: boolean; message?: string }>;
+}
+
+/**
+ * The row's hover-revealed "…" menu: "Delete for me" (per-user hide) for any conversation, plus an
+ * admin "Delete channel" (destructive, everyone) shown only when `onDelete` is provided. Channel
+ * delete is two-step: the first click reveals a confirm button so it is never a one-tap mistake.
+ */
+function RowMoreMenu({ label, isChannel, onHide, onDelete }: RowMoreMenuProps) {
+  const [open, setOpen] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const close = () => {
+    setOpen(false);
+    setConfirming(false);
+    setError(null);
+  };
+
+  const doDelete = async () => {
+    if (!onDelete) return;
+    setBusy(true);
+    setError(null);
+    const result = await onDelete();
+    setBusy(false);
+    if (result.ok) close();
+    else setError(result.message ?? 'Could not delete the channel.');
+  };
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) {
+          setConfirming(false);
+          setError(null);
+        }
+      }}
+    >
+      <PopoverTrigger
+        aria-label={`More options for ${label}`}
+        onClick={(e) => e.stopPropagation()}
+        className={cn(
+          'flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover/row:opacity-100 data-[state=open]:opacity-100',
+        )}
+      >
+        <MoreHorizontal className="size-3.5" aria-hidden="true" />
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-56 p-1.5" onClick={(e) => e.stopPropagation()}>
+        {onHide && (
+          <button
+            type="button"
+            onClick={() => {
+              close();
+              onHide();
+            }}
+            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <X className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            Delete chat for me
+          </button>
+        )}
+        {onDelete &&
+          (confirming ? (
+            <div className="mt-1 space-y-1.5 border-t border-border px-2 pt-2">
+              <p className="text-xs text-muted-foreground">
+                Delete <span className="font-medium text-foreground">{label}</span> for everyone?
+                This can’t be undone.
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void doDelete()}
+                  className="flex items-center gap-1.5 rounded bg-destructive px-2 py-1 text-xs font-semibold text-destructive-foreground transition-colors hover:bg-destructive/90 disabled:opacity-60"
+                >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  {busy ? 'Deleting…' : 'Delete for everyone'}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setConfirming(false)}
+                  className="rounded px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  Cancel
+                </button>
+              </div>
+              {error && <p className="text-xs text-destructive">{error}</p>}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirming(true)}
+              className={cn(
+                'mt-1 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                onHide && 'border-t border-border pt-2',
+              )}
+            >
+              <Trash2 className="size-4 shrink-0" aria-hidden="true" />
+              Delete {isChannel ? 'channel' : 'conversation'}
+            </button>
+          ))}
+      </PopoverContent>
+    </Popover>
   );
 }
 

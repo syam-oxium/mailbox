@@ -17,6 +17,7 @@ export type ChatEventType =
   | 'message.deleted'
   | 'reaction.updated'
   | 'conversation.updated'
+  | 'conversation.deleted'
   | 'typing'
   | 'presence';
 
@@ -47,6 +48,18 @@ export interface ReactionUpdatedPayload {
 }
 export interface ConversationUpdatedPayload {
   conversation: Conversation;
+}
+
+/**
+ * A channel was hard-deleted by its admin (§ delete). The conversation no longer exists, so the SSE
+ * route CANNOT re-look-it-up to authorize delivery — the recipients are SNAPSHOTTED here at publish
+ * time: `wasPublic` (deliver to every connected user) or `memberEmails` (deliver to those members
+ * only). Clients drop the conversation from their sidebar and navigate away if it was open.
+ */
+export interface ConversationDeletedPayload {
+  conversationId: string;
+  wasPublic: boolean;
+  memberEmails: string[];
 }
 
 /** Ephemeral typing signal: `userEmail` started/stopped typing in `conversationId`. Never persisted. */
@@ -128,6 +141,23 @@ export function conversationUpdatedEvent(
   conversation: Conversation,
 ): ChatEventEnvelope<ConversationUpdatedPayload> {
   return envelope('conversation.updated', meta, conversation.id, { conversation });
+}
+
+/**
+ * A channel-deleted envelope. Built from the conversation BEFORE it is removed so it can snapshot the
+ * recipients (see {@link ConversationDeletedPayload}). `wasPublic` is passed by the caller since the
+ * public/legacy rule lives in the domain `isPublic`.
+ */
+export function conversationDeletedEvent(
+  meta: EnvelopeMeta,
+  conversation: Conversation,
+  wasPublic: boolean,
+): ChatEventEnvelope<ConversationDeletedPayload> {
+  return envelope('conversation.deleted', meta, conversation.id, {
+    conversationId: conversation.id,
+    wasPublic,
+    memberEmails: conversation.memberEmails,
+  });
 }
 
 /**

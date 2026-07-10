@@ -22,6 +22,7 @@ import {
   setChannelVisibility,
   archiveChannel,
   leaveChannel,
+  deleteChannel,
 } from '../actions';
 import type { ConversationVM } from '../view-models';
 
@@ -47,6 +48,7 @@ export function ChannelSettingsModal({
   const [description, setDescription] = useState(conversation.description);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const run = async (
     key: string,
@@ -212,6 +214,42 @@ export function ChannelSettingsModal({
               {busy === 'archive' ? 'Archiving…' : 'Archive channel'}
             </Button>
           </div>
+
+          {/* Admin-only hard delete (creator). Two-step so it is never a one-click mistake. */}
+          {conversation.canDelete &&
+            (confirmDelete ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3">
+                <p className="w-full text-sm font-medium">
+                  Delete <span className="font-semibold">#{conversation.title}</span> for everyone?
+                  All its messages are removed and this can’t be undone.
+                </p>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={busy === 'delete'}
+                  onClick={() => void run('delete', () => deleteChannel(conversation.id), goHome)}
+                >
+                  {busy === 'delete' ? 'Deleting…' : 'Yes, delete for everyone'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={busy === 'delete'}
+                  onClick={() => setConfirmDelete(false)}
+                >
+                  Cancel
+                </Button>
+              </div>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                className="border-destructive/50 text-destructive hover:bg-destructive/10"
+                onClick={() => setConfirmDelete(true)}
+              >
+                Delete channel…
+              </Button>
+            ))}
         </div>
       </DialogContent>
     </Dialog>

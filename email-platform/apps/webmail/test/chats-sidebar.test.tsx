@@ -34,6 +34,8 @@ function channel(id: string, title: string, extra: Partial<ConversationVM> = {})
     memberCount: 0,
     isMember: true,
     createdBy: '',
+    canDelete: false,
+    hidden: false,
     starred: false,
     muted: false,
     notificationPref: 'all',
@@ -60,6 +62,8 @@ const conversations: ConversationVM[] = [
     memberCount: 2,
     isMember: true,
     createdBy: '',
+    canDelete: false,
+    hidden: false,
     starred: false,
     muted: false,
     notificationPref: 'all',
@@ -287,5 +291,107 @@ describe('WorkspaceSidebar / custom sections', () => {
     const menu = await screen.findByRole('list', { name: 'Move to section' });
     fireEvent.click(within(menu).getByRole('button', { name: 'Projects' }));
     expect(onMoveToSection).toHaveBeenCalledWith('channel:general', 'sec:proj');
+  });
+
+  it('hides a "deleted for me" row unless it has unread or is active', () => {
+    const convs: ConversationVM[] = [
+      channel('channel:keep', 'keep'),
+      channel('channel:gone', 'gone', { hidden: true }),
+      channel('channel:loud', 'loud', { hidden: true, unread: 3 }),
+    ];
+    render(
+      <TooltipProvider>
+        <WorkspaceSidebar
+          conversations={convs}
+          activeId={null}
+          orgUsers={orgUsers}
+          unread={{ 'channel:loud': 3 }}
+          onSelect={onSelect}
+          onToggleStar={onToggleStar}
+        />
+      </TooltipProvider>,
+    );
+    const channels = screen.getByRole('region', { name: 'Channels' });
+    expect(within(channels).getByRole('button', { name: 'keep' })).toBeInTheDocument();
+    // Hidden + read + not active → filtered out.
+    expect(within(channels).queryByRole('button', { name: 'gone' })).toBeNull();
+    // Hidden but unread → resurfaced so nothing is missed.
+    expect(within(channels).getByRole('button', { name: /^loud/ })).toBeInTheDocument();
+  });
+
+  it('a hidden row is still shown when it is the active conversation', () => {
+    const convs: ConversationVM[] = [channel('channel:open', 'open', { hidden: true })];
+    render(
+      <TooltipProvider>
+        <WorkspaceSidebar
+          conversations={convs}
+          activeId="channel:open"
+          orgUsers={orgUsers}
+          onSelect={onSelect}
+          onToggleStar={onToggleStar}
+        />
+      </TooltipProvider>,
+    );
+    expect(screen.getByRole('button', { name: 'open' })).toBeInTheDocument();
+  });
+
+  it('the row ... menu offers "Delete chat for me" and calls onHideConversation', async () => {
+    const onHide = vi.fn();
+    render(
+      <TooltipProvider>
+        <WorkspaceSidebar
+          conversations={[channel('channel:x', 'x')]}
+          activeId={null}
+          orgUsers={orgUsers}
+          onSelect={onSelect}
+          onToggleStar={onToggleStar}
+          onHideConversation={onHide}
+        />
+      </TooltipProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'More options for x' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete chat for me' }));
+    expect(onHide).toHaveBeenCalledWith('channel:x');
+  });
+
+  it('hides admin "Delete channel" from a non-creator row', () => {
+    render(
+      <TooltipProvider>
+        <WorkspaceSidebar
+          conversations={[channel('channel:theirs', 'theirs', { canDelete: false })]}
+          activeId={null}
+          orgUsers={orgUsers}
+          onSelect={onSelect}
+          onToggleStar={onToggleStar}
+          onHideConversation={vi.fn()}
+          onDeleteChannel={vi.fn(async () => ({ ok: true }))}
+        />
+      </TooltipProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'More options for theirs' }));
+    // Only "Delete chat for me" is offered — no channel-wide delete for a non-admin.
+    expect(screen.getByRole('button', { name: 'Delete chat for me' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete channel' })).toBeNull();
+  });
+
+  it('creator row: Delete channel → confirm → calls onDeleteChannel', async () => {
+    const onDelete = vi.fn(async () => ({ ok: true }));
+    render(
+      <TooltipProvider>
+        <WorkspaceSidebar
+          conversations={[channel('channel:mine', 'mine', { canDelete: true })]}
+          activeId={null}
+          orgUsers={orgUsers}
+          onSelect={onSelect}
+          onToggleStar={onToggleStar}
+          onHideConversation={vi.fn()}
+          onDeleteChannel={onDelete}
+        />
+      </TooltipProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'More options for mine' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete channel' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete for everyone' }));
+    await waitFor(() => expect(onDelete).toHaveBeenCalledWith('channel:mine'));
   });
 });

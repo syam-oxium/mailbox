@@ -161,6 +161,13 @@ export interface UserConversationState {
    * conversation is shown ONLY under its section, not in the default group.
    */
   sectionId?: string | null;
+  /**
+   * "Delete chat for me": when true this user has removed the conversation from THEIR OWN sidebar.
+   * Per-user only — everyone else still sees it. The sidebar keeps it hidden until there is unread
+   * activity (a new message resurfaces it, so nothing is missed) or the user reopens it.
+   * `undefined`/absent = visible (the default).
+   */
+  hidden?: boolean;
 }
 
 /** Normalize an email for stable comparison/keys (lowercased, trimmed). */

@@ -36,6 +36,16 @@ export interface ConversationVM {
   isMember: boolean;
   /** Normalized creator email; '' for the legacy #general seed. */
   createdBy: string;
+  /**
+   * Whether the signed-in user is this channel's ADMIN (its creator) and may hard-delete it. Always
+   * false for DMs and for channels with no recorded creator (nothing to delete-for-everyone).
+   */
+  canDelete: boolean;
+  /**
+   * Whether the signed-in user has "deleted this chat for me" (per-user hide). The sidebar keeps a
+   * hidden row out of view until it has unread activity or the user reopens it.
+   */
+  hidden: boolean;
   /** Whether the signed-in user has starred this conversation. */
   starred: boolean;
   /** Whether the signed-in user has muted this conversation (muted rows show no unread badge). */

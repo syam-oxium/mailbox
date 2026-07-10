@@ -46,6 +46,8 @@ function channel(extra: Partial<ConversationVM> = {}): ConversationVM {
     memberCount: 1,
     isMember: true,
     createdBy: '',
+    canDelete: false,
+    hidden: false,
     starred: false,
     muted: false,
     notificationPref: 'all',
