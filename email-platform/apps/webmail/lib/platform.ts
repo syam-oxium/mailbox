@@ -64,6 +64,17 @@ import {
   FileHuddleRepo,
   type HuddleRepo,
 } from '@email-platform/huddle';
+import {
+  createDocuments,
+  DocumentsService,
+  FileAuditLog,
+  FileDocumentBlobStore,
+  FileDocumentRepo,
+  FileRsaSealer,
+  FileSignatureRequestRepo,
+  PdfLibStamper,
+  type Notifier as DocumentNotifier,
+} from '@email-platform/documents';
 import { S3AttachmentBlobStore } from './s3-blob-store';
 
 /**
@@ -98,6 +109,7 @@ interface Shared {
   tasks: TasksService;
   chat: ChatService;
   huddle: HuddleService;
+  documents: DocumentsService;
   mailboxes: Map<string, { service: MailboxService; repo: MailboxRepo }>;
   mailboxStoreDir: string | undefined;
   sharedMailboxId: string;
@@ -266,6 +278,36 @@ function buildShared(): Shared {
     ? new FileHuddleRepo(`${chatStoreDir}/huddle`)
     : undefined;
   const hdl = createHuddle(huddleRepo ? { repo: huddleRepo } : {});
+  // Documents (doc control + e-sign, docs/adr/doc-signing-control-plan.md). Explicit
+  // DOCUMENTS_STORE_DIR wins; otherwise co-locate with the shared identity data dir
+  // (<IDENTITY_STORE_DIR>/documents). With neither set (demo/local) fall back to in-memory stores.
+  // Emails (sign invites, approvals, completion) are sent AS the requesting user via their own
+  // mailbox — same transport as calendar iMIP — so they work with no session (external signer flow).
+  const documentsStoreDir =
+    process.env.DOCUMENTS_STORE_DIR?.trim() ||
+    (identityDir ? `${identityDir}/documents` : undefined);
+  const documentsNotifier: DocumentNotifier = {
+    async send(mail) {
+      await mailboxFor(mail.from).service.sendComposed({
+        to: mail.to,
+        subject: mail.subject,
+        body: mail.html,
+      });
+    },
+  };
+  const docs = createDocuments({
+    notifier: documentsNotifier,
+    stamper: new PdfLibStamper(),
+    ...(documentsStoreDir
+      ? {
+          repo: new FileDocumentRepo(documentsStoreDir),
+          requests: new FileSignatureRequestRepo(documentsStoreDir),
+          audit: new FileAuditLog(documentsStoreDir),
+          blobs: new FileDocumentBlobStore(`${documentsStoreDir}/blobs`),
+          sealer: new FileRsaSealer(documentsStoreDir),
+        }
+      : {}),
+  });
   return {
     identity,
     sessions: new SessionStore(),
@@ -282,6 +324,7 @@ function buildShared(): Shared {
     tasks: tsk.service,
     chat: cht.service,
     huddle: hdl.service,
+    documents: docs.service,
     mailboxes: new Map(),
     mailboxStoreDir,
     sharedMailboxId: '',
@@ -348,6 +391,7 @@ interface Platform {
   tasks: TasksService;
   chat: ChatService;
   huddle: HuddleService;
+  documents: DocumentsService;
   /** The signed-in user's mailbox (resolved per request from the session). */
   readonly mailbox: MailboxService;
   readonly repo: MailboxRepo;
@@ -372,6 +416,7 @@ export const platform: Platform = {
   tasks: shared.tasks,
   chat: shared.chat,
   huddle: shared.huddle,
+  documents: shared.documents,
   get mailbox() {
     return mailboxFor(requireEmail()).service;
   },

@@ -10,6 +10,7 @@ import {
   Contact,
   MessageSquare,
   ListTodo,
+  FileSignature,
   Settings,
   LifeBuoy,
 } from 'lucide-react';
@@ -38,6 +39,7 @@ const TOP: readonly RailModule[] = [
   { href: '/mail/contacts', label: 'Contacts', icon: Contact },
   { href: '/mail/chats', label: 'Chats', icon: MessageSquare },
   { href: '/mail/tasks', label: 'Tasks', icon: ListTodo },
+  { href: '/mail/documents', label: 'Documents', icon: FileSignature },
 ] as const;
 
 const BOTTOM: readonly RailModule[] = [

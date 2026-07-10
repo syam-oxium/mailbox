@@ -26,3 +26,19 @@ export function externalOrigin(request: Request): string {
 export function externalUrl(request: Request, path: string): URL {
   return new URL(path, `${externalOrigin(request)}/`);
 }
+
+/**
+ * Same resolution for SERVER ACTIONS, which have `next/headers` but no Request. Used to build the
+ * absolute /sign/<token> links that go out by email.
+ */
+export function externalOriginFromHeaders(headers: {
+  get(name: string): string | null;
+}): string {
+  const env = process.env.PUBLIC_ORIGIN?.trim();
+  if (env) return env.replace(/\/$/, '');
+  const forwardedHost = headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+  const forwardedProto = headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+  const host = forwardedHost || headers.get('host')?.trim();
+  if (host) return `${forwardedProto || 'http'}://${host}`;
+  return 'http://localhost:3000';
+}
