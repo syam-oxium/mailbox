@@ -190,6 +190,9 @@ importers:
       '@email-platform/domain-core':
         specifier: workspace:*
         version: link:../../packages/domain-core
+      '@email-platform/e-stamping':
+        specifier: workspace:*
+        version: link:../../services/e-stamping
       '@email-platform/external-mailbox':
         specifier: workspace:*
         version: link:../../services/external-mailbox
@@ -603,6 +606,18 @@ importers:
       pdf-lib:
         specifier: ^1.17.1
         version: 1.17.1
+
+  services/e-stamping:
+    dependencies:
+      '@email-platform/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@email-platform/domain-core':
+        specifier: workspace:*
+        version: link:../../packages/domain-core
+      '@email-platform/testkit':
+        specifier: workspace:*
+        version: link:../../packages/testkit
 
   services/external-mailbox:
     dependencies:
