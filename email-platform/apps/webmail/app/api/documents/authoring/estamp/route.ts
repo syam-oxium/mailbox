@@ -2,7 +2,7 @@ import { getActor } from '@app/lib/session';
 import { platform, ensureSeeded } from '@app/lib/platform';
 import { authoringActorFor } from '@app/lib/authoring-actor';
 import { toStampInfo } from '@app/lib/estamp-snapshot';
-import { DomainError } from '@email-platform/domain-core';
+import { isDomainError } from '@app/lib/domain-error';
 import type { StampRecord } from '@email-platform/e-stamping';
 
 export const runtime = 'nodejs';
@@ -92,7 +92,7 @@ export async function POST(request: Request): Promise<Response> {
       201,
     );
   } catch (error: unknown) {
-    if (error instanceof DomainError) return json({ error: error.message }, 400);
+    if (isDomainError(error)) return json({ error: error.message }, 400);
     return json(
       { error: error instanceof Error ? error.message : 'e-stamp acquisition failed' },
       500,

@@ -4,7 +4,7 @@ import { authoringActorFor } from '@app/lib/authoring-actor';
 import { sendAuthoredForSignature } from '@app/lib/authoring-bridge';
 import { clientContentPatch } from '@app/lib/patch-whitelist';
 import { externalOrigin } from '@app/lib/request-origin';
-import { DomainError } from '@email-platform/domain-core';
+import { isDomainError } from '@app/lib/domain-error';
 import type { ContentPatch } from '@email-platform/doc-authoring';
 
 // The render→sign bridge runs in a Route Handler (not a Server Action): it renders the authored
@@ -54,12 +54,7 @@ export async function POST(
       200,
     );
   } catch (error: unknown) {
-    const message =
-      error instanceof DomainError
-        ? error.message
-        : error instanceof Error
-          ? error.message
-          : 'Send failed';
-    return json({ error: message }, error instanceof DomainError ? 409 : 500);
+    const message = error instanceof Error ? error.message : 'Send failed';
+    return json({ error: message }, isDomainError(error) ? 409 : 500);
   }
 }
