@@ -19,6 +19,7 @@
     "@email-platform/chat": "workspace:*",
     "@email-platform/contacts": "workspace:*",
     "@email-platform/contracts": "workspace:*",
+    "@email-platform/doc-authoring": "workspace:*",
     "@email-platform/documents": "workspace:*",
     "@email-platform/domain-core": "workspace:*",
     "@email-platform/external-mailbox": "workspace:*",

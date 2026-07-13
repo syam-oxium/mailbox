@@ -29,6 +29,8 @@ const nextConfig = {
     '@email-platform/contacts',
     '@email-platform/tasks',
     '@email-platform/external-mailbox',
+    '@email-platform/documents',
+    '@email-platform/doc-authoring',
   ],
   eslint: { ignoreDuringBuilds: true },
   typescript: { ignoreBuildErrors: false },

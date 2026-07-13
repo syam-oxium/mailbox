@@ -75,6 +75,13 @@ import {
   PdfLibStamper,
   type Notifier as DocumentNotifier,
 } from '@email-platform/documents';
+import {
+  createAuthoring,
+  AuthoringService,
+  FileTemplateRepo,
+  FileAuthoredDocumentRepo,
+  PdfLibRenderer,
+} from '@email-platform/doc-authoring';
 import { S3AttachmentBlobStore } from './s3-blob-store';
 
 /**
@@ -110,6 +117,7 @@ interface Shared {
   chat: ChatService;
   huddle: HuddleService;
   documents: DocumentsService;
+  authoring: AuthoringService;
   mailboxes: Map<string, { service: MailboxService; repo: MailboxRepo }>;
   mailboxStoreDir: string | undefined;
   sharedMailboxId: string;
@@ -308,6 +316,22 @@ function buildShared(): Shared {
         }
       : {}),
   });
+  // Document authoring + templates (docs/adr/doc-authoring-plan.md). Durable stores co-locate with
+  // the identity data dir; the browserless ReactPdfRenderer turns authored blocks into the PDF that
+  // the documents service (above) then signs. The render→sign bridge lives in the app layer
+  // (documents-authoring-bridge.ts) — the two services never import each other.
+  const authoringStoreDir =
+    process.env.DOC_AUTHORING_STORE_DIR?.trim() ||
+    (identityDir ? `${identityDir}/doc-authoring` : undefined);
+  const authoring = createAuthoring({
+    renderer: new PdfLibRenderer(),
+    ...(authoringStoreDir
+      ? {
+          templates: new FileTemplateRepo(authoringStoreDir),
+          documents: new FileAuthoredDocumentRepo(authoringStoreDir),
+        }
+      : {}),
+  });
   return {
     identity,
     sessions: new SessionStore(),
@@ -325,6 +349,7 @@ function buildShared(): Shared {
     chat: cht.service,
     huddle: hdl.service,
     documents: docs.service,
+    authoring: authoring.service,
     mailboxes: new Map(),
     mailboxStoreDir,
     sharedMailboxId: '',
@@ -392,6 +417,7 @@ interface Platform {
   chat: ChatService;
   huddle: HuddleService;
   documents: DocumentsService;
+  authoring: AuthoringService;
   /** The signed-in user's mailbox (resolved per request from the session). */
   readonly mailbox: MailboxService;
   readonly repo: MailboxRepo;
@@ -417,6 +443,7 @@ export const platform: Platform = {
   chat: shared.chat,
   huddle: shared.huddle,
   documents: shared.documents,
+  authoring: shared.authoring,
   get mailbox() {
     return mailboxFor(requireEmail()).service;
   },
