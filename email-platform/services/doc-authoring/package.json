@@ -1,0 +1,23 @@
+{
+  "name": "@email-platform/doc-authoring",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "lint": "eslint src",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:unit": "vitest run",
+    "test:integration": "vitest run -c ../../vitest.integration.ts",
+    "build": "node -e \"\""
+  },
+  "dependencies": {
+    "@email-platform/contracts": "workspace:*",
+    "@email-platform/domain-core": "workspace:*",
+    "@email-platform/testkit": "workspace:*",
+    "pdf-lib": "^1.17.1"
+  }
+}
