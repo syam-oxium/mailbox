@@ -85,6 +85,13 @@ export interface SendMessageOptions {
 const DEFAULT_CHANNEL_ID = 'channel:general';
 const DEFAULT_CHANNEL_NAME = 'general';
 
+/**
+ * The reserved sender email for SYSTEM lifecycle messages (huddle "🎧 Huddle started" / "Huddle
+ * ended …"). It is never a conversation member, so it is posted only through {@link
+ * ChatService.sendSystemMessage}, which deliberately does NOT gate on `canSee`.
+ */
+const SYSTEM_SENDER_EMAIL = 'system';
+
 export class ChatService {
   constructor(private readonly deps: ChatDeps) {}
 
@@ -214,6 +221,35 @@ export class ChatService {
       ...(opts?.attachments && opts.attachments.length > 0
         ? { attachments: opts.attachments }
         : {}),
+    };
+    await this.deps.repo.saveMessage(message);
+    this.deps.realtime.publish(messageCreatedEvent(this.eventMeta(), message));
+    return message;
+  }
+
+  /**
+   * Post a SYSTEM lifecycle message into a conversation as the trusted internal `system` sender —
+   * the huddle "🎧 Huddle started" / "Huddle ended …" records (huddle plan §5.1). Unlike {@link
+   * sendMessage} this does NOT gate on `canSee`: `system` is never a conversation member, yet these
+   * messages are the legitimate side effect of an ALREADY-authorized action — the huddle whose
+   * `conversationId` was `canSee`-checked for the real user when the ticket was minted. Without this
+   * bypass a huddle in a DM or a private channel could never post its lifecycle messages, and because
+   * `startOrJoin` AWAITS the "started" post, the whole huddle would fail to start there (only public
+   * channels, visible to everyone, worked). The SOLE caller is the internal huddle→chat bridge route,
+   * itself authenticated by the shared `HUDDLE_CHAT_BRIDGE_SECRET`, so this never widens a
+   * client-reachable surface. Validates the body and that the conversation exists; the archived check
+   * is intentionally skipped so a channel archived mid-call can still record "Huddle ended".
+   */
+  async sendSystemMessage(conversationId: string, body: string): Promise<ChatMessage> {
+    const clean = sanitizeBody(body ?? '');
+    if (!clean) throw new ValidationError('a system message needs a body');
+    const conversation = await this.requireConversation(conversationId);
+    const message: ChatMessage = {
+      id: this.deps.ids.next('msg'),
+      conversationId: conversation.id,
+      senderEmail: SYSTEM_SENDER_EMAIL,
+      body: clean,
+      createdAt: this.deps.clock.now().toISOString(),
     };
     await this.deps.repo.saveMessage(message);
     this.deps.realtime.publish(messageCreatedEvent(this.eventMeta(), message));

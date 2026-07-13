@@ -136,6 +136,58 @@ describe('chat / service (SYS-CHT-001)', () => {
   });
 });
 
+describe('chat / sendSystemMessage — huddle lifecycle posts bypass canSee', () => {
+  it('posts a system message into a DM where `system` is NOT a member (sendMessage would reject)', async () => {
+    const { service } = createChat();
+    const dm = await service.ensureDm('a@acme.com', 'b@acme.com');
+    // Baseline: the plain send gate rejects the non-member `system` sender — this is exactly why huddles
+    // in DMs used to fail before `sendSystemMessage` existed.
+    await expect(service.sendMessage(dm.id, 'system', '🎧 Huddle started')).rejects.toThrow();
+    // The system path posts it anyway (the huddle was already authorized at ticket mint).
+    const msg = await service.sendSystemMessage(dm.id, '🎧 Huddle started');
+    expect(msg.senderEmail).toBe('system');
+    const msgs = await service.listMessages(dm.id);
+    expect(msgs.map((m) => m.senderEmail)).toEqual(['system']);
+    expect(msgs.map((m) => m.body)).toEqual(['🎧 Huddle started']);
+  });
+
+  it('posts a system message into a PRIVATE channel where `system` is NOT a member', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('secret-room', 'me@acme.com', {
+      visibility: 'private',
+    });
+    await expect(service.sendMessage(chan.id, 'system', 'Huddle ended (2m 5s)')).rejects.toThrow();
+    const msg = await service.sendSystemMessage(chan.id, '  Huddle ended (2m 5s)  ');
+    expect(msg.senderEmail).toBe('system');
+    // Body is sanitized/trimmed like any message.
+    expect(msg.body).toBe('Huddle ended (2m 5s)');
+  });
+
+  it('still posts into a public channel (unchanged behavior)', async () => {
+    const { service } = createChat();
+    const chan = await service.createChannel('planning', 'me@acme.com');
+    const msg = await service.sendSystemMessage(chan.id, '🎧 Huddle started');
+    expect(msg.senderEmail).toBe('system');
+  });
+
+  it('rejects an empty body and a missing conversation', async () => {
+    const { service } = createChat();
+    const dm = await service.ensureDm('a@acme.com', 'b@acme.com');
+    await expect(service.sendSystemMessage(dm.id, '   ')).rejects.toThrow(/body/);
+    await expect(service.sendSystemMessage('channel:does-not-exist', 'hi')).rejects.toThrow();
+  });
+
+  it('publishes a message.created envelope so the lifecycle line appears live', async () => {
+    const { service, realtime } = createChat({ realtime: new InProcessChatRealtime() });
+    const events: ChatEventEnvelope[] = [];
+    const unsubscribe = realtime.subscribe((e) => events.push(e));
+    const dm = await service.ensureDm('a@acme.com', 'b@acme.com');
+    await service.sendSystemMessage(dm.id, '🎧 Huddle started');
+    unsubscribe();
+    expect(events.some((e) => e.type === 'message.created')).toBe(true);
+  });
+});
+
 describe('chat / realtime (SYS-CHT-001)', () => {
   it('sendMessage publishes a message.created envelope; unsubscribe stops delivery', async () => {
     const { service, realtime } = createChat({ realtime: new InProcessChatRealtime() });

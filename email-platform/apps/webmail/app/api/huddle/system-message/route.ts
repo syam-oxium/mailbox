@@ -2,9 +2,6 @@ import { platform } from '@app/lib/platform';
 
 export const dynamic = 'force-dynamic';
 
-/** The system sender for huddle lifecycle messages ("🎧 Huddle started" / "Huddle ended …"). */
-const SYSTEM_SENDER = 'system';
-
 interface SystemMessagePayload {
   conversationId?: string;
   body?: string;
@@ -40,11 +37,15 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   try {
-    const message = await platform.chat.sendMessage(conversationId, SYSTEM_SENDER, body);
+    // `sendSystemMessage` posts as the trusted internal `system` sender WITHOUT the `canSee`
+    // membership gate — `system` is never a conversation member, so a DM or private-channel huddle
+    // (which the ticket already authorized for the real user) can post its lifecycle messages too.
+    // Previously this used `sendMessage(..., 'system', ...)`, which `canSee` rejected everywhere but
+    // public channels, so only public-channel huddles could start.
+    const message = await platform.chat.sendSystemMessage(conversationId, body);
     return Response.json({ id: message.id });
   } catch {
-    // The conversation may be gone/archived or the system sender not a member — surface a 4xx without
-    // leaking the internal error text.
+    // The conversation may be gone — surface a 4xx without leaking the internal error text.
     return new Response('could not post message', { status: 422 });
   }
 }

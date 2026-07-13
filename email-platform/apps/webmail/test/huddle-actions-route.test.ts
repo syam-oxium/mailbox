@@ -17,6 +17,7 @@ const actor = vi.fn();
 const getConversationFn = vi.fn();
 const activeForConversationFn = vi.fn();
 const sendMessageFn = vi.fn();
+const sendSystemMessageFn = vi.fn();
 const ensureDmFn = vi.fn();
 
 vi.mock('@app/lib/session', () => ({
@@ -28,6 +29,7 @@ vi.mock('@app/lib/platform', () => ({
     chat: {
       getConversation: (id: string) => getConversationFn(id),
       sendMessage: (...args: unknown[]) => sendMessageFn(...args),
+      sendSystemMessage: (...args: unknown[]) => sendSystemMessageFn(...args),
       ensureDm: (...args: unknown[]) => ensureDmFn(...args),
     },
     huddle: {
@@ -70,6 +72,7 @@ beforeEach(() => {
   getConversationFn.mockReset();
   activeForConversationFn.mockReset();
   sendMessageFn.mockReset();
+  sendSystemMessageFn.mockReset();
   ensureDmFn.mockReset();
   process.env.HUDDLE_TICKET_SECRET = TICKET_SECRET;
   process.env.HUDDLE_CHAT_BRIDGE_SECRET = BRIDGE_SECRET;
@@ -280,28 +283,41 @@ describe('POST /api/huddle/system-message', () => {
       req({ conversationId: CONV_ID, body: '🎧 Huddle started' }, 'wrong-secret'),
     );
     expect(res.status).toBe(401);
-    expect(sendMessageFn).not.toHaveBeenCalled();
+    expect(sendSystemMessageFn).not.toHaveBeenCalled();
   });
 
   it('rejects a missing bridge secret with 401', async () => {
     const res = await POST(req({ conversationId: CONV_ID, body: 'hi' }));
     expect(res.status).toBe(401);
-    expect(sendMessageFn).not.toHaveBeenCalled();
+    expect(sendSystemMessageFn).not.toHaveBeenCalled();
   });
 
-  it('posts the system message and returns its id with a valid secret', async () => {
-    sendMessageFn.mockResolvedValue({ id: 'msg_42' });
+  it('posts via sendSystemMessage (bypasses canSee) and returns its id with a valid secret', async () => {
+    sendSystemMessageFn.mockResolvedValue({ id: 'msg_42' });
+    // CONV_ID is a private DM — `system` is not a member, so the route MUST use the system path, not
+    // `sendMessage` (which would be rejected by canSee). This is the fix for "huddle only works in
+    // public channels": DM + private-channel huddles can now post their lifecycle messages.
     const res = await POST(
       req({ conversationId: CONV_ID, body: '🎧 Huddle started' }, BRIDGE_SECRET),
     );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ id: 'msg_42' });
-    expect(sendMessageFn).toHaveBeenCalledWith(CONV_ID, 'system', '🎧 Huddle started');
+    expect(sendSystemMessageFn).toHaveBeenCalledWith(CONV_ID, '🎧 Huddle started');
+    // It must NOT fall back to the membership-gated plain send.
+    expect(sendMessageFn).not.toHaveBeenCalled();
+  });
+
+  it('maps a system-message post failure to 422', async () => {
+    sendSystemMessageFn.mockRejectedValue(new Error('conversation gone'));
+    const res = await POST(
+      req({ conversationId: CONV_ID, body: 'Huddle ended (1m)' }, BRIDGE_SECRET),
+    );
+    expect(res.status).toBe(422);
   });
 
   it('rejects a payload missing conversationId/body with 400', async () => {
     const res = await POST(req({ conversationId: '' }, BRIDGE_SECRET));
     expect(res.status).toBe(400);
-    expect(sendMessageFn).not.toHaveBeenCalled();
+    expect(sendSystemMessageFn).not.toHaveBeenCalled();
   });
 });
