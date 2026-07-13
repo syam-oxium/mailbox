@@ -98,6 +98,46 @@ describe('authored documents', () => {
     await expect(service.updateDocument(OWNER, doc.id, { title: 'x' })).rejects.toThrow(/sent/);
   });
 
+  it('attaches and detaches an e-stamp snapshot via ContentPatch (SYS-DAU-006)', async () => {
+    const { service } = setup();
+    const doc = await service.createBlank(OWNER, 'Agreement');
+    expect(doc.stamp).toBeNull();
+    const stamp = {
+      stampId: 'stamp-1',
+      certificateNumber: 'IN-EST/KL/2026/ABCD',
+      documentType: 'AGREEMENT',
+      stampValue: 500,
+      currency: 'INR',
+      payableState: 'KL',
+      issuedBy: 'e-Stamp (simulated) — KL',
+      issuedAt: '2026-07-14T10:00:00.000Z',
+      validUntil: '2027-07-14T10:00:00.000Z',
+      parties: ['A', 'B'],
+      status: 'acquired' as const,
+      hasUploadedDoc: false,
+      simulated: true,
+    };
+    const stamped = await service.updateDocument(OWNER, doc.id, { stamp });
+    expect(stamped.stamp?.certificateNumber).toBe('IN-EST/KL/2026/ABCD');
+    // an unrelated patch keeps the stamp
+    const retitled = await service.updateDocument(OWNER, doc.id, { title: 'Renamed' });
+    expect(retitled.stamp?.stampId).toBe('stamp-1');
+    // explicit null detaches
+    const detached = await service.updateDocument(OWNER, doc.id, { stamp: null });
+    expect(detached.stamp).toBeNull();
+    // malformed snapshots are rejected (defense-in-depth against forged client payloads)
+    await expect(
+      service.updateDocument(OWNER, doc.id, {
+        stamp: { ...stamp, stampValue: 'lots' as unknown as number },
+      }),
+    ).rejects.toThrow(/stampValue/);
+    await expect(
+      service.updateDocument(OWNER, doc.id, {
+        stamp: { ...stamp, status: 'forged' as 'acquired' },
+      }),
+    ).rejects.toThrow(/unknown status/);
+  });
+
   it('saves an authored document back as a template', async () => {
     const { service } = setup();
     const doc = await service.createBlank(OWNER, 'Reusable');

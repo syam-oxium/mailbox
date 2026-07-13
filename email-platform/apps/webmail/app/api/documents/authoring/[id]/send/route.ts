@@ -2,6 +2,7 @@ import { getActor } from '@app/lib/session';
 import { platform, ensureSeeded } from '@app/lib/platform';
 import { authoringActorFor } from '@app/lib/authoring-actor';
 import { sendAuthoredForSignature } from '@app/lib/authoring-bridge';
+import { clientContentPatch } from '@app/lib/patch-whitelist';
 import { externalOrigin } from '@app/lib/request-origin';
 import { DomainError } from '@email-platform/domain-core';
 import type { ContentPatch } from '@email-platform/doc-authoring';
@@ -33,7 +34,12 @@ export async function POST(
 
   try {
     if (body.patch) {
-      await platform.authoring.updateDocument(authoringActorFor(actor), params.id, body.patch);
+      // Whitelist: a client payload must never smuggle a `stamp` snapshot (forged e-stamp page).
+      await platform.authoring.updateDocument(
+        authoringActorFor(actor),
+        params.id,
+        clientContentPatch(body.patch),
+      );
     }
     const result = await sendAuthoredForSignature(actor, params.id, {
       message: typeof body.message === 'string' ? body.message : undefined,

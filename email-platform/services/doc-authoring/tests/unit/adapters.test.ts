@@ -7,8 +7,10 @@ import {
   FileAuthoredDocumentRepo,
   FileTemplateRepo,
   PdfLibRenderer,
+  prependPdf,
   type AuthoredDocument,
   type Block,
+  type DocumentStampInfo,
   type RenderInput,
   type Template,
 } from '../../src/index';
@@ -53,6 +55,7 @@ describe('file stores', () => {
       variableValues: {},
       roles: [],
       bindings: [],
+      stamp: null,
       status: 'draft',
       signingDocumentId: null,
       createdAt: '2026-07-14T10:00:00.000Z',
@@ -104,5 +107,110 @@ describe('pdf-lib renderer', () => {
     expect(String.fromCharCode(...bytes.slice(0, 5))).toBe('%PDF-');
     const pdf = await PDFDocument.load(bytes);
     expect(pdf.getPageCount()).toBe(2); // split at the page-break
+  });
+
+  it('opens a stamped agreement with the e-stamp certificate page + metadata (SYS-DAU-006)', async () => {
+    const stamp: DocumentStampInfo = {
+      stampId: 'stamp-1',
+      certificateNumber: 'IN-EST/KL/2026/ABCD',
+      documentType: 'AGREEMENT',
+      stampValue: 500,
+      currency: 'INR',
+      payableState: 'KL',
+      issuedBy: 'e-Stamp (simulated) — KL',
+      issuedAt: '2026-07-14T10:00:00.000Z',
+      validUntil: '2027-07-14T10:00:00.000Z',
+      parties: ['Acme Inc', 'Globex Corporation'],
+      status: 'acquired',
+      hasUploadedDoc: false,
+      simulated: true,
+    };
+    const input: RenderInput = {
+      title: 'Service Agreement',
+      content: [{ id: 't', type: 'text', runs: [{ text: 'Terms.' }] }],
+      variables: [],
+      variableValues: {},
+      roles: [],
+      stamp,
+    };
+    const bytes = await new PdfLibRenderer().render(input);
+    const pdf = await PDFDocument.load(bytes);
+    expect(pdf.getPageCount()).toBe(2); // stamp certificate page + one content page
+    expect(pdf.getSubject()).toContain('IN-EST/KL/2026/ABCD');
+    expect(pdf.getKeywords()).toContain('stamp-1');
+    // no stamp → single page, no stamp metadata
+    const plain = await new PdfLibRenderer().render({ ...input, stamp: null });
+    expect((await PDFDocument.load(plain)).getPageCount()).toBe(1);
+    // uploaded e-stamp paper → the bridge prepends the real PDF, so no generated page here
+    const uploaded = await new PdfLibRenderer().render({
+      ...input,
+      stamp: { ...stamp, hasUploadedDoc: true },
+    });
+    expect((await PDFDocument.load(uploaded)).getPageCount()).toBe(1);
+  });
+
+  it('survives non-Latin text everywhere (WinAnsi-safe fallback)', async () => {
+    const input: RenderInput = {
+      title: 'करार / Agreement 🤝',
+      content: [
+        { id: 'h', type: 'heading', level: 1, runs: [{ text: 'Deal 🤝 “smart quotes”' }] },
+        {
+          id: 't',
+          type: 'text',
+          runs: [{ text: '本契約は双方の合意に基づく。Consideration: ₹5,00,000' }],
+        },
+        {
+          id: 'tbl',
+          type: 'table',
+          header: true,
+          rows: [[[{ text: 'पक्ष' }], [{ text: '₹500' }]]],
+        },
+        {
+          id: 'f',
+          type: 'field',
+          fieldType: 'signature',
+          roleId: 'r1',
+          label: 'हस्ताक्षर',
+          required: true,
+        },
+      ],
+      variables: [],
+      variableValues: {},
+      roles: [{ id: 'r1', name: 'श्री रमेश', color: '#2563eb' }],
+      stamp: {
+        stampId: 'stamp-1',
+        certificateNumber: 'IN-EST/KL/2026/ABCD',
+        documentType: 'AGREEMENT',
+        stampValue: 500,
+        currency: 'INR',
+        payableState: 'KL',
+        issuedBy: 'e-Stamp (simulated) — KL',
+        issuedAt: 't',
+        validUntil: 't',
+        parties: ['श्री रमेश कुमार', 'Acme Inc'],
+        status: 'acquired',
+        hasUploadedDoc: false,
+        simulated: true,
+      },
+    };
+    const bytes = await new PdfLibRenderer().render(input);
+    expect((await PDFDocument.load(bytes)).getPageCount()).toBe(2);
+  });
+
+  it('prepends an uploaded e-stamp PDF ahead of the rendered instrument', async () => {
+    const front = await PDFDocument.create();
+    front.addPage([595, 842]);
+    front.addPage([595, 842]);
+    const body = await PDFDocument.create();
+    body.setTitle('Instrument');
+    body.addPage([595, 842]);
+
+    const merged = await prependPdf(
+      new Uint8Array(await front.save()),
+      new Uint8Array(await body.save()),
+    );
+    const result = await PDFDocument.load(merged);
+    expect(result.getPageCount()).toBe(3);
+    expect(result.getTitle()).toBe('Instrument'); // body metadata wins
   });
 });

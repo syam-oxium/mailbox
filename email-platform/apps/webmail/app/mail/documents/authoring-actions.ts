@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { platform } from '@app/lib/platform';
 import { getActor } from '@app/lib/session';
 import { documentActor } from '@app/lib/documents-actor';
+import { clientContentPatch } from '@app/lib/patch-whitelist';
 import type { ActionResult } from '@app/lib/action-types';
 import type {
   Actor as AuthoringActor,
@@ -66,7 +67,8 @@ export async function saveDocument(id: string, patch: SaveDocumentPatch): Promis
   const actor = authoringActor();
   if (!actor) return { ok: false, message: 'Please sign in.' };
   try {
-    await platform.authoring.updateDocument(actor, id, patch);
+    // Whitelist: a client payload must never smuggle a `stamp` snapshot (forged e-stamp page).
+    await platform.authoring.updateDocument(actor, id, clientContentPatch(patch));
     return { ok: true };
   } catch (error: unknown) {
     return { ok: false, message: getErrorMessage(error) };

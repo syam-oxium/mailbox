@@ -3,6 +3,7 @@ export * from './domain/variables';
 export * from './domain/recipients';
 export * from './domain/template';
 export * from './domain/document';
+export * from './domain/stamp-info';
 export * from './application/authoring-service';
 export type {
   AuthoredDocumentRepo,
@@ -21,7 +22,7 @@ export {
   SystemClock,
 } from './adapters/outbound/in-memory';
 export { FileAuthoredDocumentRepo, FileTemplateRepo } from './adapters/outbound/file-store';
-export { PdfLibRenderer } from './adapters/outbound/pdf-lib-renderer';
+export { PdfLibRenderer, prependPdf } from './adapters/outbound/pdf-lib-renderer';
 
 import { AuthoringService, type AuthoringDeps } from './application/authoring-service';
 import {

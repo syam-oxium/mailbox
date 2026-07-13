@@ -7,6 +7,7 @@
 import type { BlockDocument } from './blocks';
 import type { VariableDef, VariableValues } from './variables';
 import type { RecipientBinding, RecipientRole } from './recipients';
+import type { DocumentStampInfo } from './stamp-info';
 
 export type AuthoredDocumentStatus = 'draft' | 'sent';
 
@@ -21,6 +22,8 @@ export interface AuthoredDocument {
   variableValues: VariableValues;
   roles: RecipientRole[];
   bindings: RecipientBinding[];
+  /** e-Stamp snapshot for stamped agreements (SYS-DAU-006); null for plain documents. */
+  stamp: DocumentStampInfo | null;
   status: AuthoredDocumentStatus;
   /** Set once sent: the services/documents document id the rendered PDF became. */
   signingDocumentId: string | null;

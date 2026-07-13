@@ -82,6 +82,13 @@ import {
   FileAuthoredDocumentRepo,
   PdfLibRenderer,
 } from '@email-platform/doc-authoring';
+import {
+  createEStamping,
+  gatewayFromEnv,
+  EStampingService,
+  FileStampRepo,
+  FileStampBlobStore,
+} from '@email-platform/e-stamping';
 import { S3AttachmentBlobStore } from './s3-blob-store';
 
 /**
@@ -118,6 +125,7 @@ interface Shared {
   huddle: HuddleService;
   documents: DocumentsService;
   authoring: AuthoringService;
+  estamping: EStampingService;
   mailboxes: Map<string, { service: MailboxService; repo: MailboxRepo }>;
   mailboxStoreDir: string | undefined;
   sharedMailboxId: string;
@@ -332,6 +340,21 @@ function buildShared(): Shared {
         }
       : {}),
   });
+  // India e-stamping (docs/adr/e-stamping-plan.md). The provider gateway goes live only when
+  // ESTAMP_API_URL + ESTAMP_CLIENT_ID + ESTAMP_CLIENT_SECRET are set (same dormant-until-env
+  // convention as the calendar connectors); otherwise stamps are issued by the clearly-marked
+  // simulated gateway so the whole flow works in demo/dev.
+  const estampStoreDir =
+    process.env.ESTAMP_STORE_DIR?.trim() || (identityDir ? `${identityDir}/e-stamping` : undefined);
+  const est = createEStamping({
+    gateway: gatewayFromEnv(process.env),
+    ...(estampStoreDir
+      ? {
+          repo: new FileStampRepo(estampStoreDir),
+          blobs: new FileStampBlobStore(`${estampStoreDir}/blobs`),
+        }
+      : {}),
+  });
   return {
     identity,
     sessions: new SessionStore(),
@@ -350,6 +373,7 @@ function buildShared(): Shared {
     huddle: hdl.service,
     documents: docs.service,
     authoring: authoring.service,
+    estamping: est.service,
     mailboxes: new Map(),
     mailboxStoreDir,
     sharedMailboxId: '',
@@ -418,6 +442,7 @@ interface Platform {
   huddle: HuddleService;
   documents: DocumentsService;
   authoring: AuthoringService;
+  estamping: EStampingService;
   /** The signed-in user's mailbox (resolved per request from the session). */
   readonly mailbox: MailboxService;
   readonly repo: MailboxRepo;
@@ -444,6 +469,7 @@ export const platform: Platform = {
   huddle: shared.huddle,
   documents: shared.documents,
   authoring: shared.authoring,
+  estamping: shared.estamping,
   get mailbox() {
     return mailboxFor(requireEmail()).service;
   },

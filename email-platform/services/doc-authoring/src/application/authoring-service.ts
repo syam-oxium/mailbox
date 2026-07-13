@@ -9,6 +9,7 @@ import {
   type RecipientRole,
 } from '../domain/recipients';
 import type { VariableDef, VariableValues } from '../domain/variables';
+import { assertStampInfo, type DocumentStampInfo } from '../domain/stamp-info';
 import type {
   AuthoredDocumentRepo,
   Clock,
@@ -46,6 +47,8 @@ export interface ContentPatch {
   roles?: RecipientRole[];
   variableValues?: VariableValues;
   bindings?: RecipientBinding[];
+  /** e-Stamp snapshot; explicit null detaches the stamp. */
+  stamp?: DocumentStampInfo | null;
 }
 
 /** Two default roles so a fresh document can place fields immediately. */
@@ -169,6 +172,7 @@ export class AuthoringService {
       ownerId: normalizeEmail(actor.email),
       variableValues: {},
       bindings: [],
+      stamp: null,
       status: 'draft',
       signingDocumentId: null,
       createdAt: now,
@@ -193,6 +197,12 @@ export class AuthoringService {
       roles: patch.roles ?? doc.roles,
       variableValues: patch.variableValues ?? doc.variableValues,
       bindings: patch.bindings ? this.cleanBindings(patch.bindings) : doc.bindings,
+      stamp:
+        patch.stamp !== undefined
+          ? patch.stamp === null
+            ? null
+            : assertStampInfo(patch.stamp)
+          : (doc.stamp ?? null),
       updatedAt: this.deps.clock.now().toISOString(),
     };
     await this.deps.documents.save(updated);
@@ -235,6 +245,7 @@ export class AuthoringService {
       variables: doc.variables,
       variableValues: doc.variableValues,
       roles: doc.roles,
+      stamp: doc.stamp ?? null,
     };
     return { bytes: await this.deps.renderer.render(input), title: doc.title };
   }

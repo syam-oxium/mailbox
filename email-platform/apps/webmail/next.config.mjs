@@ -31,6 +31,7 @@ const nextConfig = {
     '@email-platform/external-mailbox',
     '@email-platform/documents',
     '@email-platform/doc-authoring',
+    '@email-platform/e-stamping',
   ],
   eslint: { ignoreDuringBuilds: true },
   typescript: { ignoreBuildErrors: false },

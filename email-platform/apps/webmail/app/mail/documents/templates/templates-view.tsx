@@ -3,13 +3,14 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Badge, Button, cn } from '@email-platform/ui';
-import { FilePlus2, FileText, LayoutTemplate, Trash2 } from 'lucide-react';
+import { FilePlus2, FileText, LayoutTemplate, Stamp, Trash2 } from 'lucide-react';
 import {
   createBlankDocument,
   createDocumentFromTemplate,
   deleteAuthoredDocument,
   deleteTemplate,
 } from '../authoring-actions';
+import { EStampDialog } from './estamp-dialog';
 
 export interface TemplateItem {
   id: string;
@@ -76,6 +77,21 @@ export function TemplatesView({
             <span className="font-medium">Blank document</span>
             <span className="text-xs text-muted-foreground">Build from an empty canvas</span>
           </button>
+
+          <EStampDialog
+            trigger={
+              <button
+                disabled={pending}
+                className="flex h-full w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-amber-500/40 bg-card p-8 text-center transition-colors hover:border-amber-500/70 hover:bg-accent"
+              >
+                <Stamp className="size-8 text-amber-600 dark:text-amber-500" aria-hidden="true" />
+                <span className="font-medium">E-stamped agreement</span>
+                <span className="text-xs text-muted-foreground">
+                  Acquire an India e-stamp — or attach yours — as page one
+                </span>
+              </button>
+            }
+          />
 
           {templates.map((t) => (
             <div

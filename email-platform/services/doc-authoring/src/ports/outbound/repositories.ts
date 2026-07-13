@@ -3,6 +3,7 @@ import type { VariableDef, VariableValues } from '../../domain/variables';
 import type { RecipientRole } from '../../domain/recipients';
 import type { Template } from '../../domain/template';
 import type { AuthoredDocument } from '../../domain/document';
+import type { DocumentStampInfo } from '../../domain/stamp-info';
 
 export interface Clock {
   now(): Date;
@@ -32,6 +33,8 @@ export interface RenderInput {
   variables: VariableDef[];
   variableValues: VariableValues;
   roles: RecipientRole[];
+  /** When present, the renderer opens the PDF with the e-stamp certificate page. */
+  stamp?: DocumentStampInfo | null;
 }
 
 /** Renders a block document to PDF bytes (browserless). Implemented in adapters only. */

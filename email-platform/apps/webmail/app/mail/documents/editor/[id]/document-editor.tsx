@@ -29,6 +29,7 @@ import {
   Plus,
   Send,
   SeparatorHorizontal,
+  Stamp,
   Table as TableIcon,
   Type,
 } from 'lucide-react';
@@ -38,6 +39,7 @@ import type {
   RecipientRole,
 } from '@email-platform/doc-authoring/domain/recipients';
 import type { VariableDef, VariableValues } from '@email-platform/doc-authoring/domain/variables';
+import type { DocumentStampInfo } from '@email-platform/doc-authoring/domain/stamp-info';
 import { BlockEditor, fieldTypeLabel, newBlock } from './block-editors';
 import { saveAsTemplate, saveDocument, type SaveDocumentPatch } from '../../authoring-actions';
 
@@ -70,6 +72,7 @@ export interface DocumentEditorProps {
   variableValues: VariableValues;
   roles: RecipientRole[];
   bindings: RecipientBinding[];
+  stamp: DocumentStampInfo | null;
 }
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
@@ -250,6 +253,8 @@ export function DocumentEditor(props: DocumentEditorProps) {
           {error}
         </p>
       )}
+
+      {props.stamp && <StampBanner stamp={props.stamp} />}
 
       <div className="flex min-h-0 flex-1">
         {/* Canvas */}
@@ -453,6 +458,32 @@ export function DocumentEditor(props: DocumentEditorProps) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+function StampBanner({ stamp }: { stamp: DocumentStampInfo }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-sm text-amber-800 dark:text-amber-300">
+      <Stamp className="size-4 shrink-0" aria-hidden="true" />
+      <span className="font-medium">e-Stamped</span>
+      <span className="text-amber-700/80 dark:text-amber-300/80">
+        {stamp.certificateNumber} · ₹{stamp.stampValue} · {stamp.payableState}
+        {stamp.parties.length > 0 && ` · ${stamp.parties.join(' / ')}`}
+      </span>
+      {stamp.simulated && (
+        <Badge variant="secondary" className="bg-amber-500/20 text-amber-800 dark:text-amber-200">
+          Simulated
+        </Badge>
+      )}
+      {stamp.status === 'pending' && (
+        <Badge variant="secondary" className="bg-amber-500/20 text-amber-800 dark:text-amber-200">
+          Payment pending
+        </Badge>
+      )}
+      <span className="ml-auto text-xs text-amber-700/70 dark:text-amber-300/70">
+        Becomes page 1 of the rendered agreement
+      </span>
     </div>
   );
 }

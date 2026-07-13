@@ -21,7 +21,8 @@
     "baseUrl": ".",
     "paths": {
       "@app/*": ["./*"],
-      "@email-platform/doc-authoring/*": ["../../services/doc-authoring/src/*"]
+      "@email-platform/doc-authoring/*": ["../../services/doc-authoring/src/*"],
+      "@email-platform/e-stamping/*": ["../../services/e-stamping/src/*"]
     }
   },
   "include": [

@@ -3,7 +3,7 @@
  * reference a role by id. An authored document binds each role to a concrete recipient. Pure.
  */
 
-import { ValidationError } from '@email-platform/domain-core';
+import { ValidationError } from '@email-platform/domain-core/errors';
 
 /** A slot in the document (e.g. "Client") that fields are assigned to. */
 export interface RecipientRole {

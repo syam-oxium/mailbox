@@ -3,7 +3,7 @@
  * roles. A document is created FROM a template (or blank). Pure entity + validators.
  */
 
-import { ValidationError } from '@email-platform/domain-core';
+import { ValidationError } from '@email-platform/domain-core/errors';
 import type { BlockDocument } from './blocks';
 import type { VariableDef } from './variables';
 import type { RecipientRole } from './recipients';
