@@ -113,6 +113,13 @@ services:
       GOOGLE_MAIL_CLIENT_SECRET: ${GOOGLE_MAIL_CLIENT_SECRET:-}
       OUTLOOK_MAIL_CLIENT_ID: ${OUTLOOK_MAIL_CLIENT_ID:-}
       OUTLOOK_MAIL_CLIENT_SECRET: ${OUTLOOK_MAIL_CLIENT_SECRET:-}
+      # India e-stamping provider (CAP-EST). Set all three to issue REAL stamps via the provider's
+      # REST API; with any unset the flow falls back to the simulated (non-legal) issuer. Store lives
+      # on the data volume by default (<IDENTITY_STORE_DIR>/e-stamping). ESTAMP_SCOPE is optional.
+      ESTAMP_API_URL: ${ESTAMP_API_URL:-}
+      ESTAMP_CLIENT_ID: ${ESTAMP_CLIENT_ID:-}
+      ESTAMP_CLIENT_SECRET: ${ESTAMP_CLIENT_SECRET:-}
+      ESTAMP_SCOPE: ${ESTAMP_SCOPE:-}
     volumes:
       - appdata:/data
     expose:

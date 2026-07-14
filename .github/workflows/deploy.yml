@@ -52,6 +52,10 @@ jobs:
           GOOGLE_CALENDAR_CLIENT_SECRET: ${{ secrets.GOOGLE_CALENDAR_CLIENT_SECRET }}
           OUTLOOK_CALENDAR_CLIENT_ID: ${{ secrets.OUTLOOK_CALENDAR_CLIENT_ID }}
           OUTLOOK_CALENDAR_CLIENT_SECRET: ${{ secrets.OUTLOOK_CALENDAR_CLIENT_SECRET }}
+          ESTAMP_API_URL: ${{ secrets.ESTAMP_API_URL }}
+          ESTAMP_CLIENT_ID: ${{ secrets.ESTAMP_CLIENT_ID }}
+          ESTAMP_CLIENT_SECRET: ${{ secrets.ESTAMP_CLIENT_SECRET }}
+          ESTAMP_SCOPE: ${{ secrets.ESTAMP_SCOPE }}
         run: |
           set -euo pipefail
           ENV_FILE=/opt/email-platform/deploy/compose/.env
@@ -77,6 +81,10 @@ jobs:
           upsert GOOGLE_CALENDAR_CLIENT_SECRET "$GOOGLE_CALENDAR_CLIENT_SECRET"
           upsert OUTLOOK_CALENDAR_CLIENT_ID "$OUTLOOK_CALENDAR_CLIENT_ID"
           upsert OUTLOOK_CALENDAR_CLIENT_SECRET "$OUTLOOK_CALENDAR_CLIENT_SECRET"
+          upsert ESTAMP_API_URL "$ESTAMP_API_URL"
+          upsert ESTAMP_CLIENT_ID "$ESTAMP_CLIENT_ID"
+          upsert ESTAMP_CLIENT_SECRET "$ESTAMP_CLIENT_SECRET"
+          upsert ESTAMP_SCOPE "$ESTAMP_SCOPE"
 
       - name: Rebuild + roll the compose stack forward
         run: |
