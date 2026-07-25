@@ -1,9 +1,15 @@
 import { promises as fs } from 'node:fs';
 import { dirname } from 'node:path';
+import type { OrganizationId } from '@email-platform/domain-core';
 import { isSuperAdmin, type User } from '../../domain/user';
 import type { OrgUnit } from '../../domain/org-unit';
 import type { DomainRegistration } from '../../domain/domain-registration';
-import { DEFAULT_ORGANIZATION, type OrganizationProfile } from '../../domain/organization';
+import {
+  DEFAULT_ORGANIZATION,
+  DEFAULT_ORGANIZATION_ID,
+  type Organization,
+  type OrganizationProfile,
+} from '../../domain/organization';
 import type {
   DomainRepository,
   OrganizationRepository,
@@ -76,6 +82,10 @@ class JsonKeyedStore<T> {
   async values(): Promise<T[]> {
     return [...(await this.load()).values()];
   }
+  async remove(key: string): Promise<void> {
+    const map = await this.load();
+    if (map.delete(key)) await this.persist(map);
+  }
 }
 
 export class FileUserRepository implements UserRepository {
@@ -134,58 +144,73 @@ export class FileDomainRepository implements DomainRepository {
 }
 
 /**
- * Durable, mtime-aware store for the SINGLE organization profile — one JSON object (not a keyed
- * array). Reads merge the on-disk object over DEFAULT_ORGANIZATION so a fresh install or a partial
- * legacy file yields a complete profile. Writes are atomic (temp+rename, 0600). Mirrors
- * JsonKeyedStore's mtime-aware reload + serialized write-chain so a read-only process (webmail)
- * observes another process's (admin) writes without a restart. Single-writer per file is assumed.
+ * Durable, mtime-aware store for the deployment's organisations — a keyed JSON array like the other
+ * repositories. Also owns the migration off the pre-multi-org layout: when a legacy single-profile
+ * file (org-profile.json, one JSON object) is provided, its content is served as the DEFAULT
+ * organisation until a saved default supersedes it — so an existing deployment keeps its name,
+ * signature template, and documents with no explicit migration step, and the legacy file is never
+ * written again. Writes are atomic (temp+rename, 0600); single-writer per file is assumed.
  */
 export class FileOrganizationRepository implements OrganizationRepository {
-  private cache: OrganizationProfile | null = null;
-  private mtimeMs = -1;
-  private writeChain: Promise<void> = Promise.resolve();
+  private readonly store: JsonKeyedStore<Organization>;
+  /** Cached legacy default org ([] = no legacy file). The legacy file is frozen, so cache forever. */
+  private legacy: Organization[] | null = null;
 
-  constructor(private readonly filePath: string) {}
+  constructor(
+    filePath: string,
+    private readonly legacyProfilePath?: string,
+  ) {
+    this.store = new JsonKeyedStore(filePath, (o) => o.id);
+  }
 
-  private async load(): Promise<OrganizationProfile> {
-    let stat: Awaited<ReturnType<typeof fs.stat>>;
+  private async loadLegacy(): Promise<Organization[]> {
+    if (this.legacy) return this.legacy;
+    if (!this.legacyProfilePath) return (this.legacy = []);
     try {
-      stat = await fs.stat(this.filePath);
+      const raw = await fs.readFile(this.legacyProfilePath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<OrganizationProfile>;
+      const stat = await fs.stat(this.legacyProfilePath);
+      this.legacy = [
+        {
+          ...DEFAULT_ORGANIZATION,
+          ...parsed,
+          documents: parsed.documents ?? [],
+          id: DEFAULT_ORGANIZATION_ID,
+          // Best available creation signal for a record that never carried one.
+          createdAt: stat.mtime.toISOString(),
+        },
+      ];
     } catch (err: unknown) {
-      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
-        // No profile saved yet (fresh install) — the defaults are the correct starting point.
-        this.cache = this.cache ?? DEFAULT_ORGANIZATION;
-        return this.cache;
-      }
-      // Any OTHER stat failure (EACCES, EIO, …) must fail loud, not masquerade as "no profile".
-      throw err;
+      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
+      this.legacy = [];
     }
-    if (this.cache && stat.mtimeMs === this.mtimeMs) return this.cache;
-    const raw = await fs.readFile(this.filePath, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<OrganizationProfile>;
-    // Merge over defaults so a partial/legacy object still yields every field.
-    this.cache = {
-      ...DEFAULT_ORGANIZATION,
-      ...parsed,
-      documents: parsed.documents ?? DEFAULT_ORGANIZATION.documents,
-    };
-    this.mtimeMs = stat.mtimeMs;
-    return this.cache;
+    return this.legacy;
   }
 
-  async get(): Promise<OrganizationProfile> {
-    return this.load();
+  save(org: Organization): Promise<void> {
+    return this.store.put(org);
   }
 
-  save(profile: OrganizationProfile): Promise<void> {
-    this.writeChain = this.writeChain.then(async () => {
-      await fs.mkdir(dirname(this.filePath), { recursive: true });
-      const tmp = `${this.filePath}.tmp`;
-      await fs.writeFile(tmp, JSON.stringify(profile, null, 2), { mode: 0o600 });
-      await fs.rename(tmp, this.filePath);
-      this.cache = profile;
-      this.mtimeMs = (await fs.stat(this.filePath)).mtimeMs;
-    });
-    return this.writeChain;
+  async get(id: OrganizationId): Promise<Organization | null> {
+    const stored = await this.store.byKey(id);
+    if (stored) return stored;
+    if (id === DEFAULT_ORGANIZATION_ID) return (await this.loadLegacy())[0] ?? null;
+    return null;
+  }
+
+  async all(): Promise<Organization[]> {
+    const stored = await this.store.values();
+    // A saved default org supersedes the legacy profile; until then the legacy content stands in.
+    if (stored.some((o) => o.id === DEFAULT_ORGANIZATION_ID)) return stored;
+    return [...(await this.loadLegacy()), ...stored];
+  }
+
+  /**
+   * Delete a stored organisation. The service layer forbids deleting the default organisation, so
+   * the legacy-profile fallback (which only ever materialises the default) can never resurrect a
+   * deleted record here.
+   */
+  remove(id: OrganizationId): Promise<void> {
+    return this.store.remove(id);
   }
 }

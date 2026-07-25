@@ -3,7 +3,8 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import type { Role } from '@email-platform/contracts';
-import type { UserId } from '@email-platform/domain-core';
+import type { OrganizationId, UserId } from '@email-platform/domain-core';
+import { DEFAULT_ORGANIZATION_ID, domainOrgId } from '@email-platform/identity-directory';
 import { randomToken } from '@email-platform/crypto';
 import { sanitizeEmailHtml } from '@email-platform/ui';
 import { platform } from './platform';
@@ -177,12 +178,25 @@ export async function startDomainVerification(
   const actor = getActor();
   if (!actor) return { ok: false, message: 'Not authenticated' };
   try {
+    // Which organisation the domain belongs to; an absent/blank field means the default org.
+    const orgId = String(formData.get('orgId') ?? '').trim();
     const reg = await platform.identity.service.startDomainVerification(
       actor,
       String(formData.get('domain') ?? ''),
+      ...(orgId ? [orgId as OrganizationId] : []),
     );
     revalidatePath('/domains');
-    return { ok: true, message: `Publish TXT "email-platform-site-verification=${reg.token}"` };
+    // Re-adding an existing domain is idempotent and NEVER reassigns it — say so instead of
+    // letting the picker's choice look applied when it wasn't.
+    const requested = (orgId || DEFAULT_ORGANIZATION_ID) as OrganizationId;
+    const kept =
+      domainOrgId(reg) !== requested
+        ? ' This domain was already registered and stays with its current organisation — use Move on its card to reassign it.'
+        : '';
+    return {
+      ok: true,
+      message: `Publish TXT "email-platform-site-verification=${reg.token}"${kept}`,
+    };
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : 'Could not start verification' };
   }
@@ -213,21 +227,101 @@ export async function checkDomain(_prev: ActionResult, formData: FormData): Prom
 const MAX_ORG_DOCUMENT_BYTES = 10 * 1024 * 1024;
 
 /**
- * Update the organisation name + website (guarded in the identity service). When the form carries a
- * `signatureTemplate` (the company signature editor), it is sanitised with the shared email sanitiser
- * and forwarded too. {{variables}} are plain text, so they survive sanitisation untouched. The field
- * is only forwarded when present, so the details form (which omits it) never wipes the template.
+ * Create an additional organisation (name + optional website), then jump straight into its
+ * settings page so the admin can finish the profile (signature template, documents, domains).
+ */
+export async function createOrganisation(
+  _prev: ActionResult,
+  formData: FormData,
+): Promise<ActionResult> {
+  const actor = getActor();
+  if (!actor) return { ok: false, message: 'Not authenticated' };
+  let orgId = '';
+  try {
+    const name = String(formData.get('name') ?? '').trim();
+    if (name === '') {
+      return { ok: false, message: 'Enter the organisation name.' };
+    }
+    const org = await platform.identity.service.createOrganization(actor, {
+      name,
+      website: String(formData.get('website') ?? '').trim(),
+    });
+    orgId = org.id;
+    revalidatePath('/organisation');
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : 'Could not create organisation' };
+  }
+  redirect(`/organisation/${orgId}`);
+}
+
+/**
+ * Delete an organisation (guarded in the identity service: never the default one, and never while
+ * domains are still assigned to it). On success the admin lands back on the organisations list.
+ */
+export async function deleteOrganisation(
+  _prev: ActionResult,
+  formData: FormData,
+): Promise<ActionResult> {
+  const actor = getActor();
+  if (!actor) return { ok: false, message: 'Not authenticated' };
+  try {
+    const orgId = String(formData.get('orgId') ?? '').trim();
+    if (orgId === '') {
+      return { ok: false, message: 'Missing organisation reference.' };
+    }
+    await platform.identity.service.deleteOrganization(actor, orgId as OrganizationId);
+    revalidatePath('/organisation');
+    revalidatePath('/domains');
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : 'Could not delete organisation' };
+  }
+  redirect('/organisation');
+}
+
+/** Move a registered domain to another organisation (guarded in the identity service). */
+export async function moveDomain(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
+  const actor = getActor();
+  if (!actor) return { ok: false, message: 'Not authenticated' };
+  try {
+    const domain = String(formData.get('domain') ?? '').trim();
+    const orgId = String(formData.get('orgId') ?? '').trim();
+    if (domain === '' || orgId === '') {
+      return { ok: false, message: 'Missing domain or organisation reference.' };
+    }
+    await platform.identity.service.assignDomainOrganization(
+      actor,
+      domain,
+      orgId as OrganizationId,
+    );
+    revalidatePath('/domains');
+    revalidatePath('/organisation');
+    return { ok: true, message: `Moved ${domain}.` };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : 'Could not move domain' };
+  }
+}
+
+/**
+ * Update an organisation's name + website (guarded in the identity service); the target org rides
+ * along as a hidden `orgId` field. When the form carries a `signatureTemplate` (the company
+ * signature editor), it is sanitised with the shared email sanitiser and forwarded too.
+ * {{variables}} are plain text, so they survive sanitisation untouched. The field is only
+ * forwarded when present, so the details form (which omits it) never wipes the template.
  */
 export async function updateOrg(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
   const actor = getActor();
   if (!actor) return { ok: false, message: 'Not authenticated' };
   try {
+    const orgId = String(formData.get('orgId') ?? '').trim();
+    if (orgId === '') {
+      return { ok: false, message: 'Missing organisation reference.' };
+    }
     const name = String(formData.get('name') ?? '').trim();
     if (name === '') {
       return { ok: false, message: 'Enter your organisation name.' };
     }
     const rawTemplate = formData.get('signatureTemplate');
-    await platform.identity.service.updateOrganization(actor, {
+    await platform.identity.service.updateOrganization(actor, orgId as OrganizationId, {
       name,
       website: String(formData.get('website') ?? '').trim(),
       ...(rawTemplate === null
@@ -235,6 +329,7 @@ export async function updateOrg(_prev: ActionResult, formData: FormData): Promis
         : { signatureTemplate: sanitizeEmailHtml(String(rawTemplate)) }),
     });
     revalidatePath('/organisation');
+    revalidatePath(`/organisation/${orgId}`);
     return { ok: true, message: 'Organisation details saved.' };
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : 'Could not save organisation' };
@@ -242,8 +337,9 @@ export async function updateOrg(_prev: ActionResult, formData: FormData): Promis
 }
 
 /**
- * Upload a company document: read the posted file into bytes, enforce a non-empty ~10MB cap, then
- * hand the bytes + metadata to the identity service (which stores the blob and appends its metadata).
+ * Upload a company document to one organisation: read the posted file into bytes, enforce a
+ * non-empty ~10MB cap, then hand the bytes + metadata to the identity service (which stores the
+ * blob and appends its metadata to that organisation).
  */
 export async function uploadOrgDocument(
   _prev: ActionResult,
@@ -252,6 +348,10 @@ export async function uploadOrgDocument(
   const actor = getActor();
   if (!actor) return { ok: false, message: 'Not authenticated' };
   try {
+    const orgId = String(formData.get('orgId') ?? '').trim();
+    if (orgId === '') {
+      return { ok: false, message: 'Missing organisation reference.' };
+    }
     const file = formData.get('file');
     if (!(file instanceof File) || file.size === 0) {
       return { ok: false, message: 'Choose a file to upload.' };
@@ -260,25 +360,25 @@ export async function uploadOrgDocument(
       return { ok: false, message: 'File is too large — the limit is 10 MB.' };
     }
     const bytes = new Uint8Array(await file.arrayBuffer());
-    await platform.identity.service.addOrgDocument(actor, {
+    await platform.identity.service.addOrgDocument(actor, orgId as OrganizationId, {
       filename: file.name,
       contentType: file.type || 'application/octet-stream',
       bytes,
     });
-    revalidatePath('/organisation');
+    revalidatePath(`/organisation/${orgId}`);
     return { ok: true, message: `Uploaded ${file.name}.` };
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : 'Could not upload document' };
   }
 }
 
-/** Remove a company document (bytes + metadata) by id. */
-export async function deleteOrgDocument(id: string): Promise<ActionResult> {
+/** Remove one organisation's company document (bytes + metadata) by id. */
+export async function deleteOrgDocument(orgId: string, id: string): Promise<ActionResult> {
   const actor = getActor();
   if (!actor) return { ok: false, message: 'Not authenticated' };
   try {
-    await platform.identity.service.removeOrgDocument(actor, id);
-    revalidatePath('/organisation');
+    await platform.identity.service.removeOrgDocument(actor, orgId as OrganizationId, id);
+    revalidatePath(`/organisation/${orgId}`);
     return { ok: true };
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : 'Could not delete document' };

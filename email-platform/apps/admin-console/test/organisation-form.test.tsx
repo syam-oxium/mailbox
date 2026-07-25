@@ -13,18 +13,20 @@ import { OrgDocuments } from '@app/app/(admin)/organisation/org-documents';
 
 describe('OrganisationForm (org identity)', () => {
   it('pre-fills the name and website inputs', () => {
-    render(<OrganisationForm name="Acme Inc." website="https://acme.com" />);
+    render(<OrganisationForm orgId="org-default" name="Acme Inc." website="https://acme.com" />);
     expect(screen.getByLabelText('Organisation name')).toHaveValue('Acme Inc.');
     expect(screen.getByLabelText('Website')).toHaveValue('https://acme.com');
   });
 
   it('requires the organisation name', () => {
-    render(<OrganisationForm name="" website="" />);
+    render(<OrganisationForm orgId="org-default" name="" website="" />);
     expect(screen.getByLabelText('Organisation name')).toBeRequired();
   });
 
   it('has no axe violations', async () => {
-    const { container } = render(<OrganisationForm name="Acme Inc." website="acme.com" />);
+    const { container } = render(
+      <OrganisationForm orgId="org-default" name="Acme Inc." website="acme.com" />,
+    );
     await expectNoA11yViolations(container);
   });
 });
@@ -36,12 +38,12 @@ describe('OrgDocuments (company documents)', () => {
   ];
 
   it('shows an empty state when there are no documents', () => {
-    render(<OrgDocuments documents={[]} />);
+    render(<OrgDocuments orgId="org-default" documents={[]} />);
     expect(screen.getByText('No company documents uploaded yet.')).toBeInTheDocument();
   });
 
   it('lists each document with a human-readable size and a delete control', () => {
-    render(<OrgDocuments documents={DOCS} />);
+    render(<OrgDocuments orgId="org-default" documents={DOCS} />);
     expect(screen.getByText('certificate.pdf')).toBeInTheDocument();
     expect(screen.getByText('2.0 KB')).toBeInTheDocument();
     expect(screen.getByText('1.5 MB')).toBeInTheDocument();
@@ -49,14 +51,14 @@ describe('OrgDocuments (company documents)', () => {
   });
 
   it('exposes a file upload control', () => {
-    render(<OrgDocuments documents={[]} />);
+    render(<OrgDocuments orgId="org-default" documents={[]} />);
     const input = screen.getByLabelText('Document to upload');
     expect(input).toHaveAttribute('type', 'file');
     expect(input).toHaveAttribute('name', 'file');
   });
 
   it('has no axe violations', async () => {
-    const { container } = render(<OrgDocuments documents={DOCS} />);
+    const { container } = render(<OrgDocuments orgId="org-default" documents={DOCS} />);
     await expectNoA11yViolations(container);
   });
 });

@@ -8,13 +8,18 @@ import {
   ValidationError,
   type UserId,
   type OrgUnitId,
+  type OrganizationId,
 } from '@email-platform/domain-core';
 import { randomToken } from '@email-platform/crypto';
 import { can } from '@email-platform/authn';
 import type { Role } from '@email-platform/contracts';
 import { type User, requiresPhishingResistant2sv } from '../domain/user';
 import { type OrgUnit, wouldCreateCycle } from '../domain/org-unit';
-import { type DomainRegistration, verificationTxtRecord } from '../domain/domain-registration';
+import {
+  domainOrgId,
+  verificationTxtRecord,
+  type DomainRegistration,
+} from '../domain/domain-registration';
 import {
   requiredDnsRecords,
   gradeTxt,
@@ -26,9 +31,11 @@ import {
 import { assertCanBootstrap, type GenesisRequest } from '../domain/genesis';
 import { detectProviderFromNs, type DnsProviderInfo } from '../domain/dns-provider';
 import {
+  DEFAULT_ORGANIZATION_ID,
+  defaultOrganization,
   normalizeWebsite,
+  type Organization,
   type OrgDocument,
-  type OrganizationProfile,
 } from '../domain/organization';
 import type {
   Clock,
@@ -54,7 +61,7 @@ export interface IdentityServiceDeps {
   domainConnect: DomainConnectSettingsPort;
   dkim: DkimKeyGeneratorPort;
   mailDns: MailDnsConfig;
-  organization: OrganizationRepository;
+  organizations: OrganizationRepository;
   orgDocuments: OrgDocumentBlobStore;
   ids: IdGenerator;
   clock: Clock;
@@ -230,85 +237,215 @@ export class IdentityService {
     return this.deps.users.list();
   }
 
-  /** Open read (like listUsers): any authenticated caller may view the org profile. */
-  async getOrganization(): Promise<OrganizationProfile> {
-    return this.deps.organization.get();
+  /**
+   * Open read (like listUsers): every deployment has at least the implicit default organisation,
+   * which appears here even before its first save. Default first, then oldest-first — a stable
+   * order for the admin list and pickers.
+   */
+  async listOrganizations(): Promise<Organization[]> {
+    const stored = await this.deps.organizations.all();
+    const withDefault = stored.some((o) => o.id === DEFAULT_ORGANIZATION_ID)
+      ? stored
+      : [defaultOrganization(), ...stored];
+    return [...withDefault].sort((a, b) => {
+      if (a.id === DEFAULT_ORGANIZATION_ID) return -1;
+      if (b.id === DEFAULT_ORGANIZATION_ID) return 1;
+      return a.createdAt.localeCompare(b.createdAt);
+    });
+  }
+
+  /** Open read: one organisation by id. The default organisation always resolves (lazily). */
+  async getOrganization(id: OrganizationId = DEFAULT_ORGANIZATION_ID): Promise<Organization> {
+    const stored = await this.deps.organizations.get(id);
+    if (stored) return stored;
+    if (id === DEFAULT_ORGANIZATION_ID) return defaultOrganization();
+    throw new NotFoundError('Organisation not found');
   }
 
   /**
-   * Update the org name + website (guarded: mail-policy managers). Website is normalized. The
-   * signature template is optional: when omitted the existing value is left untouched (read-modify-
-   * write), so a name/website edit never wipes the template and vice-versa.
+   * Open read: the organisation a mail domain belongs to — how webmail resolves the sender's org
+   * identity (name, signature template, documents). Unregistered domains and registrations from
+   * before multi-org resolve to the default organisation; a dangling org reference degrades to the
+   * default profile rather than failing mail chrome.
    */
-  async updateOrganization(
+  async organizationForDomain(domain: string): Promise<Organization> {
+    const reg = await this.deps.domains.get(domain);
+    const orgId = reg ? domainOrgId(reg) : DEFAULT_ORGANIZATION_ID;
+    const stored = await this.deps.organizations.get(orgId);
+    return stored ?? this.getOrganization();
+  }
+
+  /** Create an additional organisation alongside the default one (guarded: mail-policy managers). */
+  async createOrganization(
     actor: Actor,
-    input: { name: string; website?: string; signatureTemplate?: string },
-  ): Promise<OrganizationProfile> {
+    input: { name: string; website?: string },
+  ): Promise<Organization> {
     assert(
       can(actor.roles, 'admin.mail_policy.manage'),
       () => new PermissionDeniedError('Not permitted'),
     );
-    if (input.name.trim() === '') throw new ValidationError('Organization name is required');
-    const current = await this.deps.organization.get();
-    const updated: OrganizationProfile = {
+    if (input.name.trim() === '') throw new ValidationError('Organisation name is required');
+    const org: Organization = {
+      id: newId<'OrganizationId'>(),
+      name: input.name.trim(),
+      website: normalizeWebsite(input.website ?? ''),
+      documents: [],
+      signatureTemplate: '',
+      createdAt: this.deps.clock.now().toISOString(),
+    };
+    await this.deps.organizations.save(org);
+    return org;
+  }
+
+  /**
+   * Delete an organisation and its document blobs (guarded: mail-policy managers). Two invariants
+   * keep tenancy resolvable: the default organisation can never be deleted (it is the fallback
+   * every unassigned/legacy domain and user resolves to), and an organisation with domains still
+   * assigned must have them moved or the delete is refused — so no domain is ever left pointing at
+   * a missing organisation.
+   */
+  async deleteOrganization(actor: Actor, orgId: OrganizationId): Promise<void> {
+    assert(
+      can(actor.roles, 'admin.mail_policy.manage'),
+      () => new PermissionDeniedError('Not permitted'),
+    );
+    if (orgId === DEFAULT_ORGANIZATION_ID) {
+      throw new ConflictError('The default organisation cannot be deleted.');
+    }
+    const org = await this.deps.organizations.get(orgId);
+    assert(!!org, () => new NotFoundError('Organisation not found'));
+    const assigned = (await this.deps.domains.all()).filter((d) => domainOrgId(d) === orgId);
+    if (assigned.length > 0) {
+      throw new ConflictError(
+        `This organisation still has ${assigned.length} domain${assigned.length === 1 ? '' : 's'} ` +
+          `assigned (${assigned.map((d) => d.domain).join(', ')}). Move them to another ` +
+          `organisation first.`,
+      );
+    }
+    for (const doc of org.documents) {
+      await this.deps.orgDocuments.delete(doc.id);
+    }
+    await this.deps.organizations.remove(orgId);
+  }
+
+  /**
+   * Move a registered domain to another organisation (guarded: mail-policy managers). The domain's
+   * users pick up the new organisation's identity (name, signature template, documents) on their
+   * next webmail resolve — tokens and DKIM material are untouched.
+   */
+  async assignDomainOrganization(
+    actor: Actor,
+    domain: string,
+    orgId: OrganizationId,
+  ): Promise<DomainRegistration> {
+    assert(
+      can(actor.roles, 'admin.mail_policy.manage'),
+      () => new PermissionDeniedError('Not permitted'),
+    );
+    const reg = await this.deps.domains.get(domain);
+    assert(!!reg, () => new NotFoundError('Domain registration not found'));
+    // Rejects an unknown organisation (the default one always resolves).
+    const org = await this.getOrganization(orgId);
+    const updated: DomainRegistration = { ...reg, orgId: org.id };
+    await this.deps.domains.save(updated);
+    return updated;
+  }
+
+  /**
+   * Update an organisation's name + website (guarded: mail-policy managers). Website is normalized.
+   * The signature template is optional: when omitted the existing value is left untouched (read-
+   * modify-write), so a name/website edit never wipes the template and vice-versa.
+   */
+  async updateOrganization(
+    actor: Actor,
+    orgId: OrganizationId,
+    input: { name: string; website?: string; signatureTemplate?: string },
+  ): Promise<Organization> {
+    assert(
+      can(actor.roles, 'admin.mail_policy.manage'),
+      () => new PermissionDeniedError('Not permitted'),
+    );
+    if (input.name.trim() === '') throw new ValidationError('Organisation name is required');
+    const current = await this.getOrganization(orgId);
+    const updated: Organization = {
       ...current,
       name: input.name.trim(),
       website: normalizeWebsite(input.website ?? ''),
       signatureTemplate: input.signatureTemplate ?? current.signatureTemplate,
+      // First save of the implicit default organisation stamps its creation time.
+      createdAt: current.createdAt || this.deps.clock.now().toISOString(),
     };
-    await this.deps.organization.save(updated);
+    await this.deps.organizations.save(updated);
     return updated;
   }
 
-  /** Store document bytes + append its metadata to the profile (guarded). */
+  /** Store document bytes + append its metadata to the organisation (guarded). */
   async addOrgDocument(
     actor: Actor,
+    orgId: OrganizationId,
     input: { filename: string; contentType: string; bytes: Uint8Array },
   ): Promise<OrgDocument> {
     assert(
       can(actor.roles, 'admin.mail_policy.manage'),
       () => new PermissionDeniedError('Not permitted'),
     );
+    const current = await this.getOrganization(orgId);
     const doc: OrgDocument = {
-      id: this.deps.ids.next('doc'),
+      // Random (not sequential): document metadata + blobs are DURABLE, and a sequential counter
+      // resets on every restart — a reused id would silently overwrite another document's blob
+      // (and, with multi-org, could cross organisations). Legacy 'doc-N' ids keep resolving; only
+      // newly minted ids change shape.
+      id: `doc-${newId<'OrgDocId'>()}`,
       filename: input.filename,
       contentType: input.contentType,
       sizeBytes: input.bytes.length,
       uploadedAt: this.deps.clock.now().toISOString(),
     };
     await this.deps.orgDocuments.put(doc.id, input.bytes);
-    const current = await this.deps.organization.get();
-    const updated: OrganizationProfile = {
+    const updated: Organization = {
       ...current,
       documents: [...current.documents, doc],
+      createdAt: current.createdAt || this.deps.clock.now().toISOString(),
     };
-    await this.deps.organization.save(updated);
+    await this.deps.organizations.save(updated);
     return doc;
   }
 
-  /** Remove a document's bytes + metadata (guarded). No-op if the id is unknown. */
-  async removeOrgDocument(actor: Actor, id: string): Promise<void> {
+  /** Remove one of the organisation's documents — bytes + metadata (guarded). No-op if unknown. */
+  async removeOrgDocument(actor: Actor, orgId: OrganizationId, id: string): Promise<void> {
     assert(
       can(actor.roles, 'admin.mail_policy.manage'),
       () => new PermissionDeniedError('Not permitted'),
     );
+    const current = await this.getOrganization(orgId);
+    // Ownership check BEFORE touching bytes: the id is caller-supplied, and unlinking first would
+    // let a delete aimed at one organisation destroy a document that belongs to another (or, with
+    // a hostile id, reach outside the document store entirely).
+    if (!current.documents.some((d) => d.id === id)) return;
     await this.deps.orgDocuments.delete(id);
-    const current = await this.deps.organization.get();
-    const updated: OrganizationProfile = {
+    const updated: Organization = {
       ...current,
       documents: current.documents.filter((d) => d.id !== id),
+      createdAt: current.createdAt || this.deps.clock.now().toISOString(),
     };
-    await this.deps.organization.save(updated);
+    await this.deps.organizations.save(updated);
   }
 
   /**
-   * Open read: fetch a document's metadata + bytes by id (webmail attaches by id). Returns null if
-   * either the metadata or the bytes are missing.
+   * Open read: fetch a document's metadata + bytes by id. When `withinOrgId` is given the document
+   * must belong to THAT organisation — the webmail attach path passes the sender's organisation so
+   * one tenant's users can never fetch another tenant's documents by supplying ids. Returns null
+   * if the metadata, the ownership, or the bytes are missing.
    */
-  async getOrgDocument(id: string): Promise<{ meta: OrgDocument; bytes: Uint8Array } | null> {
-    const profile = await this.deps.organization.get();
-    const meta = profile.documents.find((d) => d.id === id);
-    if (!meta) return null;
+  async getOrgDocument(
+    id: string,
+    withinOrgId?: OrganizationId,
+  ): Promise<{ meta: OrgDocument; bytes: Uint8Array } | null> {
+    const orgs = await this.listOrganizations();
+    const owner = orgs.find((o) => o.documents.some((d) => d.id === id));
+    if (!owner) return null;
+    if (withinOrgId && owner.id !== withinOrgId) return null;
+    const meta = owner.documents.find((d) => d.id === id)!;
     const bytes = await this.deps.orgDocuments.get(id);
     if (!bytes) return null;
     return { meta, bytes };
@@ -355,21 +492,29 @@ export class IdentityService {
   }
 
   /** SYS-FND-001: mint a verification token; owner publishes TXT; our verifier confirms. */
-  async startDomainVerification(actor: Actor, domain: string): Promise<DomainRegistration> {
+  async startDomainVerification(
+    actor: Actor,
+    domain: string,
+    orgId: OrganizationId = DEFAULT_ORGANIZATION_ID,
+  ): Promise<DomainRegistration> {
     assert(
       can(actor.roles, 'admin.mail_policy.manage'),
       () => new PermissionDeniedError('Not permitted'),
     );
     const parsed = DomainName.parse(domain);
     if (!parsed.ok) throw parsed.error;
+    // Rejects an unknown organisation up front (the default one always resolves).
+    const org = await this.getOrganization(orgId);
     // Idempotent: re-registering an existing domain returns the SAME token + DKIM key rather than
     // rotating them. Rotation would silently invalidate the records the owner already published in
-    // DNS, producing a perpetual "token keeps changing / mismatch" loop.
+    // DNS, producing a perpetual "token keeps changing / mismatch" loop. The existing organisation
+    // assignment is kept for the same reason — re-adding is never a silent reassignment.
     const existing = await this.deps.domains.get(parsed.value.value);
     if (existing) return existing;
     const dkim = await this.deps.dkim.generate(this.deps.mailDns.dkimSelector);
     const reg: DomainRegistration = {
       domain: parsed.value.value,
+      orgId: org.id,
       token: randomToken(16),
       status: 'pending',
       verifiedAt: null,
@@ -422,13 +567,15 @@ export class IdentityService {
     assert(!!reg, () => new NotFoundError('Domain registration not found'));
 
     const records: CheckedDnsRecord[] = [];
+    // Every exchange we issue — so a sibling platform MX is never graded as a foreign conflict.
+    const platformMxHosts = this.deps.mailDns.mx.map((m) => m.host);
     for (const record of this.recordsFor(reg)) {
       if (record.type === 'MX') {
         const observed = await this.deps.dns.mxRecords(record.fqdn);
-        records.push({ ...record, status: gradeMx(record.value, observed) });
+        records.push({ ...record, ...gradeMx(record.value, observed, platformMxHosts) });
       } else {
         const observed = await this.deps.dns.txtRecords(record.fqdn);
-        records.push({ ...record, status: gradeTxt(record, observed) });
+        records.push({ ...record, ...gradeTxt(record, observed) });
       }
     }
 

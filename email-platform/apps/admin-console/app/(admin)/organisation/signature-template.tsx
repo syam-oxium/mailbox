@@ -8,6 +8,8 @@ import { EMPTY_RESULT } from '@app/lib/action-types';
 import { SubmitButton, FormStatus } from '@app/components/form';
 
 interface SignatureTemplateProps {
+  /** Which organisation this template belongs to — rides along as a hidden field. */
+  orgId: string;
   /** Current organisation name — carried alongside the template so the save action never wipes it. */
   name: string;
   /** Current organisation website — carried through the same save so it survives a template edit. */
@@ -34,6 +36,7 @@ interface SignatureTemplateProps {
  * the other org fields.
  */
 export function SignatureTemplate({
+  orgId,
   name,
   website,
   signatureTemplate,
@@ -60,6 +63,7 @@ export function SignatureTemplate({
   return (
     <form action={formAction} className="space-y-4" ref={containerRef} noValidate>
       {/* Name + website travel with the template so updateOrg never wipes the other org fields. */}
+      <input type="hidden" name="orgId" value={orgId} />
       <input type="hidden" name="name" value={name} />
       <input type="hidden" name="website" value={website} />
 

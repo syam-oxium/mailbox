@@ -78,17 +78,22 @@ export interface IdentityDirectory {
 
 /**
  * File-backed organization adapters keyed off a shared data directory. The app composition passes
- * these into createIdentityDirectory so the org profile + document bytes persist across restarts and
- * are visible to both admin (writer) and webmail (reader) against the same IDENTITY_STORE_DIR.
- *   - profile JSON:    `${dir}/org-profile.json`
- *   - document blobs:  `${dir}/org-docs/<id>`
+ * these into createIdentityDirectory so the organisations + document bytes persist across restarts
+ * and are visible to both admin (writer) and webmail (reader) against the same IDENTITY_STORE_DIR.
+ *   - organisations JSON:  `${dir}/organizations.json`
+ *   - legacy profile:      `${dir}/org-profile.json` (pre-multi-org single profile, read-only —
+ *                          served as the default organisation until a saved default supersedes it)
+ *   - document blobs:      `${dir}/org-docs/<id>`
  */
 export function fileOrganizationAdapters(dir: string): {
-  organization: FileOrganizationRepository;
+  organizations: FileOrganizationRepository;
   orgDocuments: FileOrgDocumentBlobStore;
 } {
   return {
-    organization: new FileOrganizationRepository(`${dir}/org-profile.json`),
+    organizations: new FileOrganizationRepository(
+      `${dir}/organizations.json`,
+      `${dir}/org-profile.json`,
+    ),
     orgDocuments: new FileOrgDocumentBlobStore(`${dir}/org-docs`),
   };
 }
@@ -108,7 +113,7 @@ export function createIdentityDirectory(
     users: overrides.users ?? new InMemoryUserRepository(),
     orgUnits: overrides.orgUnits ?? new InMemoryOrgUnitRepository(),
     domains: overrides.domains ?? new InMemoryDomainRepository(),
-    organization: overrides.organization ?? new InMemoryOrganizationRepository(),
+    organizations: overrides.organizations ?? new InMemoryOrganizationRepository(),
     orgDocuments: overrides.orgDocuments ?? new InMemoryOrgDocumentBlobStore(),
     dns,
     domainConnect,

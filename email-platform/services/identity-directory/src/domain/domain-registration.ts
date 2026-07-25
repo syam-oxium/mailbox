@@ -1,3 +1,5 @@
+import { DEFAULT_ORGANIZATION_ID, type OrganizationId } from './organization';
+
 export type DomainVerificationStatus = 'pending' | 'verified';
 
 /**
@@ -6,6 +8,11 @@ export type DomainVerificationStatus = 'pending' | 'verified';
  */
 export interface DomainRegistration {
   domain: string;
+  /**
+   * The organisation this domain belongs to. Absent on registrations persisted before multi-org
+   * support — those belong to the default organisation (resolve via domainOrgId, not directly).
+   */
+  orgId?: OrganizationId;
   token: string;
   status: DomainVerificationStatus;
   verifiedAt: string | null;
@@ -22,4 +29,9 @@ export interface DomainRegistration {
 
 export function verificationTxtRecord(reg: DomainRegistration): { name: string; value: string } {
   return { name: reg.domain, value: `email-platform-site-verification=${reg.token}` };
+}
+
+/** The owning organisation, treating pre-multi-org registrations as the default organisation. */
+export function domainOrgId(reg: DomainRegistration): OrganizationId {
+  return reg.orgId ?? DEFAULT_ORGANIZATION_ID;
 }

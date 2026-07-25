@@ -8,12 +8,14 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }));
 vi.mock('@app/lib/actions', () => ({
   startDomainVerification: vi.fn(async () => ({ ok: true })),
   checkDomain: vi.fn(async () => ({ ok: true })),
+  moveDomain: vi.fn(async () => ({ ok: true })),
 }));
 vi.mock('@app/lib/session', () => ({
   getActor: () => ({ userId: 'admin-1', roles: ['super_admin'] }),
 }));
 
 const listDomains = vi.fn(async (..._a: unknown[]): Promise<unknown[]> => []);
+const listOrganizations = vi.fn(async (): Promise<unknown[]> => []);
 const checkDnsRecords = vi.fn(async (..._a: unknown[]): Promise<unknown> => {
   throw new Error('dns unavailable');
 });
@@ -25,6 +27,7 @@ vi.mock('@app/lib/platform', () => ({
     identity: {
       service: {
         listDomains: (...a: unknown[]) => listDomains(...a),
+        listOrganizations: () => listOrganizations(),
         checkDnsRecords: (...a: unknown[]) => checkDnsRecords(...a),
         detectDnsProvider: (...a: unknown[]) => detectDnsProvider(...a),
       },

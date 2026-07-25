@@ -7,16 +7,19 @@ import { EMPTY_RESULT } from '@app/lib/action-types';
 import { SubmitButton, FormStatus } from '@app/components/form';
 
 interface OrganisationFormProps {
+  /** Which organisation these settings belong to — rides along as a hidden field. */
+  orgId: string;
   /** Current organisation profile fields, pre-filled into the inputs. */
   name: string;
   website: string;
 }
 
-/** Edit the tenant-wide organisation name + website. Persists through the updateOrg server action. */
-export function OrganisationForm({ name, website }: OrganisationFormProps) {
+/** Edit one organisation's name + website. Persists through the updateOrg server action. */
+export function OrganisationForm({ orgId, name, website }: OrganisationFormProps) {
   const [state, formAction] = useFormState(updateOrg, EMPTY_RESULT);
   return (
     <form action={formAction} className="space-y-4" noValidate>
+      <input type="hidden" name="orgId" value={orgId} />
       <div className="space-y-2">
         <Label htmlFor="org-name">Organisation name</Label>
         <Input id="org-name" name="name" defaultValue={name} placeholder="Acme Inc." required />
