@@ -18,6 +18,10 @@ const SECRET = process.env.INBOUND_SECRET ?? '';
 
 const AUTHENTICATED: AuthResults = { spf: 'pass', dkim: 'pass', dmarc: 'pass', arc: 'none' };
 
+/** Collapse control characters in header-derived values so one message = one log line, always. */
+// eslint-disable-next-line no-control-regex -- matching control chars to strip them is the point
+const clean = (s: string): string => s.replace(/[\u0000-\u001f\u007f]+/g, ' ');
+
 const inbound = createInboundSecurity().service;
 
 const server = createSmtpIngestServer(
@@ -36,11 +40,31 @@ const server = createSmtpIngestServer(
           `webmail delivery failed: ${res.status} ${await res.text().catch(() => '')}`,
         );
       }
+      // Surface webmail's filing verdict: a 200 with zero filed recipients means the message was
+      // accepted on the wire but destroyed (no provisioned active mailbox matched) — historically
+      // the most confusing silent-loss path, so it must leave a trace in the container logs.
+      const body = (await res.json().catch(() => null)) as {
+        delivered?: number;
+        dropped?: string[];
+      } | null;
+      if (body && (body.delivered === 0 || (body.dropped?.length ?? 0) > 0)) {
+        console.warn(
+          `[inbound] webmail filed ${body.delivered ?? 0} recipient(s); ` +
+            `dropped (no active mailbox): ${clean(body.dropped?.join(', ') || 'none')}`,
+        );
+      }
     },
   },
   {
     banner: 'threadmail inbound',
     onError: (err) => console.error('[inbound] ingest error:', err),
+    // One greppable line per ingested message — without this, accepted mail that the pipeline
+    // withholds (spam/quarantine) or webmail drops leaves no operational trace at all.
+    onProcessed: (r) =>
+      console.log(
+        `[inbound] processed disposition=${r.disposition} delivered=${r.delivered} ` +
+          `msgid=${clean(r.messageId)} from=${clean(r.from)} to=${clean(r.recipients.join(','))}`,
+      ),
   },
 );
 

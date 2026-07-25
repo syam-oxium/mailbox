@@ -51,6 +51,12 @@ export type Deliver = (msg: DeliverableMessage) => Promise<void>;
 export interface AuthContext {
   remoteAddress?: string;
   mailFrom?: string;
+  /**
+   * SMTP envelope recipients (RCPT TO). RFC 5321 makes these authoritative for delivery — the To
+   * header is display metadata, and keying delivery off it silently loses Bcc'd/Cc'd mail (an
+   * automated notifier commonly Bcc's the real recipient).
+   */
+  rcptTo?: string[];
 }
 
 /**
@@ -75,6 +81,11 @@ export interface IngestDeps {
 export interface IngestResult {
   disposition: Disposition;
   delivered: boolean;
+  from: string;
+  /** The recipients delivery targeted: envelope RCPT TO when present, else the To-header addresses. */
+  recipients: string[];
+  /** Canonical (bracket-free) Message-ID — correlates log lines to a specific message. */
+  messageId: string;
   quarantineId?: string;
 }
 
@@ -88,6 +99,19 @@ function addresses(field: AddressObject | AddressObject[] | undefined): string[]
 
 function bodyOf(parsed: ParsedMail): string {
   return typeof parsed.html === 'string' ? parsed.html : (parsed.text ?? '');
+}
+
+/** De-duplicate addresses case-insensitively, preserving order and the first-seen spelling. */
+function dedupeAddresses(list: ReadonlyArray<string>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const addr of list) {
+    const key = addr.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(addr);
+  }
+  return out;
 }
 
 /** Strip the RFC 5322 angle brackets so stored/compared Message-IDs are canonical (`id@host`). */
@@ -170,13 +194,19 @@ export async function ingestRaw(
   const msg = toInboundMessage(id, parsed, auth);
   const result = await deps.inbound.process(msg);
   const delivered = DELIVERABLE.has(result.disposition);
+  // Envelope recipients are authoritative (see AuthContext.rcptTo); the header list is a fallback
+  // for callers that exercise ingestRaw without an SMTP session. Deduplicated case-insensitively —
+  // RFC 5321 permits a sender to repeat RCPT TO, and filing the message twice would follow.
+  const envelopeRcpts = (ctx.rcptTo ?? []).map((r) => r.trim()).filter(Boolean);
+  const recipients = dedupeAddresses(envelopeRcpts.length > 0 ? envelopeRcpts : msg.to);
+  const messageId = parsed.messageId ? stripMsgId(parsed.messageId) : `${id}@ingest`;
   if (delivered) {
     await deps.deliver({
       from: msg.from,
-      to: msg.to,
+      to: recipients,
       subject: msg.subject,
       body: msg.body,
-      messageIdHeader: parsed.messageId ? stripMsgId(parsed.messageId) : `${id}@ingest`,
+      messageIdHeader: messageId,
       references: threadingReferences(parsed),
       attachments: toDeliverableAttachments(parsed),
     });
@@ -184,6 +214,9 @@ export async function ingestRaw(
   return {
     disposition: result.disposition,
     delivered,
+    from: msg.from,
+    recipients,
+    messageId,
     ...(result.quarantineId ? { quarantineId: result.quarantineId } : {}),
   };
 }
@@ -197,11 +230,18 @@ export interface SmtpIngestServer {
 /**
  * Create (but do not start) the SMTP ingest daemon. Bind it with `listen(25)` behind a public MX.
  * `onError` receives per-message ingest failures so the caller can log/alert; the SMTP session is
- * still failed with a 451 so the sending MTA retries.
+ * still failed with a 451 so the sending MTA retries. `onProcessed` receives every successfully
+ * ingested message's outcome — the one place a deployment can log what happened to each message
+ * (disposition, withheld or delivered, and to whom); without it, accepted-then-withheld mail
+ * vanishes with no operational trace.
  */
 export function createSmtpIngestServer(
   deps: IngestDeps,
-  opts: { banner?: string; onError?: (err: unknown) => void } = {},
+  opts: {
+    banner?: string;
+    onError?: (err: unknown) => void;
+    onProcessed?: (result: IngestResult) => void;
+  } = {},
 ): SmtpIngestServer {
   const server = new SMTPServer({
     authOptional: true,
@@ -212,11 +252,18 @@ export function createSmtpIngestServer(
       stream.on('end', () => {
         const raw = Buffer.concat(chunks);
         const mailFrom = session.envelope.mailFrom ? session.envelope.mailFrom.address : undefined;
+        const rcptTo = (session.envelope.rcptTo ?? [])
+          .map((r) => r.address)
+          .filter((a): a is string => Boolean(a));
         ingestRaw(deps, raw, {
           remoteAddress: session.remoteAddress,
           ...(mailFrom ? { mailFrom } : {}),
+          ...(rcptTo.length ? { rcptTo } : {}),
         })
-          .then(() => callback())
+          .then((result) => {
+            opts.onProcessed?.(result);
+            callback();
+          })
           .catch((err) => {
             opts.onError?.(err);
             callback(new Error('451 temporary failure, please retry'));

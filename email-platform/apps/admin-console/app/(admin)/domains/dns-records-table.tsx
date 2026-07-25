@@ -112,8 +112,11 @@ export function DnsRecordsTable({ records }: { records: CheckedDnsRecord[] }) {
                 <td className="whitespace-nowrap px-3 py-3 text-muted-foreground">
                   {r.priority ?? '—'}
                 </td>
-                <td className="whitespace-nowrap px-3 py-3">
+                <td className="px-3 py-3">
                   <StatusBadge status={r.status} />
+                  {r.detail ? (
+                    <p className="mt-1 max-w-[16rem] text-xs text-destructive">{r.detail}</p>
+                  ) : null}
                 </td>
               </tr>
             ))}

@@ -1,4 +1,4 @@
-import { metrics } from '@email-platform/observability';
+import { metrics, rootLogger } from '@email-platform/observability';
 import { platform, mailboxFor } from '@app/lib/platform';
 
 export const dynamic = 'force-dynamic';
@@ -125,5 +125,16 @@ export async function POST(request: Request): Promise<Response> {
 
   metrics.counter('inbound_delivered_total').inc(delivered);
   metrics.counter('inbound_dropped_total').inc(dropped.length);
+  if (dropped.length > 0) {
+    // A drop here is mail destruction (we already answered 250 on the wire — no bounce follows),
+    // so it must be traceable: the usual cause is a recipient that isn't a provisioned active
+    // user's primary address.
+    rootLogger.warn('inbound recipients dropped: no active mailbox', {
+      dropped,
+      from: payload.from,
+      subject: payload.subject ?? '',
+      messageIdHeader: payload.messageIdHeader ?? '',
+    });
+  }
   return Response.json({ delivered, dropped });
 }

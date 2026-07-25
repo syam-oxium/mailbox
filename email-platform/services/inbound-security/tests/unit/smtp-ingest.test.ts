@@ -98,11 +98,34 @@ describe('ingestRaw (parse → pipeline → conditional delivery)', () => {
   it('delivers a message the pipeline accepts', async () => {
     const { deps, delivered } = fakeDeps('deliver');
     const result = await ingestRaw(deps, Buffer.from(RAW), {});
-    expect(result).toMatchObject({ disposition: 'deliver', delivered: true });
+    expect(result).toMatchObject({
+      disposition: 'deliver',
+      delivered: true,
+      from: 'ada@partner.com',
+      recipients: ['me@acme.com', 'ops@acme.com'],
+    });
     expect(delivered).toHaveLength(1);
     expect(delivered[0]).toMatchObject({ from: 'ada@partner.com', subject: 'Report' });
     // Message-IDs are canonicalized bracket-free so they match our stored/threaded ids.
     expect(delivered[0]?.messageIdHeader).toBe('m1@partner.com');
+  });
+
+  it('delivers to the SMTP envelope recipients when provided — not the To header', async () => {
+    // Bcc-style delivery: the envelope names a recipient that appears nowhere in the headers.
+    // RFC 5321 makes the envelope authoritative; keying delivery off the To header silently
+    // loses Bcc'd and Cc'd mail.
+    const { deps, delivered } = fakeDeps('deliver');
+    const result = await ingestRaw(deps, Buffer.from(RAW), {
+      rcptTo: ['bcc-target@acme.com'],
+    });
+    expect(result.recipients).toEqual(['bcc-target@acme.com']);
+    expect(delivered[0]?.to).toEqual(['bcc-target@acme.com']);
+  });
+
+  it('falls back to the To header when no envelope recipients are provided', async () => {
+    const { deps, delivered } = fakeDeps('deliver');
+    await ingestRaw(deps, Buffer.from(RAW), { rcptTo: [] });
+    expect(delivered[0]?.to).toEqual(['me@acme.com', 'ops@acme.com']);
   });
 
   it('propagates References + In-Reply-To (bracket-free) so replies thread', async () => {
