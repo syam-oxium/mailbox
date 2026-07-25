@@ -1,8 +1,8 @@
-import type { OrgUnitId, UserId } from '@email-platform/domain-core';
+import type { OrganizationId, OrgUnitId, UserId } from '@email-platform/domain-core';
 import { isSuperAdmin, type User } from '../../domain/user';
 import type { OrgUnit } from '../../domain/org-unit';
 import type { DomainRegistration } from '../../domain/domain-registration';
-import { DEFAULT_ORGANIZATION, type OrganizationProfile } from '../../domain/organization';
+import type { Organization } from '../../domain/organization';
 import type {
   Clock,
   DkimKeyGeneratorPort,
@@ -70,14 +70,20 @@ export class InMemoryDomainRepository implements DomainRepository {
   }
 }
 
-/** Holds the single organization profile in memory, starting from the defaults. */
+/** Holds the deployment's organisations in memory, keyed by id (empty until the first save). */
 export class InMemoryOrganizationRepository implements OrganizationRepository {
-  private profile: OrganizationProfile = DEFAULT_ORGANIZATION;
-  async get(): Promise<OrganizationProfile> {
-    return this.profile;
+  private readonly byId = new Map<OrganizationId, Organization>();
+  async save(org: Organization): Promise<void> {
+    this.byId.set(org.id, org);
   }
-  async save(profile: OrganizationProfile): Promise<void> {
-    this.profile = profile;
+  async get(id: OrganizationId): Promise<Organization | null> {
+    return this.byId.get(id) ?? null;
+  }
+  async all(): Promise<Organization[]> {
+    return [...this.byId.values()];
+  }
+  async remove(id: OrganizationId): Promise<void> {
+    this.byId.delete(id);
   }
 }
 

@@ -6,12 +6,22 @@ import {
   CardHeader,
   CardTitle,
 } from '@email-platform/ui';
-import { CheckCircle2, Clock, Globe, ShieldCheck } from 'lucide-react';
-import type { CheckedDnsRecord, DnsProviderDetection } from '@email-platform/identity-directory';
+import { Building2, CheckCircle2, Clock, Globe, ShieldCheck } from 'lucide-react';
+import {
+  DEFAULT_ORGANIZATION_ID,
+  domainOrgId,
+  type CheckedDnsRecord,
+  type DnsProviderDetection,
+} from '@email-platform/identity-directory';
 import { PageShell } from '@app/components/page-shell';
 import { platform } from '@app/lib/platform';
 import { getActor } from '@app/lib/session';
-import { StartVerificationForm, CheckVerificationForm } from './domains-forms';
+import {
+  StartVerificationForm,
+  CheckVerificationForm,
+  MoveDomainForm,
+  type OrganisationOption,
+} from './domains-forms';
 import { DnsRecordsTable } from './dns-records-table';
 import { ProviderBadge } from './provider-badge';
 import { AutoRecheck } from './auto-recheck';
@@ -21,6 +31,10 @@ export const dynamic = 'force-dynamic';
 
 interface DomainView {
   domain: string;
+  /** Id of the organisation this domain belongs to (pre-selects the move picker). */
+  orgId: string;
+  /** Display label of the organisation this domain belongs to. */
+  orgLabel: string;
   verified: boolean;
   records: CheckedDnsRecord[];
   verifiedCount: number;
@@ -29,7 +43,19 @@ interface DomainView {
 
 export default async function DomainsPage() {
   const actor = getActor()!;
-  const domains = await platform.identity.service.listDomains(actor).catch(() => []);
+  const [domains, organisations] = await Promise.all([
+    platform.identity.service.listDomains(actor).catch(() => []),
+    platform.identity.service.listOrganizations().catch(() => []),
+  ]);
+
+  // Server-side labels: the client form must not import identity-directory (Node adapters).
+  const orgOptions: OrganisationOption[] = organisations.map((org) => ({
+    id: org.id,
+    label:
+      org.name ||
+      (org.id === DEFAULT_ORGANIZATION_ID ? 'Default organisation' : 'Unnamed organisation'),
+  }));
+  const orgLabelById = new Map(orgOptions.map((o) => [o.id, o.label]));
 
   // Live-check every domain's full record set (MX/SPF/DKIM/DMARC + ownership) against real DNS,
   // and detect who manages the domain's DNS (NS fleet + Domain Connect discovery) in parallel.
@@ -40,9 +66,13 @@ export default async function DomainsPage() {
         platform.identity.service.checkDnsRecords(actor, d.domain).catch(() => null),
         platform.identity.service.detectDnsProvider(actor, d.domain).catch(() => null),
       ]);
+      const orgId = domainOrgId(d);
+      const orgLabel = orgLabelById.get(orgId) ?? 'Default organisation';
       return checked
         ? {
             domain: d.domain,
+            orgId,
+            orgLabel,
             verified: checked.registration.status === 'verified',
             records: checked.records,
             verifiedCount: checked.records.filter((r) => r.status === 'verified').length,
@@ -50,6 +80,8 @@ export default async function DomainsPage() {
           }
         : {
             domain: d.domain,
+            orgId,
+            orgLabel,
             verified: d.status === 'verified',
             records: [],
             verifiedCount: 0,
@@ -72,11 +104,12 @@ export default async function DomainsPage() {
             </CardTitle>
             <CardDescription>
               We generate the ownership token and a per-domain DKIM key; publish the records below
-              to route and authenticate this domain&apos;s mail.
+              to route and authenticate this domain&apos;s mail. The domain&apos;s users get the
+              chosen organisation&apos;s identity (name, signature, documents).
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <StartVerificationForm />
+            <StartVerificationForm organisations={orgOptions} />
           </CardContent>
         </Card>
 
@@ -102,10 +135,16 @@ export default async function DomainsPage() {
                           <CardTitle asChild className="text-base">
                             <h3>{v.domain}</h3>
                           </CardTitle>
-                          <CardDescription>
-                            {v.records.length > 0
-                              ? `${v.verifiedCount}/${v.records.length} records verified`
-                              : 'DNS lookup unavailable'}
+                          <CardDescription className="flex flex-wrap items-center gap-x-2">
+                            <span>
+                              {v.records.length > 0
+                                ? `${v.verifiedCount}/${v.records.length} records verified`
+                                : 'DNS lookup unavailable'}
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <Building2 className="size-3.5" aria-hidden="true" />
+                              {v.orgLabel}
+                            </span>
                           </CardDescription>
                         </div>
                       </div>
@@ -121,20 +160,23 @@ export default async function DomainsPage() {
                         <CheckVerificationForm domain={v.domain} />
                       </div>
                     </CardHeader>
-                    {(v.detection?.provider || v.records.length > 0 || !v.verified) && (
-                      <CardContent className="space-y-4">
-                        <ProviderBadge detection={v.detection} domain={v.domain} />
-                        {v.records.length > 0 && (
-                          <div className="space-y-2">
-                            <div className="flex justify-end">
-                              <CopyAllButton records={v.records} />
-                            </div>
-                            <DnsRecordsTable records={v.records} />
+                    <CardContent className="space-y-4">
+                      <MoveDomainForm
+                        domain={v.domain}
+                        organisations={orgOptions}
+                        currentOrgId={v.orgId}
+                      />
+                      <ProviderBadge detection={v.detection} domain={v.domain} />
+                      {v.records.length > 0 && (
+                        <div className="space-y-2">
+                          <div className="flex justify-end">
+                            <CopyAllButton records={v.records} />
                           </div>
-                        )}
-                        <AutoRecheck verified={v.verified} />
-                      </CardContent>
-                    )}
+                          <DnsRecordsTable records={v.records} />
+                        </div>
+                      )}
+                      <AutoRecheck verified={v.verified} />
+                    </CardContent>
                   </Card>
                 </li>
               ))}

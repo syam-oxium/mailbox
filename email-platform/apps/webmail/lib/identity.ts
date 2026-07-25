@@ -28,9 +28,11 @@ export interface WebmailIdentity {
 
 /**
  * Resolve the signed-in user's display identity for the mail chrome. Looks the user up by their
- * signed-in email in the shared identity repo for the real name + designation, and reads the org
- * profile for the org name and its shared documents. Everything is best-effort: a missing store,
- * user, or org profile degrades gracefully to sensible fallbacks (never throws).
+ * signed-in email in the shared identity repo for the real name + designation, and resolves the
+ * ORGANISATION THE USER'S MAIL DOMAIN BELONGS TO (multi-org: each domain is assigned to one
+ * organisation in admin; unassigned domains fall back to the default organisation) for the org
+ * name, signature template, and shared documents. Everything is best-effort: a missing store,
+ * user, or organisation degrades gracefully to sensible fallbacks (never throws).
  */
 export async function resolveIdentity(email: string): Promise<WebmailIdentity> {
   const lower = email.toLowerCase();
@@ -53,7 +55,7 @@ export async function resolveIdentity(email: string): Promise<WebmailIdentity> {
   let orgSignatureTemplate = '';
   let documents: OrgDocSummary[] = [];
   try {
-    const org = await platform.identity.service.getOrganization();
+    const org = await platform.identity.service.organizationForDomain(lower.split('@')[1] ?? '');
     orgName = org.name?.trim() ?? '';
     orgWebsite = org.website?.trim() ?? '';
     orgSignatureTemplate = org.signatureTemplate ?? '';

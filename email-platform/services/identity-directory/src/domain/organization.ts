@@ -1,8 +1,12 @@
 /**
- * Organization profile (Doc-1 org identity). A SINGLE tenant-wide record — name, website, and any
- * supporting documents the admin uploads (registration certificates, letterheads, etc.). Kept pure:
- * no IO here. Blob bytes live in the OrgDocumentBlobStore; only metadata is modeled below.
+ * Organization identity (Doc-1). A deployment hosts one or more organisations, each with its own
+ * name, website, signature template, and supporting documents the admin uploads (registration
+ * certificates, letterheads, etc.). Kept pure: no IO here. Blob bytes live in the
+ * OrgDocumentBlobStore; only metadata is modeled below.
  */
+import { asId, type OrganizationId } from '@email-platform/domain-core';
+
+export type { OrganizationId };
 
 /** Metadata for one uploaded organization document. The bytes are stored separately, keyed by id. */
 export interface OrgDocument {
@@ -32,6 +36,25 @@ export const DEFAULT_ORGANIZATION: OrganizationProfile = {
   documents: [],
   signatureTemplate: '',
 };
+
+/** A stored organisation: the profile fields plus its identity + creation metadata. */
+export interface Organization extends OrganizationProfile {
+  id: OrganizationId;
+  /** ISO creation timestamp; '' for the implicit default organisation until its first save. */
+  createdAt: string;
+}
+
+/**
+ * Every deployment implicitly has this organisation from day one — it is what the pre-multi-org
+ * singleton profile migrates onto, and what domains registered without an explicit organisation
+ * belong to. It exists lazily (like the old singleton): reads see it even before its first save.
+ */
+export const DEFAULT_ORGANIZATION_ID: OrganizationId = asId<'OrganizationId'>('org-default');
+
+/** The implicit default organisation before anything was saved for it (fresh object each call). */
+export function defaultOrganization(): Organization {
+  return { id: DEFAULT_ORGANIZATION_ID, ...DEFAULT_ORGANIZATION, createdAt: '' };
+}
 
 /**
  * Normalize a website value for storage: trims surrounding whitespace and, when a bare host is

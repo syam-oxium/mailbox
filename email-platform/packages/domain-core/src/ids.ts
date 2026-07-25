@@ -10,6 +10,7 @@ export type UserId = Branded<string, 'UserId'>;
 export type FolderId = Branded<string, 'FolderId'>;
 export type LabelId = Branded<string, 'LabelId'>;
 export type OrgUnitId = Branded<string, 'OrgUnitId'>;
+export type OrganizationId = Branded<string, 'OrganizationId'>;
 
 export const newId = <B extends string>(): Branded<string, B> => randomUUID() as Branded<string, B>;
 

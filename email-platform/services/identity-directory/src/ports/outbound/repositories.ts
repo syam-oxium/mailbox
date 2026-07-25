@@ -1,8 +1,8 @@
-import type { OrgUnitId, UserId } from '@email-platform/domain-core';
+import type { OrganizationId, OrgUnitId, UserId } from '@email-platform/domain-core';
 import type { User } from '../../domain/user';
 import type { OrgUnit } from '../../domain/org-unit';
 import type { DomainRegistration } from '../../domain/domain-registration';
-import type { OrganizationProfile } from '../../domain/organization';
+import type { Organization } from '../../domain/organization';
 
 export interface Clock {
   now(): Date;
@@ -33,10 +33,17 @@ export interface DomainRepository {
   all(): Promise<DomainRegistration[]>;
 }
 
-/** The single tenant-wide organization profile (name, website, document metadata). */
+/**
+ * The deployment's organisations (name, website, signature template, document metadata), keyed by
+ * id. The implicit default organisation may be absent until its first save — the service layer
+ * materialises it lazily on read.
+ */
 export interface OrganizationRepository {
-  get(): Promise<OrganizationProfile>;
-  save(p: OrganizationProfile): Promise<void>;
+  save(org: Organization): Promise<void>;
+  get(id: OrganizationId): Promise<Organization | null>;
+  all(): Promise<Organization[]>;
+  /** Delete one organisation record. No-op if the id is unknown. */
+  remove(id: OrganizationId): Promise<void>;
 }
 
 /** Opaque blob store for organization document bytes, keyed by the document's id. */

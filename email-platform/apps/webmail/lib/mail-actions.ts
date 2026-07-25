@@ -57,9 +57,21 @@ async function persistAttachments(formData: FormData): Promise<AttachmentMeta[]>
         inline: contentType.startsWith('image/'),
       });
     }
+    // Company documents are scoped to the SENDER'S organisation (resolved via their mail domain):
+    // the posted ids are user input, and an unscoped fetch would let one organisation's users
+    // attach another organisation's documents. Fail closed — no resolvable org, no company docs.
+    const senderEmail = getActor()?.email ?? '';
+    const senderOrg =
+      orgDocIds.length > 0
+        ? await platform.identity.service
+            .organizationForDomain(senderEmail.split('@')[1] ?? '')
+            .catch(() => null)
+        : null;
     for (const docId of orgDocIds) {
-      const doc = await platform.identity.service.getOrgDocument(docId);
-      if (!doc) continue; // document was removed since the composer loaded it — skip quietly
+      const doc = senderOrg
+        ? await platform.identity.service.getOrgDocument(docId, senderOrg.id)
+        : null;
+      if (!doc) continue; // removed since the composer loaded it, or not this org's — skip quietly
       total += encodedSize(doc.bytes.length);
       if (total > SEND_LIMIT_BYTES) throw new Error('Attachments exceed the 25 MB limit.');
       const contentType = doc.meta.contentType || 'application/octet-stream';

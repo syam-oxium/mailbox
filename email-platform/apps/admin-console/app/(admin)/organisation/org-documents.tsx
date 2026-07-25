@@ -15,6 +15,8 @@ export interface OrgDocumentView {
 }
 
 interface Props {
+  /** Which organisation these documents belong to — rides along on upload and delete. */
+  orgId: string;
   documents: OrgDocumentView[];
 }
 
@@ -29,7 +31,7 @@ function formatBytes(bytes: number): string {
  * List of uploaded company documents with per-row delete, plus an upload control. Persistence flows
  * through server actions (uploadOrgDocument / deleteOrgDocument), which revalidate this page.
  */
-export function OrgDocuments({ documents }: Props) {
+export function OrgDocuments({ orgId, documents }: Props) {
   const [state, formAction] = useFormState(uploadOrgDocument, EMPTY_RESULT);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -56,7 +58,7 @@ export function OrgDocuments({ documents }: Props) {
               <button
                 type="button"
                 aria-label={`Delete ${doc.filename}`}
-                onClick={() => void deleteOrgDocument(doc.id)}
+                onClick={() => void deleteOrgDocument(orgId, doc.id)}
                 className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Trash2 className="size-4" aria-hidden="true" />
@@ -71,6 +73,7 @@ export function OrgDocuments({ documents }: Props) {
         className="flex flex-wrap items-center gap-3 rounded-xl border border-border p-3"
         noValidate
       >
+        <input type="hidden" name="orgId" value={orgId} />
         <label htmlFor="org-file" className="sr-only">
           Document to upload
         </label>

@@ -3,12 +3,15 @@ import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  createIdentityDirectory,
+  fileOrganizationAdapters,
   FileDomainRepository,
   FileOrganizationRepository,
   FileOrgDocumentBlobStore,
 } from '../../src/index';
 import type { DomainRegistration } from '../../src/domain/domain-registration';
-import type { OrganizationProfile } from '../../src/domain/organization';
+import { DEFAULT_ORGANIZATION_ID, type Organization } from '../../src/domain/organization';
+import { asId } from '@email-platform/domain-core';
 
 const reg = (domain: string, token: string): DomainRegistration => ({
   domain,
@@ -61,31 +64,39 @@ describe('FileDomainRepository (durable store — fail-loud on unreadable data)'
   });
 });
 
-describe('FileOrganizationRepository (single-object profile store)', () => {
+describe('FileOrganizationRepository (keyed organisations store + legacy profile migration)', () => {
   let path: string;
+  let legacyPath: string;
 
   beforeEach(() => {
     const seq = expect.getState().currentTestName?.replace(/\W+/g, '_') ?? 'x';
-    path = join(tmpdir(), `orgprof_${seq}.json`);
+    path = join(tmpdir(), `orgs_${seq}.json`);
+    legacyPath = join(tmpdir(), `orgprof_${seq}.json`);
   });
   afterEach(async () => {
     await fs.rm(path, { force: true });
+    await fs.rm(legacyPath, { force: true });
   });
 
-  it('absent file reads as the default profile (fresh install)', async () => {
-    const store = new FileOrganizationRepository(path);
-    expect(await store.get()).toEqual({
-      name: '',
-      website: '',
-      documents: [],
-      signatureTemplate: '',
-    });
+  const org = (id: string, name: string): Organization => ({
+    id: asId<'OrganizationId'>(id),
+    name,
+    website: '',
+    documents: [],
+    signatureTemplate: '',
+    createdAt: '2026-01-01T00:00:00.000Z',
   });
 
-  it('persists and reads back a profile (round-trip across a fresh instance)', async () => {
+  it('absent files read as an empty store (fresh install)', async () => {
+    const store = new FileOrganizationRepository(path, legacyPath);
+    expect(await store.all()).toEqual([]);
+    expect(await store.get(DEFAULT_ORGANIZATION_ID)).toBeNull();
+  });
+
+  it('persists and reads back organisations (round-trip across a fresh instance)', async () => {
     const store = new FileOrganizationRepository(path);
-    const profile: OrganizationProfile = {
-      name: 'Acme',
+    const acme: Organization = {
+      ...org(DEFAULT_ORGANIZATION_ID, 'Acme'),
       website: 'https://acme.com',
       documents: [
         {
@@ -98,22 +109,66 @@ describe('FileOrganizationRepository (single-object profile store)', () => {
       ],
       signatureTemplate: '<p>{{name}}</p>',
     };
-    await store.save(profile);
+    await store.save(acme);
+    await store.save(org('org-globex', 'Globex'));
 
-    // A separate instance (separate process) sees the write via mtime-aware reload.
+    // A separate instance (separate process) sees the writes via mtime-aware reload.
     const other = new FileOrganizationRepository(path);
-    expect(await other.get()).toEqual(profile);
+    expect(await other.get(DEFAULT_ORGANIZATION_ID)).toEqual(acme);
+    expect((await other.all()).map((o) => o.name).sort()).toEqual(['Acme', 'Globex']);
   });
 
-  it('merges a partial on-disk object over the defaults', async () => {
-    await fs.writeFile(path, JSON.stringify({ name: 'Legacy' }), { mode: 0o600 });
-    const store = new FileOrganizationRepository(path);
-    expect(await store.get()).toEqual({
-      name: 'Legacy',
+  it('serves a legacy single-profile file as the default organisation (pre-multi-org data)', async () => {
+    await fs.writeFile(
+      legacyPath,
+      JSON.stringify({ name: 'Legacy Inc', signatureTemplate: '<p>{{name}}</p>' }),
+      { mode: 0o600 },
+    );
+    const store = new FileOrganizationRepository(path, legacyPath);
+
+    const migrated = await store.get(DEFAULT_ORGANIZATION_ID);
+    expect(migrated).not.toBeNull();
+    // Partial legacy objects merge over the defaults; the file's mtime stands in for createdAt.
+    expect(migrated).toMatchObject({
+      id: DEFAULT_ORGANIZATION_ID,
+      name: 'Legacy Inc',
       website: '',
       documents: [],
-      signatureTemplate: '',
+      signatureTemplate: '<p>{{name}}</p>',
     });
+    expect(migrated!.createdAt).not.toBe('');
+    expect((await store.all()).map((o) => o.name)).toEqual(['Legacy Inc']);
+  });
+
+  it('a saved default organisation supersedes the legacy profile', async () => {
+    await fs.writeFile(legacyPath, JSON.stringify({ name: 'Legacy Inc' }), { mode: 0o600 });
+    const store = new FileOrganizationRepository(path, legacyPath);
+    await store.save(org(DEFAULT_ORGANIZATION_ID, 'Renamed'));
+
+    expect((await store.get(DEFAULT_ORGANIZATION_ID))!.name).toBe('Renamed');
+    expect((await store.all()).map((o) => o.name)).toEqual(['Renamed']);
+    // The legacy file itself is never rewritten.
+    expect(JSON.parse(await fs.readFile(legacyPath, 'utf8'))).toEqual({ name: 'Legacy Inc' });
+  });
+
+  it('remove deletes a stored organisation (persisted across instances)', async () => {
+    const store = new FileOrganizationRepository(path);
+    await store.save(org('org-globex', 'Globex'));
+    await store.save(org(DEFAULT_ORGANIZATION_ID, 'Acme'));
+    await store.remove(asId<'OrganizationId'>('org-globex'));
+
+    const other = new FileOrganizationRepository(path);
+    expect((await other.all()).map((o) => o.name)).toEqual(['Acme']);
+    expect(await other.get(asId<'OrganizationId'>('org-globex'))).toBeNull();
+  });
+
+  it('legacy content coexists with newly created organisations until the default is saved', async () => {
+    await fs.writeFile(legacyPath, JSON.stringify({ name: 'Legacy Inc' }), { mode: 0o600 });
+    const store = new FileOrganizationRepository(path, legacyPath);
+    await store.save(org('org-globex', 'Globex'));
+
+    expect((await store.all()).map((o) => o.name)).toEqual(['Legacy Inc', 'Globex']);
+    expect((await store.get(DEFAULT_ORGANIZATION_ID))!.name).toBe('Legacy Inc');
   });
 });
 
@@ -148,5 +203,80 @@ describe('FileOrgDocumentBlobStore (per-document byte blobs)', () => {
     await store.delete('doc-1');
     expect(await store.get('doc-1')).toBeNull();
     await expect(store.delete('doc-1')).resolves.toBeUndefined();
+  });
+});
+
+describe('FileOrgDocumentBlobStore (hostile ids never escape the store directory)', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    const seq = expect.getState().currentTestName?.replace(/\W+/g, '_') ?? 'x';
+    dir = join(tmpdir(), `orgdocs_guard_${seq}`);
+  });
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('rejects path-escaping and empty ids on every operation', async () => {
+    const store = new FileOrgDocumentBlobStore(dir);
+    for (const bad of ['../escape', 'a/b', 'a\\b', '..', '.', '']) {
+      await expect(store.get(bad)).rejects.toThrow(/Invalid document id/);
+      await expect(store.delete(bad)).rejects.toThrow(/Invalid document id/);
+      await expect(store.put(bad, new Uint8Array([1]))).rejects.toThrow(/Invalid document id/);
+    }
+  });
+});
+
+describe('IdentityService over file adapters (legacy single-profile carry-forward)', () => {
+  const superAdmin = { userId: 'root', roles: ['super_admin' as const] };
+  let dir: string;
+
+  beforeEach(() => {
+    const seq = expect.getState().currentTestName?.replace(/\W+/g, '_') ?? 'x';
+    dir = join(tmpdir(), `orgsvc_${seq}`);
+  });
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('the first admin edit after upgrading preserves the legacy signature + documents', async () => {
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(
+      join(dir, 'org-profile.json'),
+      JSON.stringify({
+        name: 'Legacy Inc',
+        website: 'https://legacy.example',
+        signatureTemplate: '<p>Best, {{name}}</p>',
+        documents: [
+          {
+            id: 'doc-1',
+            filename: 'cert.pdf',
+            contentType: 'application/pdf',
+            sizeBytes: 3,
+            uploadedAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+      }),
+      { mode: 0o600 },
+    );
+
+    const platform = createIdentityDirectory(fileOrganizationAdapters(dir));
+    // A rename-only edit must carry the legacy template + documents into the new store.
+    const updated = await platform.service.updateOrganization(superAdmin, DEFAULT_ORGANIZATION_ID, {
+      name: 'Renamed Inc',
+    });
+    expect(updated.signatureTemplate).toBe('<p>Best, {{name}}</p>');
+    expect(updated.documents.map((d) => d.id)).toEqual(['doc-1']);
+
+    // A fresh composition (separate process) reads the SAVED default, which supersedes legacy.
+    const again = createIdentityDirectory(fileOrganizationAdapters(dir));
+    const read = await again.service.getOrganization();
+    expect(read.name).toBe('Renamed Inc');
+    expect(read.signatureTemplate).toBe('<p>Best, {{name}}</p>');
+    expect(read.documents).toHaveLength(1);
+
+    // The legacy file itself is never rewritten.
+    const legacy = JSON.parse(await fs.readFile(join(dir, 'org-profile.json'), 'utf8'));
+    expect(legacy.name).toBe('Legacy Inc');
   });
 });

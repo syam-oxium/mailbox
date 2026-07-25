@@ -14,11 +14,22 @@ export class FileOrgDocumentBlobStore implements OrgDocumentBlobStore {
   constructor(private readonly dir: string) {}
 
   private pathFor(id: string): string {
+    // Defense in depth: ids are service-minted opaque names, but this store must never turn a
+    // hostile id into a path escape ('../credentials.json') — a FLAT directory is the contract.
+    if (id === '' || id === '.' || id === '..' || id.includes('/') || id.includes('\\')) {
+      throw new Error(`Invalid document id: ${JSON.stringify(id)}`);
+    }
     return join(this.dir, id);
   }
 
   put(id: string, bytes: Uint8Array): Promise<void> {
-    const target = this.pathFor(id);
+    // Validate before chaining: a rejected write must never poison the shared write chain.
+    let target: string;
+    try {
+      target = this.pathFor(id);
+    } catch (err) {
+      return Promise.reject(err);
+    }
     this.writeChain = this.writeChain.then(async () => {
       await fs.mkdir(this.dir, { recursive: true });
       const tmp = `${target}.tmp`;

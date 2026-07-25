@@ -19,6 +19,7 @@ describe('SignatureTemplate (company signature)', () => {
   it('renders an insert-button for every known template variable', () => {
     render(
       <SignatureTemplate
+        orgId="org-default"
         name="Acme Inc."
         website="acme.com"
         signatureTemplate=""
@@ -39,6 +40,7 @@ describe('SignatureTemplate (company signature)', () => {
   it('carries name + website as hidden inputs so a template save never wipes them', () => {
     const { container } = render(
       <SignatureTemplate
+        orgId="org-default"
         name="Acme Inc."
         website="https://acme.com"
         signatureTemplate=""
@@ -54,6 +56,7 @@ describe('SignatureTemplate (company signature)', () => {
   it('exposes the rich-text editor under the signatureTemplate field name', () => {
     const { container } = render(
       <SignatureTemplate
+        orgId="org-default"
         name="Acme Inc."
         website="acme.com"
         signatureTemplate=""
@@ -67,6 +70,7 @@ describe('SignatureTemplate (company signature)', () => {
   it('shows the device-upload button now that imageUploadUrl is wired to /api/images', () => {
     render(
       <SignatureTemplate
+        orgId="org-default"
         name="Acme Inc."
         website="acme.com"
         signatureTemplate=""
@@ -79,6 +83,7 @@ describe('SignatureTemplate (company signature)', () => {
   it('explains that variables fill in each user’s details automatically', () => {
     render(
       <SignatureTemplate
+        orgId="org-default"
         name="Acme Inc."
         website="acme.com"
         signatureTemplate=""
@@ -91,6 +96,7 @@ describe('SignatureTemplate (company signature)', () => {
   it('inserts the literal placeholder token into the editor when its button is clicked', () => {
     const { container } = render(
       <SignatureTemplate
+        orgId="org-default"
         name="Acme Inc."
         website="acme.com"
         signatureTemplate=""
@@ -116,6 +122,7 @@ describe('SignatureTemplate (company signature)', () => {
   it('has no axe violations', async () => {
     const { container } = render(
       <SignatureTemplate
+        orgId="org-default"
         name="Acme Inc."
         website="acme.com"
         signatureTemplate=""
