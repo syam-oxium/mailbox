@@ -58,10 +58,20 @@ describe('sanitizeEmailHtml — inline style allowlist', () => {
     expect(html).not.toContain('style=');
   });
 
-  it('rejects a non-allowlisted font-family (could exfiltrate via a crafted name)', () => {
-    const html = sanitizeEmailHtml('<span style="font-family: \'Evil\', url(x)">x</span>');
-    expect(html).not.toContain('font-family');
-    expect(html).not.toContain('Evil');
+  it('keeps modern font stacks but rejects families carrying payload characters', () => {
+    // A font NAME cannot execute; parens/backslashes/semicolons (url(), expression(), declaration
+    // smuggling) are what must never appear.
+    expect(
+      sanitizeEmailHtml(
+        '<span style="font-family: Inter, -apple-system, \'Segoe UI\', Roboto, sans-serif">x</span>',
+      ),
+    ).toContain("font-family: Inter, -apple-system, 'Segoe UI', Roboto, sans-serif");
+    expect(sanitizeEmailHtml('<span style="font-family: \'Evil\', url(x)">x</span>')).not.toContain(
+      'font-family',
+    );
+    expect(
+      sanitizeEmailHtml('<span style="font-family: Arial\\3b color:red">x</span>'),
+    ).not.toContain('font-family');
   });
 
   it('accepts absolute/root-relative font sizes, rejecting compounding and unknown units', () => {
@@ -273,6 +283,33 @@ describe('sanitizeEmailHtml — real-world transactional templates (Gmail-benchm
     const html = sanitizeEmailHtml('<font color="#333333" face="Arial" size="3">legacy</font>');
     expect(html).toContain('<font color="#333333" face="Arial" size="3">');
     expect(sanitizeEmailHtml('<font color="url(x)" size="9">x</font>')).toBe('<font>x</font>');
+  });
+
+  it('CTA label stays visible when a font-size:0 wrapper is reset with a MODERN font stack', () => {
+    // The production failure: Framer's button restored its label with `font: … Inter, …` inside a
+    // `font-size:0` cell. A web-safe-name allowlist rejected the stack, killing the whole shorthand,
+    // so the label inherited 0px and the button rendered as an empty pill.
+    const html = sanitizeEmailHtml(
+      '<td style="font-size:0px"><a href="https://api.framer.com/v?t=x" ' +
+        'style="background-color:#0099ff;border-radius:6px;display:inline-block;padding:12px 20px">' +
+        '<span style="font:600 14px/1.2 Inter, -apple-system, BlinkMacSystemFont, sans-serif;color:#ffffff">' +
+        'Verify email address</span></a></td>',
+    );
+    expect(html).toContain('Verify email address');
+    expect(html).toContain(
+      'font: 600 14px/1.2 Inter, -apple-system, BlinkMacSystemFont, sans-serif',
+    );
+  });
+
+  it('hides preheader text that uses max-height:0 + overflow:hidden (no display:none)', () => {
+    // The other production symptom: preview text rendered as a duplicated first line because
+    // `overflow` was unsupported, so `max-height: 0` never clipped it.
+    const html = sanitizeEmailHtml(
+      '<div style="font-size:1px;line-height:1px;max-height:0px;overflow:hidden;color:#ffffff">' +
+        'Please verify your email address</div>',
+    );
+    expect(html).toContain('overflow: hidden');
+    expect(html).toContain('max-height: 0px');
   });
 
   it('an invisible background does not qualify a link as button-shaped (camouflage bypass)', () => {

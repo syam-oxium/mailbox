@@ -301,23 +301,8 @@ function enforceLinkAffordance(style: string): string {
     .join('; ');
 }
 
-/** Web-safe font families the font picker offers (lower-cased, quotes stripped for matching). */
-const ALLOWED_FONT_FAMILIES = new Set([
-  'arial',
-  'helvetica',
-  'times new roman',
-  'times',
-  'georgia',
-  'courier new',
-  'courier',
-  'verdana',
-  'tahoma',
-  'trebuchet ms',
-  'monospace',
-  'sans-serif',
-  'serif',
-  'system-ui',
-]);
+/** Upper bound on a font-family list, so a pathological value can't bloat the rendered attribute. */
+const MAX_FONT_FAMILY_LEN = 200;
 
 /** Named font sizes the size picker maps to (px sizes are validated separately). */
 const ALLOWED_FONT_SIZE_KEYWORDS = new Set([
@@ -386,15 +371,23 @@ function isSafeFontSize(raw: string): boolean {
   return ALLOWED_FONT_SIZE_KEYWORDS.has(v);
 }
 
-/** True for a font-family list whose every entry is on the web-safe allowlist. */
+/**
+ * True for a font-family list made only of characters a font name can legally contain: letters,
+ * digits, spaces, quotes, commas, and `-._` (so modern stacks like
+ * `Inter, -apple-system, "Segoe UI", Roboto, sans-serif` survive intact).
+ *
+ * This is a CHARACTER allowlist, not a name allowlist. An earlier name allowlist of ~14 web-safe
+ * fonts silently rejected every modern stack — and because a rejected family kills the whole `font`
+ * shorthand, a template that restores text with `font: 600 14px/1.2 Inter, …` inside a
+ * `font-size: 0` wrapper rendered its label at 0px (an invisible CTA). A font NAME cannot execute
+ * anything; what matters is that parens, backslashes and semicolons — the payload characters for
+ * `url(…)` / `expression(…)` / declaration smuggling — cannot appear.
+ */
 function isSafeFontFamily(raw: string): boolean {
-  const parts = raw.split(',').map((p) =>
-    p
-      .trim()
-      .replace(/^["']|["']$/g, '')
-      .toLowerCase(),
-  );
-  return parts.length > 0 && parts.every((p) => ALLOWED_FONT_FAMILIES.has(p));
+  const v = raw.trim();
+  if (v === '' || v.length > MAX_FONT_FAMILY_LEN) return false;
+  if (!/[a-zA-Z]/.test(v)) return false;
+  return /^[a-zA-Z0-9\s,'"._-]+$/.test(v);
 }
 
 /**
@@ -439,6 +432,10 @@ const STYLE_VALIDATORS: Readonly<Record<string, (value: string) => boolean>> = {
   'max-width': isSafeSizeValue,
   'max-height': isSafeSizeValue,
   'vertical-align': isSafeVerticalAlign,
+  // `overflow: hidden` only CLIPS a box (it cannot position or reveal anything), and it is half of
+  // the standard preheader-hiding idiom `max-height: 0; overflow: hidden` — without it that hidden
+  // preview text renders as a duplicate first line of the message.
+  overflow: (v) => ['hidden', 'visible', 'auto', 'scroll'].includes(v.toLowerCase()),
   // Borders (cards, dividers, buttons).
   border: isSafeBorder,
   'border-top': isSafeBorder,
