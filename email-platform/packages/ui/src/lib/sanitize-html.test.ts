@@ -236,6 +236,38 @@ describe('sanitizeEmailHtml — literal ">" inside attribute values (tag-truncat
     );
     expect(html).toBe('<div><b>t</b></div>');
   });
+
+  // Malformed (unmatched) quotes must stay confined to their own tag: the quote-tracking pass may
+  // never let one runaway quote swallow later, well-formed markup — especially not a CTA link.
+  it('confines an unmatched quote to its own tag — later markup and links survive', () => {
+    const html = sanitizeEmailHtml(
+      '<p>Para 1</p><div title="oops>Para 2 <b>bold</b></div><p>Para 3</p>' +
+        '<a href="https://x.com">link</a>',
+    );
+    expect(html).toContain('Para 2');
+    expect(html).toContain('<b>bold</b>');
+    expect(html).toContain('Para 3');
+    expect(html).toContain('href="https://x.com"');
+    expect(html).toContain('>link</a>');
+  });
+
+  it('confines two independently malformed quotes — the trailing link still works', () => {
+    const html = sanitizeEmailHtml('<div title="a>x <p title="b>y <a href="https://x.com">link</a>');
+    expect(html).toContain('x ');
+    expect(html).toContain('y ');
+    expect(html).toContain('href="https://x.com"');
+    expect(html).toContain('>link</a>');
+  });
+
+  it('handles an unterminated quote at end of input without swallowing prior content', () => {
+    // The malformed trailing tag degrades exactly as before the fix (truncated at its ">"),
+    // while everything before it is untouched.
+    expect(sanitizeEmailHtml('<p>hi</p><div style="a>b')).toBe('<p>hi</p><div>b');
+  });
+
+  it('keeps a legal "<" inside a quoted attribute value intact', () => {
+    expect(sanitizeEmailHtml('<span title="a<b">t</span>')).toBe('<span title="a<b">t</span>');
+  });
 });
 
 describe('sanitizeEmailHtml — inline images (UI inline-image support)', () => {

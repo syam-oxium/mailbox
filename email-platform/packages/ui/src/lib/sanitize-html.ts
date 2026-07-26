@@ -334,59 +334,74 @@ function sanitizeStyle(raw: string): string {
  * rendered text — content garbling usable for spoofing (verified non-escalatable to XSS: any tag
  * after the cut is still matched and allowlisted independently).
  *
- * A quote opens a value only when it directly follows `=` (ignoring whitespace) — mirroring the
- * HTML tokenizer and the attribute regex below — so an apostrophe inside an unquoted value
- * (`title=don't`) does not open a quote context. Only literal `>` is rewritten, never `&`, so
- * already-encoded input (`&gt;`) passes through untouched and the pass is idempotent.
+ * Only literal `>` is rewritten, never `&`, so already-encoded input (`&gt;`) passes through
+ * untouched and the pass is idempotent.
  */
 function encodeGtInsideQuotedAttrValues(html: string): string {
   let out = '';
   let i = 0;
   while (i < html.length) {
-    const ch = html[i];
-    const isTagOpen =
-      ch === '<' &&
-      (/[a-zA-Z]/.test(html[i + 1] ?? '') ||
-        (html[i + 1] === '/' && /[a-zA-Z]/.test(html[i + 2] ?? '')));
-    if (!isTagOpen) {
-      out += ch;
+    if (isTagStart(html, i)) {
+      const [text, next] = encodeOneTag(html, i);
+      out += text;
+      i = next;
+    } else {
+      out += html[i];
       i += 1;
-      continue;
-    }
-    // Inside a tag: copy characters, tracking quote state, until the real tag-closing `>`.
-    out += ch;
-    i += 1;
-    let quote = '';
-    let prevNonSpace = '';
-    while (i < html.length) {
-      const c = html[i];
-      if (quote) {
-        if (c === quote) {
-          quote = '';
-          prevNonSpace = c;
-          out += c;
-        } else {
-          out += c === '>' ? '&gt;' : c;
-        }
-        i += 1;
-      } else if ((c === '"' || c === "'") && prevNonSpace === '=') {
-        quote = c;
-        out += c;
-        i += 1;
-      } else if (c === '>') {
-        out += c;
-        i += 1;
-        break;
-      } else if (c === '<') {
-        break; // Malformed: a new tag opens before this one closed — reprocess it as a tag.
-      } else {
-        if (!/\s/.test(c)) prevNonSpace = c;
-        out += c;
-        i += 1;
-      }
     }
   }
   return out;
+}
+
+/** True when `html[i]` begins a tag: `<` followed by a letter, or `</` followed by a letter. */
+function isTagStart(html: string, i: number): boolean {
+  if (html[i] !== '<') return false;
+  const next = html[i + 1] ?? '';
+  if (/[a-zA-Z]/.test(next)) return true;
+  return next === '/' && /[a-zA-Z]/.test(html[i + 2] ?? '');
+}
+
+/**
+ * Encode a single tag starting at `start` (where `html[start]` is `<`), returning the emitted text
+ * and the index to resume scanning from. A quote opens an attribute value only when it directly
+ * follows `=` (ignoring whitespace) — mirroring the HTML tokenizer and the attribute regex below —
+ * so an apostrophe inside an unquoted value (`title=don't`) does not open a quote context.
+ *
+ * Bail-outs return the RAW segment unchanged, so downstream behaviour is exactly the pre-existing
+ * regex semantics and any garbling stays confined to this single malformed tag (an unmatched quote
+ * must never swallow later, well-formed markup — e.g. a CTA link further down the email):
+ *  - a new tag-start (`<x` / `</x`) appears while a quote is open → the quote is unmatched;
+ *  - a new tag-start appears while no quote is open → this tag was never closed;
+ *  - end of input is reached inside the tag.
+ */
+function encodeOneTag(html: string, start: number): [text: string, next: number] {
+  let encoded = html[start];
+  let quote = '';
+  let prevNonSpace = '';
+  let i = start + 1;
+  while (i < html.length) {
+    const c = html[i];
+    if (isTagStart(html, i)) return [html.slice(start, i), i];
+    if (quote) {
+      if (c === quote) {
+        quote = '';
+        prevNonSpace = c;
+        encoded += c;
+      } else {
+        encoded += c === '>' ? '&gt;' : c;
+      }
+    } else if ((c === '"' || c === "'") && prevNonSpace === '=') {
+      quote = c;
+      encoded += c;
+    } else if (c === '>') {
+      return [encoded + c, i + 1];
+    } else {
+      if (!/\s/.test(c)) prevNonSpace = c;
+      encoded += c;
+    }
+    i += 1;
+  }
+  return [html.slice(start, i), i];
 }
 
 export function sanitizeEmailHtml(input: string): string {
