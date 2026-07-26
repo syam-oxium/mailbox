@@ -12,6 +12,12 @@
  * string-level guarantees here are what the unit tests assert.
  */
 
+/**
+ * Elements removed TOGETHER WITH their content (script-like payload carriers). Deliberately NOT
+ * here: `button` and `form` — transactional emails wrap their call-to-action label in these, and
+ * removing the content would make the CTA vanish; they are stripped tag-only by the allowlist pass
+ * below, so the label text survives.
+ */
 const BLOCK_ELEMENTS = [
   'script',
   'style',
@@ -23,9 +29,7 @@ const BLOCK_ELEMENTS = [
   'link',
   'meta',
   'base',
-  'form',
   'input',
-  'button',
   'svg',
   'math',
 ];
@@ -70,6 +74,7 @@ const ALLOWED_TAGS = new Set([
   'img',
   'figure',
   'figcaption',
+  'center',
 ]);
 
 const ALLOWED_ATTRS = new Set([
@@ -84,10 +89,18 @@ const ALLOWED_ATTRS = new Set([
   'dir',
   'lang',
   'align',
+  // Legacy table-based email layout (each value-validated below).
+  'bgcolor',
+  'valign',
+  'cellpadding',
+  'cellspacing',
 ]);
 
-/** Tags on which a scrubbed `style` attribute survives (the toolbar only styles these). */
-const STYLE_TAGS = new Set(['span', 'p', 'div', 'td', 'th', 'li']);
+/**
+ * Tags on which a scrubbed `style` attribute survives: the toolbar's text tags, plus `a` and
+ * `table` because transactional email CTAs are styled anchors inside presentational tables.
+ */
+const STYLE_TAGS = new Set(['span', 'p', 'div', 'td', 'th', 'li', 'a', 'table']);
 
 /**
  * Inline images (body + signature) are allowed only for image URLs. On `<img>` the sole styleable
@@ -132,9 +145,11 @@ function sanitizeImgStyle(raw: string): string {
 const ALLOWED_ALIGN = new Set(['left', 'right', 'center', 'justify']);
 
 /**
- * Strict inline-style allowlist for the rich-text toolbar (text/highlight colour, alignment, font).
- * Only these five properties survive, and each value is validated below — everything else (position,
- * behavior, url(), expression(), …) is dropped. This is deliberately far narrower than CSS at large.
+ * Strict inline-style allowlist: the rich-text toolbar's properties (text/highlight colour,
+ * alignment, font) plus the small set transactional emails need for CTA buttons and preheaders
+ * (display, padding, border-radius, text-decoration, font-weight, line-height, max-width/height).
+ * Each value is validated below — everything else (position, behavior, url(), expression(), …) is
+ * dropped. This is deliberately far narrower than CSS at large.
  */
 const ALLOWED_STYLE_PROPS = new Set([
   'color',
@@ -142,7 +157,59 @@ const ALLOWED_STYLE_PROPS = new Set([
   'text-align',
   'font-family',
   'font-size',
+  'display',
+  'padding',
+  'border-radius',
+  'text-decoration',
+  'font-weight',
+  'line-height',
+  'max-width',
+  'max-height',
 ]);
+
+/** display values we echo. `none` is included so email preheader/preview text stays hidden. */
+const ALLOWED_DISPLAY = new Set(['inline', 'inline-block', 'block', 'none']);
+
+/** text-decoration keywords we echo (no colours/styles — keywords only). */
+const ALLOWED_TEXT_DECORATION = new Set(['none', 'underline', 'line-through']);
+
+/** `valign="…"` values accepted on table cells. */
+const ALLOWED_VALIGN = new Set(['top', 'middle', 'bottom', 'baseline']);
+
+/** 1–4 whitespace-separated CSS lengths (0, px or %) — for padding / border-radius shorthands. */
+function isSafeLengthList(raw: string): boolean {
+  const parts = raw.trim().toLowerCase().split(/\s+/);
+  if (parts.length === 0 || parts.length > 4) return false;
+  return parts.every((p) => p === '0' || /^\d{1,4}(?:\.\d+)?(?:px|%)$/.test(p));
+}
+
+function isSafeFontWeight(raw: string): boolean {
+  return /^(?:normal|bold|bolder|lighter|[1-9]00)$/.test(raw.trim().toLowerCase());
+}
+
+/** line-height: a unitless multiplier, px, or % — nothing else. */
+function isSafeLineHeight(raw: string): boolean {
+  return /^\d{1,3}(?:\.\d+)?(?:px|%)?$/.test(raw.trim().toLowerCase());
+}
+
+function isSafeTextDecoration(raw: string): boolean {
+  const parts = raw.trim().toLowerCase().split(/\s+/);
+  return parts.length > 0 && parts.every((p) => ALLOWED_TEXT_DECORATION.has(p));
+}
+
+/**
+ * Anti-camouflage rule for hyperlink styling: a link may recolour its text and drop its underline
+ * ONLY when it is visibly button-shaped (declares a background-color). Without one, the
+ * color/text-decoration/font-weight declarations are stripped so a sender cannot disguise a link
+ * as plain body text (phishing) — the browser's default link affordance stays.
+ */
+function enforceLinkAffordance(style: string): string {
+  if (/(?:^|;)\s*background-color:/i.test(style)) return style;
+  return style
+    .split('; ')
+    .filter((decl) => !/^(?:color|text-decoration|font-weight):/i.test(decl))
+    .join('; ');
+}
 
 /** Web-safe font families the font picker offers (lower-cased, quotes stripped for matching). */
 const ALLOWED_FONT_FAMILIES = new Set([
@@ -249,9 +316,77 @@ function sanitizeStyle(raw: string): string {
     else if (prop === 'text-align') ok = ALLOWED_ALIGN.has(value.toLowerCase());
     else if (prop === 'font-family') ok = isSafeFontFamily(value);
     else if (prop === 'font-size') ok = isSafeFontSize(value);
+    else if (prop === 'display') ok = ALLOWED_DISPLAY.has(value.toLowerCase());
+    else if (prop === 'padding' || prop === 'border-radius') ok = isSafeLengthList(value);
+    else if (prop === 'text-decoration') ok = isSafeTextDecoration(value);
+    else if (prop === 'font-weight') ok = isSafeFontWeight(value);
+    else if (prop === 'line-height') ok = isSafeLineHeight(value);
+    else if (prop === 'max-width' || prop === 'max-height') ok = isSafeImgLength(value);
     if (ok) kept.push(`${prop}: ${value}`);
   }
   return kept.join('; ');
+}
+
+/**
+ * Encode literal `>` characters that sit INSIDE a quoted attribute value as `&gt;`, so the
+ * tag-rebuild regex below (whose attribute section is `[^>]*`) cannot be terminated early by them.
+ * Without this, `<div title="a>b">` was cut at the first `>` and the tail (`b">`) leaked into the
+ * rendered text — content garbling usable for spoofing (verified non-escalatable to XSS: any tag
+ * after the cut is still matched and allowlisted independently).
+ *
+ * A quote opens a value only when it directly follows `=` (ignoring whitespace) — mirroring the
+ * HTML tokenizer and the attribute regex below — so an apostrophe inside an unquoted value
+ * (`title=don't`) does not open a quote context. Only literal `>` is rewritten, never `&`, so
+ * already-encoded input (`&gt;`) passes through untouched and the pass is idempotent.
+ */
+function encodeGtInsideQuotedAttrValues(html: string): string {
+  let out = '';
+  let i = 0;
+  while (i < html.length) {
+    const ch = html[i];
+    const isTagOpen =
+      ch === '<' &&
+      (/[a-zA-Z]/.test(html[i + 1] ?? '') ||
+        (html[i + 1] === '/' && /[a-zA-Z]/.test(html[i + 2] ?? '')));
+    if (!isTagOpen) {
+      out += ch;
+      i += 1;
+      continue;
+    }
+    // Inside a tag: copy characters, tracking quote state, until the real tag-closing `>`.
+    out += ch;
+    i += 1;
+    let quote = '';
+    let prevNonSpace = '';
+    while (i < html.length) {
+      const c = html[i];
+      if (quote) {
+        if (c === quote) {
+          quote = '';
+          prevNonSpace = c;
+          out += c;
+        } else {
+          out += c === '>' ? '&gt;' : c;
+        }
+        i += 1;
+      } else if ((c === '"' || c === "'") && prevNonSpace === '=') {
+        quote = c;
+        out += c;
+        i += 1;
+      } else if (c === '>') {
+        out += c;
+        i += 1;
+        break;
+      } else if (c === '<') {
+        break; // Malformed: a new tag opens before this one closed — reprocess it as a tag.
+      } else {
+        if (!/\s/.test(c)) prevNonSpace = c;
+        out += c;
+        i += 1;
+      }
+    }
+  }
+  return out;
 }
 
 export function sanitizeEmailHtml(input: string): string {
@@ -269,7 +404,11 @@ export function sanitizeEmailHtml(input: string): string {
     html = html.replace(selfClosing, '');
   }
 
-  // 3. Rebuild every remaining tag from an allowlist, scrubbing attributes.
+  // 3. Encode literal `>` inside quoted attribute values so the rebuild regex below cannot be
+  //    terminated early by them (which leaked the tag remainder as visible text).
+  html = encodeGtInsideQuotedAttrValues(html);
+
+  // 4. Rebuild every remaining tag from an allowlist, scrubbing attributes.
   html = html.replace(
     /<(\/?)([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>/g,
     (_m, slash: string, name: string, attrs: string) => {
@@ -291,12 +430,18 @@ export function sanitizeEmailHtml(input: string): string {
             continue;
           }
           if (!STYLE_TAGS.has(tag)) continue;
-          const style = sanitizeStyle(value);
+          let style = sanitizeStyle(value);
+          if (tag === 'a') style = enforceLinkAffordance(style);
           if (style) safeAttrs.push(`style="${style.replace(/"/g, '&quot;')}"`);
           continue;
         }
         if (!ALLOWED_ATTRS.has(attr)) continue;
         if (attr === 'align' && !ALLOWED_ALIGN.has(value.toLowerCase())) continue;
+        if (attr === 'valign' && !ALLOWED_VALIGN.has(value.toLowerCase())) continue;
+        if (attr === 'bgcolor' && !isSafeColor(value)) continue;
+        if ((attr === 'cellpadding' || attr === 'cellspacing') && !/^\d{1,3}$/.test(value)) {
+          continue;
+        }
         // On <img>, width/height must be bare numbers (no "100px", no expression()).
         if (tag === 'img' && (attr === 'width' || attr === 'height') && !/^\d{1,4}$/.test(value)) {
           continue;
@@ -309,9 +454,10 @@ export function sanitizeEmailHtml(input: string): string {
         }
         safeAttrs.push(`${attr}="${value.replace(/"/g, '&quot;')}"`);
       }
-      // Force external links to open safely.
+      // Force hyperlinks to open safely in a new tab (never navigate the webmail app away, never
+      // hand the opener to the target). The incoming target attribute is always discarded above.
       if (tag === 'a' && safeAttrs.some((s) => s.startsWith('href='))) {
-        safeAttrs.push('rel="noopener noreferrer nofollow"');
+        safeAttrs.push('rel="noopener noreferrer nofollow"', 'target="_blank"');
       }
       return `<${tag}${safeAttrs.length ? ' ' + safeAttrs.join(' ') : ''}>`;
     },

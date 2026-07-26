@@ -69,10 +69,8 @@ describe('sanitizeEmailHtml — inline style allowlist', () => {
   });
 
   it('only allows style on styleable tags, dropping it from others', () => {
-    // <a> is not in STYLE_TAGS, so its style is dropped even if the value would be valid.
-    expect(sanitizeEmailHtml('<a href="https://x.com" style="color: red">x</a>')).not.toContain(
-      'style=',
-    );
+    // <h1> is not in STYLE_TAGS, so its style is dropped even if the value would be valid.
+    expect(sanitizeEmailHtml('<h1 style="color: red">x</h1>')).not.toContain('style=');
   });
 
   it('still strips event handlers and javascript: urls alongside the new features', () => {
@@ -83,6 +81,160 @@ describe('sanitizeEmailHtml — inline style allowlist', () => {
     expect(html).not.toContain('onerror');
     expect(html).not.toContain('javascript:');
     expect(html).toContain('color: red');
+  });
+});
+
+describe('sanitizeEmailHtml — transactional email fidelity (CTA buttons, preheaders)', () => {
+  // The shape Framer/React-Email/Postmark templates use for their "Verify" call-to-action.
+  const CTA =
+    '<a href="https://api.framer.com/verify?token=x" target="_blank" ' +
+    'style="background-color:#0099ff;border-radius:8px;color:#ffffff;display:inline-block;' +
+    'padding:12px 20px;text-decoration:none;font-weight:600;line-height:120%">' +
+    'Verify email address</a>';
+
+  it('keeps a button-styled anchor: label, href, and its validated styling', () => {
+    const html = sanitizeEmailHtml(CTA);
+    expect(html).toContain('Verify email address');
+    expect(html).toContain('href="https://api.framer.com/verify?token=x"');
+    expect(html).toContain('background-color: #0099ff');
+    expect(html).toContain('color: #ffffff');
+    expect(html).toContain('display: inline-block');
+    expect(html).toContain('padding: 12px 20px');
+    expect(html).toContain('border-radius: 8px');
+    expect(html).toContain('text-decoration: none');
+    expect(html).toContain('font-weight: 600');
+    expect(html).toContain('line-height: 120%');
+  });
+
+  it('forces target="_blank" + safe rel on every hyperlink, ignoring the incoming target', () => {
+    expect(sanitizeEmailHtml('<a href="https://x.com" target="my-frame">x</a>')).toContain(
+      'target="_blank"',
+    );
+    expect(sanitizeEmailHtml('<a href="https://x.com" target="my-frame">x</a>')).not.toContain(
+      'my-frame',
+    );
+    expect(sanitizeEmailHtml('<a href="https://x.com">x</a>')).toContain(
+      'rel="noopener noreferrer nofollow"',
+    );
+    // No href, no target/rel.
+    expect(sanitizeEmailHtml('<a>x</a>')).toBe('<a>x</a>');
+  });
+
+  it('strips camouflage styling from links that are not button-shaped (anti-phishing)', () => {
+    // Without a background-color a link may NOT drop its default affordance — a sender could
+    // otherwise disguise a link as plain body text.
+    const html = sanitizeEmailHtml(
+      '<a href="https://evil.example/x" style="color:#000000;text-decoration:none;font-weight:400">account settings</a>',
+    );
+    expect(html).not.toContain('style=');
+    expect(html).toContain('href="https://evil.example/x"');
+    // Non-affordance styling (padding) survives; the camouflage props are dropped selectively.
+    const padded = sanitizeEmailHtml(
+      '<a href="https://x.com" style="padding:4px;color:#000000">x</a>',
+    );
+    expect(padded).toContain('padding: 4px');
+    expect(padded).not.toContain('color');
+  });
+
+  it('unwraps <button> and <form> keeping their text (CTA labels must not vanish)', () => {
+    expect(sanitizeEmailHtml('<button class="cta">Verify email</button>')).toBe('Verify email');
+    expect(sanitizeEmailHtml('<form action="https://x.com"><p>inner</p></form>')).toBe(
+      '<p>inner</p>',
+    );
+  });
+
+  it('keeps display:none so preheader/preview text stays hidden', () => {
+    const html = sanitizeEmailHtml(
+      '<div style="display:none;max-height:0px">Please verify your email address</div>',
+    );
+    expect(html).toContain('display: none');
+    expect(html).toContain('max-height: 0px');
+  });
+
+  it('rejects unlisted display values and dangerous values in the new properties', () => {
+    expect(sanitizeEmailHtml('<div style="display:flex">x</div>')).not.toContain('display');
+    expect(sanitizeEmailHtml('<a href="https://x" style="padding:url(a)">x</a>')).not.toContain(
+      'padding',
+    );
+    expect(sanitizeEmailHtml('<div style="padding:12vw">x</div>')).not.toContain('padding');
+    expect(sanitizeEmailHtml('<div style="font-weight:950">x</div>')).not.toContain('font-weight');
+    expect(sanitizeEmailHtml('<div style="line-height:expression(1)">x</div>')).not.toContain(
+      'line-height',
+    );
+    expect(sanitizeEmailHtml('<div style="max-width:calc(1px)">x</div>')).not.toContain(
+      'max-width',
+    );
+  });
+
+  it('keeps legacy table presentation attributes with validated values', () => {
+    const html = sanitizeEmailHtml(
+      '<table bgcolor="#f4f4f4" cellpadding="0" cellspacing="0" border="0" width="600">' +
+        '<tr><td bgcolor="#0099ff" valign="middle">c</td></tr></table>',
+    );
+    expect(html).toContain('bgcolor="#f4f4f4"');
+    expect(html).toContain('cellpadding="0"');
+    expect(html).toContain('cellspacing="0"');
+    expect(html).toContain('bgcolor="#0099ff"');
+    expect(html).toContain('valign="middle"');
+    expect(html).toContain('width="600"');
+  });
+
+  it('rejects malicious values in legacy presentation attributes', () => {
+    expect(sanitizeEmailHtml('<td bgcolor="url(javascript:x)">c</td>')).not.toContain('bgcolor');
+    expect(sanitizeEmailHtml('<td valign="expression(x)">c</td>')).not.toContain('valign');
+    expect(sanitizeEmailHtml('<table cellpadding="1px)">x</table>')).not.toContain('cellpadding');
+  });
+
+  it('keeps <center> (legacy email layout) with its content', () => {
+    expect(sanitizeEmailHtml('<center><p>x</p></center>')).toBe('<center><p>x</p></center>');
+  });
+});
+
+describe('sanitizeEmailHtml — literal ">" inside attribute values (tag-truncation regression)', () => {
+  // A raw ">" inside a quoted attribute value used to terminate the tag-rebuild match early,
+  // leaking the rest of the tag (`y'">` below) into visible text — garbling/spoofing, not XSS.
+  it('does not leak the tag remainder when a quoted style value contains ">"', () => {
+    const html = sanitizeEmailHtml('<div style="font-family:\'x>y\'">body</div>');
+    expect(html).toBe('<div>body</div>');
+  });
+
+  it('preserves a title value containing ">" as an entity, without double-encoding', () => {
+    expect(sanitizeEmailHtml('<span title="a > b">t</span>')).toBe(
+      '<span title="a &gt; b">t</span>',
+    );
+    // Already-encoded input passes through untouched (no &amp;gt;).
+    expect(sanitizeEmailHtml('<span title="a &gt; b">t</span>')).toBe(
+      '<span title="a &gt; b">t</span>',
+    );
+  });
+
+  it('preserves an href containing ">" and still forces safe rel/target', () => {
+    const html = sanitizeEmailHtml('<a href="https://x.com/?q=a>b">link</a>');
+    expect(html).toContain('href="https://x.com/?q=a&gt;b"');
+    expect(html).toContain('rel="noopener noreferrer nofollow"');
+    expect(html).toContain('target="_blank"');
+    expect(html).toContain('>link</a>');
+  });
+
+  it('handles ">" inside single-quoted attribute values', () => {
+    expect(sanitizeEmailHtml("<td title='a>b'>c</td>")).toBe('<td title="a&gt;b">c</td>');
+  });
+
+  it('drops a ">"-carrying value on a disallowed attribute without leaking text', () => {
+    expect(sanitizeEmailHtml('<div class="a>b">x</div>')).toBe('<div>x</div>');
+  });
+
+  it('unquoted attribute values still terminate at ">" (HTML semantics unchanged)', () => {
+    expect(sanitizeEmailHtml('<td title=a>b</td>')).toBe('<td title="a">b</td>');
+    // An apostrophe inside an unquoted value must not open a quote context.
+    expect(sanitizeEmailHtml("<td title=don't>x</td>")).toBe('<td title="don\'t">x</td>');
+  });
+
+  it('still independently sanitizes any tag following a ">"-carrying value (no escalation)', () => {
+    const html = sanitizeEmailHtml(
+      '<div style="a>b"><script>alert(1)</script><b onclick="x()">t</b></div>',
+    );
+    expect(html).toBe('<div><b>t</b></div>');
   });
 });
 
