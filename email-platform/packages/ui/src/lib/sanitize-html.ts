@@ -75,6 +75,10 @@ const ALLOWED_TAGS = new Set([
   'figure',
   'figcaption',
   'center',
+  // Legacy typography tags Gmail also renders.
+  'font',
+  'small',
+  'big',
 ]);
 
 const ALLOWED_ATTRS = new Set([
@@ -89,18 +93,18 @@ const ALLOWED_ATTRS = new Set([
   'dir',
   'lang',
   'align',
-  // Legacy table-based email layout (each value-validated below).
+  // Legacy table/typography email layout (each value-validated below).
   'bgcolor',
   'valign',
   'cellpadding',
   'cellspacing',
+  'border',
+  'hspace',
+  'vspace',
+  'color',
+  'face',
+  'size',
 ]);
-
-/**
- * Tags on which a scrubbed `style` attribute survives: the toolbar's text tags, plus `a` and
- * `table` because transactional email CTAs are styled anchors inside presentational tables.
- */
-const STYLE_TAGS = new Set(['span', 'p', 'div', 'td', 'th', 'li', 'a', 'table']);
 
 /**
  * Inline images (body + signature) are allowed only for image URLs. On `<img>` the sole styleable
@@ -144,31 +148,8 @@ function sanitizeImgStyle(raw: string): string {
 /** `align="…"` values accepted on block/table cells (mirrors the alignment toolbar). */
 const ALLOWED_ALIGN = new Set(['left', 'right', 'center', 'justify']);
 
-/**
- * Strict inline-style allowlist: the rich-text toolbar's properties (text/highlight colour,
- * alignment, font) plus the small set transactional emails need for CTA buttons and preheaders
- * (display, padding, border-radius, text-decoration, font-weight, line-height, max-width/height).
- * Each value is validated below — everything else (position, behavior, url(), expression(), …) is
- * dropped. This is deliberately far narrower than CSS at large.
- */
-const ALLOWED_STYLE_PROPS = new Set([
-  'color',
-  'background-color',
-  'text-align',
-  'font-family',
-  'font-size',
-  'display',
-  'padding',
-  'border-radius',
-  'text-decoration',
-  'font-weight',
-  'line-height',
-  'max-width',
-  'max-height',
-]);
-
 /** display values we echo. `none` is included so email preheader/preview text stays hidden. */
-const ALLOWED_DISPLAY = new Set(['inline', 'inline-block', 'block', 'none']);
+const ALLOWED_DISPLAY = new Set(['inline', 'inline-block', 'block', 'none', 'table', 'table-cell']);
 
 /** text-decoration keywords we echo (no colours/styles — keywords only). */
 const ALLOWED_TEXT_DECORATION = new Set(['none', 'underline', 'line-through']);
@@ -187,9 +168,10 @@ function isSafeFontWeight(raw: string): boolean {
   return /^(?:normal|bold|bolder|lighter|[1-9]00)$/.test(raw.trim().toLowerCase());
 }
 
-/** line-height: a unitless multiplier, px, or % — nothing else. */
+/** line-height: a unitless multiplier, px, em, % or the `normal` keyword — nothing else. */
 function isSafeLineHeight(raw: string): boolean {
-  return /^\d{1,3}(?:\.\d+)?(?:px|%)?$/.test(raw.trim().toLowerCase());
+  const v = raw.trim().toLowerCase();
+  return v === 'normal' || /^\d{1,3}(?:\.\d+)?(?:px|%|em)?$/.test(v);
 }
 
 function isSafeTextDecoration(raw: string): boolean {
@@ -197,17 +179,125 @@ function isSafeTextDecoration(raw: string): boolean {
   return parts.length > 0 && parts.every((p) => ALLOWED_TEXT_DECORATION.has(p));
 }
 
+/** A non-negative box-sizing value: 0 | auto | px | % | em. Used for width/height/min/max/indent. */
+function isSafeSizeValue(raw: string): boolean {
+  const v = raw.trim().toLowerCase();
+  return v === 'auto' || v === '0' || /^\d{1,4}(?:\.\d+)?(?:px|%|em)$/.test(v);
+}
+
+/** 1–4 margin tokens: 0 | auto | px | % | em — never negative (negative margins can pull overlays). */
+function isSafeMarginList(raw: string): boolean {
+  const parts = raw.trim().toLowerCase().split(/\s+/);
+  if (parts.length === 0 || parts.length > 4) return false;
+  return parts.every((p) => p === '0' || p === 'auto' || /^\d{1,4}(?:\.\d+)?(?:px|%|em)$/.test(p));
+}
+
+const BORDER_STYLE_KEYWORDS = new Set(['solid', 'dashed', 'dotted', 'double', 'none', 'hidden']);
+
+/** `border` shorthand: up to `<width> <style> <color>` in any order (e.g. "1px solid #e6e6e6"). */
+function isSafeBorder(raw: string): boolean {
+  const parts = raw.trim().split(/\s+/);
+  if (parts.length === 0 || parts.length > 3) return false;
+  return parts.every(
+    (p) =>
+      p === '0' ||
+      BORDER_STYLE_KEYWORDS.has(p.toLowerCase()) ||
+      /^\d{1,2}(?:\.\d+)?px$/.test(p.toLowerCase()) ||
+      isSafeColor(p),
+  );
+}
+
+function isSafeBorderStyleList(raw: string): boolean {
+  const parts = raw.trim().toLowerCase().split(/\s+/);
+  return parts.length >= 1 && parts.length <= 4 && parts.every((p) => BORDER_STYLE_KEYWORDS.has(p));
+}
+
+function isSafeColorList(raw: string): boolean {
+  const parts = raw.trim().split(/\s+/);
+  return parts.length >= 1 && parts.length <= 4 && parts.every((p) => isSafeColor(p));
+}
+
+const VERTICAL_ALIGN_KEYWORDS = new Set([
+  'top',
+  'middle',
+  'bottom',
+  'baseline',
+  'text-top',
+  'text-bottom',
+  'sub',
+  'super',
+]);
+
 /**
- * Anti-camouflage rule for hyperlink styling: a link may recolour its text and drop its underline
- * ONLY when it is visibly button-shaped (declares a background-color). Without one, the
- * color/text-decoration/font-weight declarations are stripped so a sender cannot disguise a link
- * as plain body text (phishing) — the browser's default link affordance stays.
+ * vertical-align: keywords, or a SMALL px offset. The numeric range is deliberately clamped to
+ * ±MAX_VERTICAL_ALIGN_PX — enough for icon/baseline nudging (the only legitimate email use), far
+ * too little to shift content over unrelated parts of the message. It is the one displacement
+ * primitive in this allowlist, so an unbounded value would reintroduce overlay spoofing that
+ * excluding `position`/`z-index`/negative margins is meant to prevent.
+ */
+const MAX_VERTICAL_ALIGN_PX = 40;
+
+function isSafeVerticalAlign(raw: string): boolean {
+  const v = raw.trim().toLowerCase();
+  if (VERTICAL_ALIGN_KEYWORDS.has(v)) return true;
+  const px = v.match(/^(-?\d{1,3}(?:\.\d+)?)px$/);
+  return px !== null && Math.abs(Number.parseFloat(px[1]!)) <= MAX_VERTICAL_ALIGN_PX;
+}
+
+/** letter-spacing: normal or a small px value; negatives are common in headings and cannot overlay. */
+function isSafeLetterSpacing(raw: string): boolean {
+  const v = raw.trim().toLowerCase();
+  return v === 'normal' || v === '0' || /^-?\d{1,2}(?:\.\d+)?px$/.test(v);
+}
+
+/**
+ * `font` shorthand — `[style] [weight] size[/line-height] family` (e.g. "600 14px/1.2 Arial,
+ * sans-serif"). Email templates rely on it to restore text inside `font-size: 0` wrappers, so
+ * dropping it can render a CTA label invisible. Each component reuses its dedicated validator.
+ */
+function isSafeFontShorthand(raw: string): boolean {
+  const m = raw
+    .trim()
+    .match(
+      /^(?:(?:normal|italic|oblique)\s+)?(?:(?:normal|bold|bolder|lighter|[1-9]00)\s+)?(\S+)\s+(.+)$/i,
+    );
+  if (!m) return false;
+  const segments = m[1]!.split('/');
+  if (segments.length > 2) return false; // `14px/1.2/1.3` is not a valid shorthand
+  const [size, lineHeight] = segments;
+  if (!size || !isSafeFontSize(size)) return false;
+  if (lineHeight !== undefined && !isSafeLineHeight(lineHeight)) return false;
+  return isSafeFontFamily(m[2]!);
+}
+
+/**
+ * True when a colour value would paint nothing: the `transparent` keyword or a zero-alpha rgba().
+ * A link "styled like a button" with an invisible fill is not a button — it is camouflage.
+ */
+function isInvisibleColor(raw: string): boolean {
+  const v = raw.trim().toLowerCase();
+  if (v === 'transparent') return true;
+  const rgba = v.match(/^rgba?\(([^)]*)\)$/);
+  if (!rgba) return false;
+  const parts = rgba[1]!.split(',').map((p) => p.trim());
+  if (parts.length < 4) return false;
+  return Number.parseFloat(parts[3]!) === 0;
+}
+
+/**
+ * Anti-camouflage rule for hyperlink styling: a link may recolour its text, drop its underline or
+ * change its weight ONLY when it is visibly button-shaped — i.e. it paints an actual background.
+ * A missing, `transparent`, or zero-alpha background does NOT qualify, so a sender cannot disguise
+ * a link as plain body text (phishing); the browser's default link affordance stays.
+ *
+ * `font` is filtered alongside the longhands because the shorthand also sets weight.
  */
 function enforceLinkAffordance(style: string): string {
-  if (/(?:^|;)\s*background-color:/i.test(style)) return style;
+  const background = style.match(/(?:^|;\s*)background(?:-color)?:\s*([^;]+)/i);
+  if (background && !isInvisibleColor(background[1]!)) return style;
   return style
     .split('; ')
-    .filter((decl) => !/^(?:color|text-decoration|font-weight):/i.test(decl))
+    .filter((decl) => !/^(?:color|text-decoration|font-weight|font):/i.test(decl))
     .join('; ');
 }
 
@@ -278,10 +368,21 @@ function isSafeColor(raw: string): boolean {
   return /^[a-z]+$/.test(v); // named colours (red, transparent, …) — letters only
 }
 
-/** True for a font-size that is a positive px value or a known keyword. */
+/**
+ * True for a font-size that is an absolute px/pt/rem value, `0` (the whitespace-collapse hack in
+ * table email layouts), or a known keyword.
+ *
+ * `em` and `%` are deliberately REJECTED here: both are relative to the PARENT's computed size, so
+ * nested declarations compound (20 levels of `font-size: 10em` from a few hundred bytes of HTML
+ * computes to an astronomic pixel size and hangs the renderer — a "CSS bomb" that fires simply by
+ * opening the message). `rem` is root-relative and cannot compound, and absolute units cover every
+ * legitimate email use. Relative units stay allowed on non-compounding properties (width, margin,
+ * line-height), whose `em` basis is this now-bounded font-size.
+ */
 function isSafeFontSize(raw: string): boolean {
   const v = raw.trim().toLowerCase();
-  if (/^\d{1,3}(?:\.\d+)?px$/.test(v)) return true;
+  if (v === '0') return true;
+  if (/^\d{1,3}(?:\.\d+)?(?:px|pt|rem)$/.test(v)) return true;
   return ALLOWED_FONT_SIZE_KEYWORDS.has(v);
 }
 
@@ -297,6 +398,62 @@ function isSafeFontFamily(raw: string): boolean {
 }
 
 /**
+ * The full inline-style allowlist, property → value validator. Modelled on the CSS property set
+ * Gmail preserves in HTML email, minus everything that could position content over the app UI or
+ * exfiltrate (`position`, `z-index`, negative margins, `url(…)` values, `opacity`, floats). This is
+ * what makes table-layout transactional email (CTA buttons, bordered cards, preheaders) render
+ * faithfully while staying strictly validated.
+ */
+const STYLE_VALIDATORS: Readonly<Record<string, (value: string) => boolean>> = {
+  // Text and colour (rich-text toolbar + email typography).
+  color: isSafeColor,
+  'background-color': isSafeColor,
+  background: isSafeColor, // colour-only shorthand; any url()/image form is rejected
+  'text-align': (v) => ALLOWED_ALIGN.has(v.toLowerCase()),
+  'font-family': isSafeFontFamily,
+  'font-size': isSafeFontSize,
+  'font-weight': isSafeFontWeight,
+  'font-style': (v) => ['normal', 'italic', 'oblique'].includes(v.toLowerCase()),
+  font: isSafeFontShorthand,
+  'line-height': isSafeLineHeight,
+  'letter-spacing': isSafeLetterSpacing,
+  'text-decoration': isSafeTextDecoration,
+  'text-transform': (v) =>
+    ['none', 'uppercase', 'lowercase', 'capitalize'].includes(v.toLowerCase()),
+  'text-indent': isSafeSizeValue,
+  'white-space': (v) => ['normal', 'nowrap', 'pre-line', 'pre-wrap'].includes(v.toLowerCase()),
+  'list-style-type': (v) =>
+    ['none', 'disc', 'circle', 'square', 'decimal'].includes(v.toLowerCase()),
+  // Box model (email layout is tables + spacing; never negative, never positioned).
+  display: (v) => ALLOWED_DISPLAY.has(v.toLowerCase()),
+  padding: isSafeLengthList,
+  margin: isSafeMarginList,
+  'margin-top': isSafeMarginList,
+  'margin-right': isSafeMarginList,
+  'margin-bottom': isSafeMarginList,
+  'margin-left': isSafeMarginList,
+  width: isSafeSizeValue,
+  height: isSafeSizeValue,
+  'min-width': isSafeSizeValue,
+  'min-height': isSafeSizeValue,
+  'max-width': isSafeSizeValue,
+  'max-height': isSafeSizeValue,
+  'vertical-align': isSafeVerticalAlign,
+  // Borders (cards, dividers, buttons).
+  border: isSafeBorder,
+  'border-top': isSafeBorder,
+  'border-right': isSafeBorder,
+  'border-bottom': isSafeBorder,
+  'border-left': isSafeBorder,
+  'border-width': isSafeLengthList,
+  'border-style': isSafeBorderStyleList,
+  'border-color': isSafeColorList,
+  'border-radius': isSafeLengthList,
+  'border-collapse': (v) => ['collapse', 'separate'].includes(v.toLowerCase()),
+  'border-spacing': isSafeLengthList,
+};
+
+/**
  * Rebuild an inline `style` attribute keeping only allowlisted, validated declarations. Any property
  * that is unknown, mal-valued, or carries a dangerous token (`url(`, `expression`, `\`, `/*`) is
  * dropped. Returns '' when nothing survives (the caller then omits the attribute entirely).
@@ -308,21 +465,11 @@ function sanitizeStyle(raw: string): string {
     if (idx === -1) continue;
     const prop = decl.slice(0, idx).trim().toLowerCase();
     const value = decl.slice(idx + 1).trim();
-    if (!ALLOWED_STYLE_PROPS.has(prop) || value === '') continue;
+    const validate = STYLE_VALIDATORS[prop];
+    if (!validate || value === '') continue;
     // Blanket-reject anything that could be an escape / function / comment payload.
     if (/url\(|expression|javascript:|\\|\/\*|@import/i.test(value)) continue;
-    let ok = false;
-    if (prop === 'color' || prop === 'background-color') ok = isSafeColor(value);
-    else if (prop === 'text-align') ok = ALLOWED_ALIGN.has(value.toLowerCase());
-    else if (prop === 'font-family') ok = isSafeFontFamily(value);
-    else if (prop === 'font-size') ok = isSafeFontSize(value);
-    else if (prop === 'display') ok = ALLOWED_DISPLAY.has(value.toLowerCase());
-    else if (prop === 'padding' || prop === 'border-radius') ok = isSafeLengthList(value);
-    else if (prop === 'text-decoration') ok = isSafeTextDecoration(value);
-    else if (prop === 'font-weight') ok = isSafeFontWeight(value);
-    else if (prop === 'line-height') ok = isSafeLineHeight(value);
-    else if (prop === 'max-width' || prop === 'max-height') ok = isSafeImgLength(value);
-    if (ok) kept.push(`${prop}: ${value}`);
+    if (validate(value)) kept.push(`${prop}: ${value}`);
   }
   return kept.join('; ');
 }
@@ -438,13 +585,13 @@ export function sanitizeEmailHtml(input: string): string {
         const value = a[3] ?? a[4] ?? a[5] ?? '';
         if (attr.startsWith('on')) continue; // event handlers
         if (attr === 'style') {
-          // Inline style is allowed on styleable tags (toolbar props) and on <img> (sizing only).
+          // Inline style is allowed on every rendered tag (Gmail model); <img> keeps the stricter
+          // sizing-only subset because its src is auto-fetched.
           if (tag === 'img') {
             const imgStyle = sanitizeImgStyle(value);
             if (imgStyle) safeAttrs.push(`style="${imgStyle.replace(/"/g, '&quot;')}"`);
             continue;
           }
-          if (!STYLE_TAGS.has(tag)) continue;
           let style = sanitizeStyle(value);
           if (tag === 'a') style = enforceLinkAffordance(style);
           if (style) safeAttrs.push(`style="${style.replace(/"/g, '&quot;')}"`);
@@ -454,7 +601,17 @@ export function sanitizeEmailHtml(input: string): string {
         if (attr === 'align' && !ALLOWED_ALIGN.has(value.toLowerCase())) continue;
         if (attr === 'valign' && !ALLOWED_VALIGN.has(value.toLowerCase())) continue;
         if (attr === 'bgcolor' && !isSafeColor(value)) continue;
-        if ((attr === 'cellpadding' || attr === 'cellspacing') && !/^\d{1,3}$/.test(value)) {
+        if (attr === 'color' && !isSafeColor(value)) continue;
+        if (attr === 'face' && !isSafeFontFamily(value)) continue;
+        if (attr === 'size' && !/^[+-]?[1-7]$/.test(value)) continue;
+        if (
+          (attr === 'cellpadding' ||
+            attr === 'cellspacing' ||
+            attr === 'border' ||
+            attr === 'hspace' ||
+            attr === 'vspace') &&
+          !/^\d{1,3}$/.test(value)
+        ) {
           continue;
         }
         // On <img>, width/height must be bare numbers (no "100px", no expression()).

@@ -46,13 +46,14 @@ describe('sanitizeEmailHtml — inline style allowlist', () => {
 
   it('strips url(), expression(), position, behavior and unknown properties', () => {
     const malicious =
-      '<span style="background-color: url(javascript:alert(1)); color: expression(alert(2)); position: fixed; behavior: url(#x); width: 9999px">x</span>';
+      '<span style="background-color: url(javascript:alert(1)); color: expression(alert(2)); position: fixed; behavior: url(#x); z-index: 9999; opacity: 0">x</span>';
     const html = sanitizeEmailHtml(malicious);
     expect(html).not.toContain('url(');
     expect(html).not.toContain('expression');
     expect(html).not.toContain('position');
     expect(html).not.toContain('behavior');
-    expect(html).not.toContain('9999px');
+    expect(html).not.toContain('z-index');
+    expect(html).not.toContain('opacity');
     // With no surviving declaration the style attribute is omitted entirely.
     expect(html).not.toContain('style=');
   });
@@ -63,14 +64,22 @@ describe('sanitizeEmailHtml — inline style allowlist', () => {
     expect(html).not.toContain('Evil');
   });
 
-  it('rejects a non-px, non-keyword font-size', () => {
+  it('accepts absolute/root-relative font sizes, rejecting compounding and unknown units', () => {
+    expect(sanitizeEmailHtml('<span style="font-size: 12pt">x</span>')).toContain(
+      'font-size: 12pt',
+    );
+    expect(sanitizeEmailHtml('<span style="font-size: 1.5rem">x</span>')).toContain(
+      'font-size: 1.5rem',
+    );
+    // em/% are parent-relative (compounding — see the CSS-bomb regression test below).
     expect(sanitizeEmailHtml('<span style="font-size: 5em">x</span>')).not.toContain('font-size');
-    expect(sanitizeEmailHtml('<span style="font-size: 99pt">x</span>')).not.toContain('font-size');
+    expect(sanitizeEmailHtml('<span style="font-size: 10vw">x</span>')).not.toContain('font-size');
+    expect(sanitizeEmailHtml('<span style="font-size: 5ch">x</span>')).not.toContain('font-size');
   });
 
-  it('only allows style on styleable tags, dropping it from others', () => {
-    // <h1> is not in STYLE_TAGS, so its style is dropped even if the value would be valid.
-    expect(sanitizeEmailHtml('<h1 style="color: red">x</h1>')).not.toContain('style=');
+  it('allows validated style on every rendered tag (Gmail model), still scrubbing bad values', () => {
+    expect(sanitizeEmailHtml('<h1 style="color: red">x</h1>')).toContain('color: red');
+    expect(sanitizeEmailHtml('<h1 style="position: fixed">x</h1>')).not.toContain('style=');
   });
 
   it('still strips event handlers and javascript: urls alongside the new features', () => {
@@ -190,6 +199,149 @@ describe('sanitizeEmailHtml — transactional email fidelity (CTA buttons, prehe
   });
 });
 
+describe('sanitizeEmailHtml — real-world transactional templates (Gmail-benchmark CSS)', () => {
+  it('React-Email canonical button: label, colours, padding and sizing all survive', () => {
+    // The exact markup shape @react-email/components <Button> emits (Framer, Vercel, Resend, …).
+    const html = sanitizeEmailHtml(
+      '<a href="https://api.framer.com/verify?t=x" target="_blank" ' +
+        'style="line-height:100%;text-decoration:none;display:inline-block;max-width:100%;' +
+        'mso-padding-alt:0px;background-color:rgb(15,15,15);border-radius:8px;' +
+        'color:rgb(255,255,255);font-size:14px;font-weight:600;padding:12px 20px 12px 20px">' +
+        '<span style="max-width:100%;display:inline-block;line-height:120%;mso-text-raise:9px">' +
+        'Verify email address</span></a>',
+    );
+    expect(html).toContain('Verify email address');
+    expect(html).toContain('background-color: rgb(15,15,15)');
+    expect(html).toContain('color: rgb(255,255,255)');
+    expect(html).toContain('padding: 12px 20px 12px 20px');
+    expect(html).toContain('font-size: 14px');
+    expect(html).toContain('border-radius: 8px');
+    // The mso-* Outlook-only props are silently dropped, the rest of the declaration survives.
+    expect(html).not.toContain('mso-');
+    // The label span keeps its display so the button gets its height.
+    expect(html).toContain('display: inline-block');
+  });
+
+  it('font-size:0 wrapper + font shorthand reset: the label must stay visible', () => {
+    // Table emails collapse whitespace with font-size:0 on the cell and restore text with the
+    // `font` shorthand — if the shorthand is dropped, the CTA label renders at 0px (invisible).
+    const html = sanitizeEmailHtml(
+      '<td style="font-size:0px"><a href="https://x.com/v" ' +
+        'style="background:#0067f5;border-radius:6px;display:inline-block;padding:10px 18px">' +
+        '<span style="font:600 14px/1.2 Arial, sans-serif;color:#ffffff">Verify email address</span>' +
+        '</a></td>',
+    );
+    expect(html).toContain('font: 600 14px/1.2 Arial, sans-serif');
+    expect(html).toContain('background: #0067f5');
+    expect(html).toContain('color: #ffffff');
+  });
+
+  it('background shorthand counts as button-shaped for the link-affordance rule', () => {
+    const html = sanitizeEmailHtml(
+      '<a href="https://x.com" style="background:#000000;color:#ffffff;text-decoration:none">Go</a>',
+    );
+    expect(html).toContain('color: #ffffff');
+    expect(html).toContain('text-decoration: none');
+  });
+
+  it('card/table layout: borders, margins, width and vertical alignment survive', () => {
+    const html = sanitizeEmailHtml(
+      '<div style="margin:0 auto;max-width:600px;width:100%">' +
+        '<table style="width:100%;border-collapse:collapse;border-spacing:0">' +
+        '<tr><td style="border:1px solid #e6e6e6;vertical-align:top;width:50%;height:40px">L</td>' +
+        '</tr></table></div>',
+    );
+    expect(html).toContain('margin: 0 auto');
+    expect(html).toContain('max-width: 600px');
+    expect(html).toContain('border-collapse: collapse');
+    expect(html).toContain('border: 1px solid #e6e6e6');
+    expect(html).toContain('vertical-align: top');
+    expect(html).toContain('height: 40px');
+  });
+
+  it('typography extras: letter-spacing (incl. negative), text-transform, font-style, rem sizes', () => {
+    const html = sanitizeEmailHtml(
+      '<h2 style="letter-spacing:-0.5px;text-transform:uppercase;font-style:italic;font-size:1.5rem">T</h2>',
+    );
+    expect(html).toContain('letter-spacing: -0.5px');
+    expect(html).toContain('text-transform: uppercase');
+    expect(html).toContain('font-style: italic');
+    expect(html).toContain('font-size: 1.5rem');
+  });
+
+  it('legacy <font> tag keeps validated color/face/size', () => {
+    const html = sanitizeEmailHtml('<font color="#333333" face="Arial" size="3">legacy</font>');
+    expect(html).toContain('<font color="#333333" face="Arial" size="3">');
+    expect(sanitizeEmailHtml('<font color="url(x)" size="9">x</font>')).toBe('<font>x</font>');
+  });
+
+  it('an invisible background does not qualify a link as button-shaped (camouflage bypass)', () => {
+    // Declaring transparent / zero-alpha fill must NOT unlock the affordance-removing properties —
+    // otherwise "add background-color:transparent" is a one-line phishing bypass.
+    for (const bg of ['transparent', 'rgba(0,0,0,0)', 'rgba(255, 255, 255, 0.0)']) {
+      const html = sanitizeEmailHtml(
+        `<a href="https://evil.example/x" style="background-color:${bg};color:#000000;text-decoration:none;font-weight:400">account settings</a>`,
+      );
+      // The text colour and underline removal are stripped; only the (invisible) fill remains.
+      expect(html, bg).not.toContain('color: #000000');
+      expect(html, bg).not.toContain('text-decoration');
+      expect(html, bg).not.toContain('font-weight');
+    }
+    // A real, opaque fill still qualifies.
+    expect(
+      sanitizeEmailHtml(
+        '<a href="https://x.com" style="background-color:rgba(0,0,0,1);color:#ffffff;text-decoration:none">Go</a>',
+      ),
+    ).toContain('text-decoration: none');
+  });
+
+  it('the font shorthand cannot smuggle weight past the link-affordance rule', () => {
+    const html = sanitizeEmailHtml(
+      '<a href="https://evil.example/x" style="font:bold 14px Arial">account settings</a>',
+    );
+    expect(html).not.toContain('font:');
+  });
+
+  it('clamps vertical-align so it cannot displace content over unrelated message parts', () => {
+    expect(sanitizeEmailHtml('<span style="vertical-align:-4px">x</span>')).toContain(
+      'vertical-align: -4px',
+    );
+    expect(sanitizeEmailHtml('<span style="vertical-align:-999px">x</span>')).not.toContain(
+      'vertical-align',
+    );
+    expect(sanitizeEmailHtml('<span style="vertical-align:400px">x</span>')).not.toContain(
+      'vertical-align',
+    );
+  });
+
+  it('rejects compounding font-size units (nested em/% "CSS bomb" hangs the renderer)', () => {
+    // em and % are parent-relative, so nesting multiplies without bound.
+    expect(sanitizeEmailHtml('<div style="font-size:10em">x</div>')).not.toContain('font-size');
+    expect(sanitizeEmailHtml('<div style="font-size:900%">x</div>')).not.toContain('font-size');
+    // Root-relative and absolute units cannot compound and stay allowed.
+    expect(sanitizeEmailHtml('<div style="font-size:1.5rem">x</div>')).toContain(
+      'font-size: 1.5rem',
+    );
+    expect(sanitizeEmailHtml('<div style="font-size:12pt">x</div>')).toContain('font-size: 12pt');
+    // em stays usable where it cannot compound (basis is the now-bounded font-size).
+    expect(sanitizeEmailHtml('<div style="margin:1em;width:20em">x</div>')).toContain(
+      'width: 20em',
+    );
+  });
+
+  it('rejects a malformed font shorthand with extra slash segments', () => {
+    expect(sanitizeEmailHtml('<p style="font:14px/1.2/1.3 Arial">x</p>')).not.toContain('font:');
+  });
+
+  it('never admits overlay/exfil primitives even in the widened set', () => {
+    const html = sanitizeEmailHtml(
+      '<div style="margin:-100px 0;background:url(https://evil/x);border:1px solid url(#a);' +
+        'width:calc(100vw);float:left;position:absolute;z-index:99">x</div>',
+    );
+    expect(html).toBe('<div>x</div>');
+  });
+});
+
 describe('sanitizeEmailHtml — literal ">" inside attribute values (tag-truncation regression)', () => {
   // A raw ">" inside a quoted attribute value used to terminate the tag-rebuild match early,
   // leaking the rest of the tag (`y'">` below) into visible text — garbling/spoofing, not XSS.
@@ -252,7 +404,9 @@ describe('sanitizeEmailHtml — literal ">" inside attribute values (tag-truncat
   });
 
   it('confines two independently malformed quotes — the trailing link still works', () => {
-    const html = sanitizeEmailHtml('<div title="a>x <p title="b>y <a href="https://x.com">link</a>');
+    const html = sanitizeEmailHtml(
+      '<div title="a>x <p title="b>y <a href="https://x.com">link</a>',
+    );
     expect(html).toContain('x ');
     expect(html).toContain('y ');
     expect(html).toContain('href="https://x.com"');
