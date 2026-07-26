@@ -98,6 +98,60 @@ describe('authored documents', () => {
     await expect(service.updateDocument(OWNER, doc.id, { title: 'x' })).rejects.toThrow(/sent/);
   });
 
+  it('rejects forged content the type system cannot stop (nested sections, absurd fan-outs)', async () => {
+    const { service } = setup();
+    const doc = await service.createBlank(OWNER, 'Draft');
+    // a section inside a section: its fields would render in the PDF but never reach the
+    // signing envelope (allFields expands one level only)
+    const nested = [
+      {
+        id: 's1',
+        type: 'section',
+        style: { padding: 8 },
+        columns: [
+          [
+            {
+              id: 's2',
+              type: 'section',
+              style: { padding: 8 },
+              columns: [
+                [
+                  {
+                    id: 'f1',
+                    type: 'field',
+                    fieldType: 'signature',
+                    roleId: doc.roles[0]!.id,
+                    label: 'Sign',
+                    required: true,
+                  },
+                ],
+              ],
+            },
+          ],
+        ],
+      },
+    ];
+    await expect(
+      service.updateDocument(OWNER, doc.id, { content: nested as never }),
+    ).rejects.toThrow(/nest/);
+    // unbounded column fan-out (RangeError DoS in the renderer)
+    const fanout = [
+      {
+        id: 's',
+        type: 'section',
+        style: { padding: 8 },
+        columns: Array.from({ length: 200 }, () => []),
+      },
+    ];
+    await expect(
+      service.updateDocument(OWNER, doc.id, { content: fanout as never }),
+    ).rejects.toThrow(/columns/);
+    // and the same guard protects template creation
+    await expect(
+      service.createTemplate(OWNER, { title: 'T', content: fanout as never }),
+    ).rejects.toThrow(/columns/);
+  });
+
   it('attaches and detaches an e-stamp snapshot via ContentPatch (SYS-DAU-006)', async () => {
     const { service } = setup();
     const doc = await service.createBlank(OWNER, 'Agreement');

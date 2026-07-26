@@ -1,5 +1,5 @@
 import { NotFoundError, PermissionDeniedError, ValidationError } from '@email-platform/domain-core';
-import { allFields, type BlockDocument } from '../domain/blocks';
+import { allFields, assertBlockDocument, type BlockDocument } from '../domain/blocks';
 import { assertTitle, assertUniqueVariables, type Template } from '../domain/template';
 import type { AuthoredDocument } from '../domain/document';
 import {
@@ -78,7 +78,7 @@ export class AuthoringService {
       title,
       ownerId: normalizeEmail(actor.email),
       category: input.category?.trim() || 'General',
-      content: input.content ?? [],
+      content: input.content ? assertBlockDocument(input.content) : [],
       variables,
       roles: input.roles ?? defaultRoles(this.deps.ids),
       createdAt: now,
@@ -97,7 +97,7 @@ export class AuthoringService {
     const updated: Template = {
       ...template,
       title: patch.title !== undefined ? assertTitle(patch.title) : template.title,
-      content: patch.content ?? template.content,
+      content: patch.content ? assertBlockDocument(patch.content) : template.content,
       variables: patch.variables ?? template.variables,
       roles: patch.roles ?? template.roles,
       updatedAt: this.deps.clock.now().toISOString(),
@@ -192,7 +192,9 @@ export class AuthoringService {
     const updated: AuthoredDocument = {
       ...doc,
       title: patch.title !== undefined ? assertTitle(patch.title) : doc.title,
-      content: patch.content ?? doc.content,
+      // Runtime shape check: a forged patch can't smuggle nested sections, absurd fan-outs or
+      // hostile style values past the TypeScript-only types (SYS-DAU-001).
+      content: patch.content ? assertBlockDocument(patch.content) : doc.content,
       variables: patch.variables ?? doc.variables,
       roles: patch.roles ?? doc.roles,
       variableValues: patch.variableValues ?? doc.variableValues,

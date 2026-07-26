@@ -21,6 +21,8 @@ import {
   ArrowLeft,
   Calendar,
   CheckSquare,
+  Columns2,
+  Columns3,
   FileSignature,
   Heading,
   Image as ImageIcon,
@@ -29,18 +31,24 @@ import {
   Plus,
   Send,
   SeparatorHorizontal,
+  Square,
   Stamp,
   Table as TableIcon,
   Type,
 } from 'lucide-react';
-import type { Block, FieldType } from '@email-platform/doc-authoring/domain/blocks';
+import {
+  updateRunsById,
+  type Block,
+  type FieldType,
+} from '@email-platform/doc-authoring/domain/blocks';
+import { parseEditableText } from '@email-platform/doc-authoring/domain/variables';
 import type {
   RecipientBinding,
   RecipientRole,
 } from '@email-platform/doc-authoring/domain/recipients';
 import type { VariableDef, VariableValues } from '@email-platform/doc-authoring/domain/variables';
 import type { DocumentStampInfo } from '@email-platform/doc-authoring/domain/stamp-info';
-import { BlockEditor, fieldTypeLabel, newBlock } from './block-editors';
+import { BlockEditor, fieldTypeLabel, newBlock, newSection } from './block-editors';
 import { saveAsTemplate, saveDocument, type SaveDocumentPatch } from '../../authoring-actions';
 
 const ROLE_COLORS = ['#2563eb', '#d97706', '#059669', '#7c3aed', '#db2777', '#0891b2'];
@@ -60,6 +68,13 @@ const FIELD_MENU: { type: FieldType; icon: typeof PenLine }[] = [
   { type: 'text', icon: Type },
   { type: 'date', icon: Calendar },
   { type: 'checkbox', icon: CheckSquare },
+];
+
+/** Layout containers: a colored box, or side-by-side columns (SectionBlock). */
+const LAYOUT_MENU: { cols: 1 | 2 | 3; label: string; icon: typeof Type }[] = [
+  { cols: 1, label: 'Box', icon: Square },
+  { cols: 2, label: '2 columns', icon: Columns2 },
+  { cols: 3, label: '3 columns', icon: Columns3 },
 ];
 
 export interface DocumentEditorProps {
@@ -95,7 +110,10 @@ export function DocumentEditor(props: DocumentEditorProps) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const focusedRef = useRef<{ blockId: string; el: HTMLTextAreaElement } | null>(null);
+  // The last-focused editable textarea + its block id. Only the id is kept — insert-variable
+  // resolves it against CURRENT content (updateRunsById), so edits made after focus (adding
+  // section children, style changes, heading level) are never clobbered by a stale snapshot.
+  const focusedRef = useRef<{ el: HTMLTextAreaElement; blockId: string } | null>(null);
   const firstRender = useRef(true);
 
   const patch = useCallback(
@@ -103,9 +121,12 @@ export function DocumentEditor(props: DocumentEditorProps) {
     [title, content, variables, roles, variableValues, bindings],
   );
 
-  // Debounced autosave whenever any part of the document changes.
+  // Debounced autosave whenever any part of the document changes. Suspended while a send is in
+  // flight — the send route persists the same patch itself, and a debounce timer firing mid-send
+  // would race the document's draft→sent transition and surface a spurious "can no longer be
+  // edited" error for a send that succeeded.
   useEffect(() => {
-    if (readOnly) return;
+    if (readOnly || sending) return;
     if (firstRender.current) {
       firstRender.current = false;
       return;
@@ -117,12 +138,26 @@ export function DocumentEditor(props: DocumentEditorProps) {
       if (!result.ok) setError(result.message ?? 'Save failed.');
     }, 700);
     return () => clearTimeout(handle);
-  }, [patch, props.id, readOnly]);
+  }, [patch, props.id, readOnly, sending]);
 
   // ── block ops ──────────────────────────────────────────────────────────────
   const addBlock = (block: Block) => {
     setContent((prev) => {
-      const at = selectedId ? prev.findIndex((b) => b.id === selectedId) + 1 : prev.length;
+      let at = prev.length;
+      if (selectedId) {
+        const top = prev.findIndex((b) => b.id === selectedId);
+        if (top >= 0) {
+          at = top + 1;
+        } else {
+          // The selection may be a child inside a section column — insert after that section,
+          // not at the top of the document (findIndex -1 would make `at` 0).
+          const host = prev.findIndex(
+            (b) =>
+              b.type === 'section' && b.columns.some((col) => col.some((c) => c.id === selectedId)),
+          );
+          if (host >= 0) at = host + 1;
+        }
+      }
       return [...prev.slice(0, at), block, ...prev.slice(at)];
     });
     setSelectedId(block.id);
@@ -144,15 +179,11 @@ export function DocumentEditor(props: DocumentEditorProps) {
   const insertVariable = (name: string) => {
     const f = focusedRef.current;
     if (!f) return;
-    const block = content.find((b) => b.id === f.blockId);
-    if (!block || (block.type !== 'text' && block.type !== 'heading')) return;
-    const el = f.el;
-    const pos = el.selectionStart ?? el.value.length;
-    const nextText = `${el.value.slice(0, pos)}{{${name}}}${el.value.slice(pos)}`;
-    // Re-parse via the same helper the block editor uses.
-    import('@email-platform/doc-authoring/domain/variables').then(({ parseEditableText }) => {
-      changeBlock(block.id, { ...block, runs: parseEditableText(nextText) });
-    });
+    const pos = f.el.selectionStart ?? f.el.value.length;
+    const nextText = `${f.el.value.slice(0, pos)}{{${name}}}${f.el.value.slice(pos)}`;
+    // Resolve the block id against the LATEST content — works for blocks nested inside section
+    // columns, and no-ops harmlessly if the block was deleted since focus.
+    setContent((prev) => updateRunsById(prev, f.blockId, parseEditableText(nextText)));
   };
 
   // ── variables / roles ────────────────────────────────────────────────────────
@@ -271,12 +302,15 @@ export function DocumentEditor(props: DocumentEditorProps) {
                 block={block}
                 roles={roles}
                 selected={selectedId === block.id}
+                selectedId={selectedId}
+                fieldRoleId={fieldRoleId}
                 onSelect={() => setSelectedId(block.id)}
+                onSelectId={setSelectedId}
                 onChange={(next) => changeBlock(block.id, next)}
                 onRemove={() => removeBlock(block.id)}
                 onMove={(dir) => moveBlock(block.id, dir)}
-                registerTextarea={(el) => {
-                  if (el) focusedRef.current = { blockId: block.id, el };
+                registerTextarea={(el, blockId) => {
+                  if (el && blockId) focusedRef.current = { el, blockId };
                 }}
               />
             ))}
@@ -297,6 +331,23 @@ export function DocumentEditor(props: DocumentEditorProps) {
                   />
                 ))}
               </div>
+            </Section>
+
+            <Section title="Layout">
+              <div className="grid grid-cols-2 gap-2">
+                {LAYOUT_MENU.map(({ cols, label, icon: Icon }) => (
+                  <PanelButton
+                    key={cols}
+                    icon={Icon}
+                    label={label}
+                    onClick={() => addBlock(newSection(cols))}
+                  />
+                ))}
+              </div>
+              <p className="mt-2 text-xs text-muted-foreground">
+                Boxes and columns are containers — select one, pick its colour, border and padding,
+                and add blocks inside each column.
+              </p>
             </Section>
 
             <Section title="Fillable fields">

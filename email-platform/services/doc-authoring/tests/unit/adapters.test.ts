@@ -197,6 +197,120 @@ describe('pdf-lib renderer', () => {
     expect((await PDFDocument.load(bytes)).getPageCount()).toBe(2);
   });
 
+  it('renders a styled section with side-by-side columns and a field inside (fits one page)', async () => {
+    const content: Block[] = [
+      { id: 'h', type: 'heading', level: 2, runs: [{ text: 'Two columns' }] },
+      {
+        id: 's',
+        type: 'section',
+        style: { backgroundColor: '#eef2ff', borderColor: '#c7d2fe', padding: 12 },
+        columns: [
+          [
+            { id: 'c1h', type: 'heading', level: 3, runs: [{ text: 'Left' }] },
+            {
+              id: 'c1t',
+              type: 'text',
+              runs: [{ text: 'Left column body with ' }, { variable: 'Client.Co' }],
+            },
+            {
+              id: 'c1f',
+              type: 'field',
+              fieldType: 'signature',
+              roleId: 'r1',
+              label: 'Sign',
+              required: true,
+            },
+          ],
+          [
+            { id: 'c2t', type: 'text', runs: [{ text: 'Right column body.' }] },
+            {
+              id: 'c2tbl',
+              type: 'table',
+              header: true,
+              rows: [
+                [[{ text: 'Item' }], [{ text: 'Qty' }]],
+                [[{ text: 'Design' }], [{ text: '2' }]],
+              ],
+            },
+            { id: 'c2d', type: 'divider' },
+          ],
+        ],
+      },
+      { id: 'after', type: 'text', runs: [{ text: 'After the section.' }] },
+    ];
+    const bytes = await new PdfLibRenderer().render({
+      title: 'Sectioned',
+      content,
+      variables: [{ name: 'Client.Co', label: 'Company', sample: 'Acme' }],
+      variableValues: {},
+      roles: [{ id: 'r1', name: 'Client', color: '#2563eb' }],
+    });
+    expect(String.fromCharCode(...bytes.slice(0, 5))).toBe('%PDF-');
+    expect((await PDFDocument.load(bytes)).getPageCount()).toBe(1);
+    // The section's children must actually be drawn: an identical render with the columns
+    // emptied has to produce a materially smaller content stream.
+    const hollow = await new PdfLibRenderer().render({
+      title: 'Sectioned',
+      content: content.map((b) => (b.type === 'section' ? { ...b, columns: [[], []] } : b)),
+      variables: [{ name: 'Client.Co', label: 'Company', sample: 'Acme' }],
+      variableValues: {},
+      roles: [{ id: 'r1', name: 'Client', color: '#2563eb' }],
+    });
+    expect(bytes.length).toBeGreaterThan(hollow.length + 300);
+  });
+
+  it('moves a section that no longer fits to a fresh page instead of splitting it', async () => {
+    const filler: Block[] = Array.from({ length: 28 }, (_, i) => ({
+      id: `t${i}`,
+      type: 'text',
+      runs: [{ text: `Paragraph ${i}` }],
+    }));
+    const section: Block = {
+      id: 's',
+      type: 'section',
+      style: { backgroundColor: '#fef3c7', padding: 12 },
+      columns: [
+        Array.from({ length: 5 }, (_, i) => ({
+          id: `s${i}`,
+          type: 'text' as const,
+          runs: [{ text: `Boxed line ${i}` }],
+        })),
+      ],
+    };
+    const bytes = await new PdfLibRenderer().render({
+      title: 'Push',
+      content: [...filler, section],
+      variables: [],
+      variableValues: {},
+      roles: [],
+    });
+    expect((await PDFDocument.load(bytes)).getPageCount()).toBe(2);
+  });
+
+  it('degrades a taller-than-a-page section to stacked flow without losing content', async () => {
+    const section: Block = {
+      id: 's',
+      type: 'section',
+      style: { backgroundColor: '#eef2ff', padding: 12 },
+      columns: [
+        Array.from({ length: 60 }, (_, i) => ({
+          id: `s${i}`,
+          type: 'text' as const,
+          runs: [{ text: `Line ${i}` }],
+        })),
+      ],
+    };
+    const bytes = await new PdfLibRenderer().render({
+      title: 'Tall',
+      content: [section],
+      variables: [],
+      variableValues: {},
+      roles: [],
+    });
+    // Content flows across pages (nothing dropped) even though the background degrades.
+    expect((await PDFDocument.load(bytes)).getPageCount()).toBeGreaterThanOrEqual(2);
+  });
+
   it('prepends an uploaded e-stamp PDF ahead of the rendered instrument', async () => {
     const front = await PDFDocument.create();
     front.addPage([595, 842]);

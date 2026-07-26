@@ -1,16 +1,26 @@
 'use client';
 
+import { useState } from 'react';
 import { Button, Input, cn } from '@email-platform/ui';
-import { ArrowDown, ArrowUp, GripVertical, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2 } from 'lucide-react';
 // Pure domain only — subpath imports keep react-pdf / node:fs out of the client bundle.
-import type {
-  Block,
-  FieldType,
-  HeadingBlock,
-  ImageBlock,
-  Run,
-  TableBlock,
-  TextBlock,
+import {
+  MAX_SECTION_COLUMNS,
+  sectionInsertChild,
+  sectionMoveChild,
+  sectionRemoveChild,
+  sectionSetColumns,
+  sectionUpdateChild,
+  type Block,
+  type FieldType,
+  type HeadingBlock,
+  type ImageBlock,
+  type Run,
+  type SectionBlock,
+  type SectionChild,
+  type SectionStyle,
+  type TableBlock,
+  type TextBlock,
 } from '@email-platform/doc-authoring/domain/blocks';
 import type { RecipientRole } from '@email-platform/doc-authoring/domain/recipients';
 import {
@@ -53,6 +63,8 @@ export function newBlock(kind: Block['type'], roleId?: string): Block {
       return { id: uid('b'), type: 'divider' };
     case 'page-break':
       return { id: uid('b'), type: 'page-break' };
+    case 'section':
+      return newSection(1);
     case 'field':
       return {
         id: uid('b'),
@@ -65,6 +77,19 @@ export function newBlock(kind: Block['type'], roleId?: string): Block {
   }
 }
 
+/**
+ * A fresh layout container. A single-column "box" starts with a visible tint (that's the point of
+ * a box); multi-column layouts start transparent so they read as pure structure.
+ */
+export function newSection(cols: 1 | 2 | 3): SectionBlock {
+  return {
+    id: uid('b'),
+    type: 'section',
+    style: cols === 1 ? { backgroundColor: '#eef2ff', padding: 16 } : { padding: 12 },
+    columns: Array.from({ length: cols }, (): SectionChild[] => []),
+  };
+}
+
 export function fieldTypeLabel(t: FieldType): string {
   return FIELD_LABEL[t];
 }
@@ -73,31 +98,50 @@ interface BlockEditorProps {
   block: Block;
   roles: RecipientRole[];
   selected: boolean;
+  /** Inside a section column: tighter chrome, no left grip (it would bleed into the next column). */
+  nested?: boolean;
+  /** Shared selection id, threaded down so blocks inside section columns can be selected too. */
+  selectedId?: string | null;
+  /** Role the side panel's field picker currently targets — used by the in-column add menu. */
+  fieldRoleId?: string;
   onSelect: () => void;
+  onSelectId?: (id: string) => void;
   onChange: (next: Block) => void;
   onRemove: () => void;
   onMove: (dir: -1 | 1) => void;
-  registerTextarea: (el: HTMLTextAreaElement | null) => void;
+  /**
+   * Focus tracking for "insert variable": reports the focused textarea plus its block id. The
+   * editor resolves the id against CURRENT state at insert time (domain `updateRunsById`) — a
+   * captured closure would write back a stale snapshot of the block/section, losing edits made
+   * after focus.
+   */
+  registerTextarea: (el: HTMLTextAreaElement | null, blockId?: string) => void;
 }
 
 export function BlockEditor(props: BlockEditorProps) {
   const { selected } = props;
   return (
     <div
-      onMouseDown={props.onSelect}
+      onMouseDown={(e) => {
+        e.stopPropagation(); // a click inside a column must not bubble up and select the section
+        props.onSelect();
+      }}
       className={cn(
-        'group relative rounded-lg border px-3 py-2 transition-colors',
+        'group relative rounded-lg border transition-colors',
+        props.nested ? 'px-2 py-1.5' : 'px-3 py-2',
         selected ? 'border-primary/60 bg-primary/[0.03]' : 'border-transparent hover:border-border',
       )}
     >
-      <div
-        className={cn(
-          'absolute -left-9 top-1 flex flex-col items-center gap-0.5 opacity-0 transition-opacity',
-          selected ? 'opacity-100' : 'group-hover:opacity-100',
-        )}
-      >
-        <GripVertical className="size-4 text-muted-foreground" aria-hidden="true" />
-      </div>
+      {!props.nested && (
+        <div
+          className={cn(
+            'absolute -left-9 top-1 flex flex-col items-center gap-0.5 opacity-0 transition-opacity',
+            selected ? 'opacity-100' : 'group-hover:opacity-100',
+          )}
+        >
+          <GripVertical className="size-4 text-muted-foreground" aria-hidden="true" />
+        </div>
+      )}
       <BlockBody {...props} />
       {selected && (
         <div className="absolute -right-1 -top-3 flex items-center gap-0.5 rounded-md border border-border bg-card p-0.5 shadow-soft">
@@ -132,7 +176,8 @@ export function BlockEditor(props: BlockEditorProps) {
   );
 }
 
-function BlockBody({ block, roles, onChange, registerTextarea }: BlockEditorProps) {
+function BlockBody(props: BlockEditorProps) {
+  const { block, roles, onChange, registerTextarea } = props;
   switch (block.type) {
     case 'heading':
       return <HeadingBody block={block} onChange={onChange} registerTextarea={registerTextarea} />;
@@ -152,6 +197,8 @@ function BlockBody({ block, roles, onChange, registerTextarea }: BlockEditorProp
           <span className="h-px flex-1 bg-border" />
         </div>
       );
+    case 'section':
+      return <SectionBody {...props} block={block} />;
     case 'field':
       return <FieldBody block={block} roles={roles} onChange={onChange} />;
   }
@@ -183,10 +230,9 @@ function AutoTextarea({
   };
   return (
     <textarea
-      ref={(el) => {
-        grow(el);
-        registerTextarea?.(el);
-      }}
+      // Register on focus only — registering from the ref callback would clobber the tracked
+      // "focused" textarea with the last-rendered one on every re-render.
+      ref={grow}
       value={value}
       placeholder={placeholder}
       onFocus={(e) => registerTextarea?.(e.currentTarget)}
@@ -210,7 +256,7 @@ function HeadingBody({
 }: {
   block: HeadingBlock;
   onChange: (b: Block) => void;
-  registerTextarea: (el: HTMLTextAreaElement | null) => void;
+  registerTextarea: BlockEditorProps['registerTextarea'];
 }) {
   return (
     <div className="flex items-start gap-2">
@@ -227,7 +273,7 @@ function HeadingBody({
       <AutoTextarea
         value={runsToEditableText(block.runs)}
         onChange={(v) => onChange({ ...block, runs: parseEditableText(v) })}
-        registerTextarea={registerTextarea}
+        registerTextarea={(el) => registerTextarea(el, block.id)}
         placeholder="Heading"
         className={HEADING_CLASS[block.level]}
       />
@@ -242,13 +288,13 @@ function TextBody({
 }: {
   block: TextBlock;
   onChange: (b: Block) => void;
-  registerTextarea: (el: HTMLTextAreaElement | null) => void;
+  registerTextarea: BlockEditorProps['registerTextarea'];
 }) {
   return (
     <AutoTextarea
       value={runsToEditableText(block.runs)}
       onChange={(v) => onChange({ ...block, runs: parseEditableText(v) })}
-      registerTextarea={registerTextarea}
+      registerTextarea={(el) => registerTextarea(el, block.id)}
       placeholder="Type text, and insert variables like {{Client.Company}}…"
       className="text-sm leading-relaxed"
     />
@@ -362,6 +408,264 @@ function TableBody({ block, onChange }: { block: TableBlock; onChange: (b: Block
         </label>
       </div>
     </div>
+  );
+}
+
+// ── Section (layout container) ───────────────────────────────────────────────
+
+/** null = transparent; the rest are soft fills that keep text readable in the PDF too. */
+const SECTION_BG_PRESETS: (string | null)[] = [
+  null,
+  '#f8fafc',
+  '#eef2ff',
+  '#fef3c7',
+  '#dcfce7',
+  '#fee2e2',
+  '#e0f2fe',
+];
+
+const SECTION_PADDINGS: { label: string; value: number }[] = [
+  { label: 'S', value: 8 },
+  { label: 'M', value: 16 },
+  { label: 'L', value: 24 },
+];
+
+const SECTION_BORDER_COLOR = '#cbd5e1';
+
+/**
+ * Ink colour that stays readable on a custom section fill: the PDF always draws near-black ink,
+ * so mirror it on light fills; keep a light ink for dark fills. Without this, dark-theme
+ * foreground text disappears on light backgrounds.
+ */
+function inkFor(backgroundColor: string | undefined): string | undefined {
+  const m = /^#?([0-9a-f]{6})$/i.exec(backgroundColor?.trim() ?? '');
+  if (!m) return undefined;
+  const n = parseInt(m[1]!, 16);
+  const luminance =
+    (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+  return luminance > 0.5 ? '#1f2430' : '#f8fafc';
+}
+
+const CHILD_KINDS: { kind: 'text' | 'heading' | 'table' | 'image' | 'divider'; label: string }[] = [
+  { kind: 'text', label: 'Text' },
+  { kind: 'heading', label: 'Heading' },
+  { kind: 'table', label: 'Table' },
+  { kind: 'image', label: 'Image' },
+  { kind: 'divider', label: 'Divider' },
+];
+
+function SectionBody(props: BlockEditorProps & { block: SectionBlock }) {
+  const { block: s, roles, selected, selectedId, onSelectId, onChange, registerTextarea } = props;
+  const [menuCol, setMenuCol] = useState<number | null>(null);
+
+  const setStyle = (patch: Partial<SectionStyle>) =>
+    onChange({ ...s, style: { ...s.style, ...patch } });
+  const addChild = (col: number, child: SectionChild) => {
+    onChange(sectionInsertChild(s, col, child));
+    setMenuCol(null);
+    onSelectId?.(child.id);
+  };
+
+  return (
+    <div className="space-y-2">
+      {selected && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-border bg-card px-2 py-1.5 text-xs"
+        >
+          <span className="flex items-center gap-1" role="group" aria-label="Columns">
+            {Array.from({ length: MAX_SECTION_COLUMNS }, (_, i) => i + 1).map((n) => (
+              <button
+                key={n}
+                onClick={() => {
+                  setMenuCol(null); // a stale open-menu index would re-open on a later column
+                  onChange(sectionSetColumns(s, n));
+                }}
+                aria-label={`${n} column${n > 1 ? 's' : ''}`}
+                aria-pressed={s.columns.length === n}
+                className={cn(
+                  'rounded border px-1.5 py-0.5',
+                  s.columns.length === n
+                    ? 'border-primary bg-primary/10 font-medium'
+                    : 'border-input text-muted-foreground hover:border-primary/50',
+                )}
+              >
+                {n}
+              </button>
+            ))}
+            <span className="ml-0.5 text-muted-foreground">col</span>
+          </span>
+
+          <span className="flex items-center gap-1" role="group" aria-label="Background colour">
+            {SECTION_BG_PRESETS.map((color) => (
+              <button
+                key={color ?? 'none'}
+                onClick={() => setStyle({ backgroundColor: color ?? undefined })}
+                aria-label={color ? `Background ${color}` : 'No background'}
+                aria-pressed={(s.style.backgroundColor ?? null) === color}
+                className={cn(
+                  'relative size-5 rounded-full border',
+                  (s.style.backgroundColor ?? null) === color
+                    ? 'border-primary ring-1 ring-primary'
+                    : 'border-border',
+                )}
+                style={{ backgroundColor: color ?? 'transparent' }}
+              >
+                {color === null && (
+                  <span className="absolute inset-0 m-auto h-px w-3 rotate-45 bg-destructive" />
+                )}
+              </button>
+            ))}
+            <input
+              type="color"
+              value={s.style.backgroundColor ?? '#ffffff'}
+              onChange={(e) => setStyle({ backgroundColor: e.target.value })}
+              aria-label="Custom background colour"
+              className="size-5 cursor-pointer rounded border border-border bg-transparent p-0"
+            />
+          </span>
+
+          <label className="flex items-center gap-1 text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={Boolean(s.style.borderColor)}
+              onChange={(e) =>
+                setStyle({ borderColor: e.target.checked ? SECTION_BORDER_COLOR : undefined })
+              }
+            />
+            Border
+          </label>
+
+          <span className="flex items-center gap-1" role="group" aria-label="Padding">
+            {SECTION_PADDINGS.map(({ label, value }) => (
+              <button
+                key={label}
+                onClick={() => setStyle({ padding: value })}
+                aria-label={`Padding ${label}`}
+                aria-pressed={s.style.padding === value}
+                className={cn(
+                  'rounded border px-1.5 py-0.5',
+                  s.style.padding === value
+                    ? 'border-primary bg-primary/10 font-medium'
+                    : 'border-input text-muted-foreground hover:border-primary/50',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+            <span className="ml-0.5 text-muted-foreground">pad</span>
+          </span>
+        </div>
+      )}
+
+      <div
+        className="rounded-lg"
+        style={{
+          backgroundColor: s.style.backgroundColor,
+          border: s.style.borderColor ? `1px solid ${s.style.borderColor}` : undefined,
+          padding: s.style.padding,
+          color: inkFor(s.style.backgroundColor),
+        }}
+      >
+        <div
+          className="grid gap-3"
+          style={{ gridTemplateColumns: `repeat(${s.columns.length}, minmax(0, 1fr))` }}
+        >
+          {s.columns.map((column, i) => (
+            <div key={i} className="min-w-0 space-y-1">
+              {column.length === 0 && (
+                <div className="rounded-md border border-dashed border-border/70 px-2 py-3 text-center text-xs text-muted-foreground">
+                  Empty column
+                </div>
+              )}
+              {column.map((child) => (
+                <BlockEditor
+                  key={child.id}
+                  block={child}
+                  roles={roles}
+                  nested
+                  selected={selectedId === child.id}
+                  selectedId={selectedId}
+                  fieldRoleId={props.fieldRoleId}
+                  onSelect={() => onSelectId?.(child.id)}
+                  onSelectId={onSelectId}
+                  onChange={(next) =>
+                    onChange(sectionUpdateChild(s, child.id, next as SectionChild))
+                  }
+                  onRemove={() => onChange(sectionRemoveChild(s, child.id))}
+                  onMove={(dir) => onChange(sectionMoveChild(s, child.id, dir))}
+                  registerTextarea={registerTextarea}
+                />
+              ))}
+              <AddChildMenu
+                open={menuCol === i}
+                onToggle={() => setMenuCol(menuCol === i ? null : i)}
+                onAdd={(child) => addChild(i, child)}
+                roleId={props.fieldRoleId || roles[0]?.id || ''}
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AddChildMenu({
+  open,
+  onToggle,
+  onAdd,
+  roleId,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  onAdd: (child: SectionChild) => void;
+  roleId: string;
+}) {
+  return (
+    <div className="relative" onMouseDown={(e) => e.stopPropagation()}>
+      <button
+        onClick={onToggle}
+        aria-expanded={open}
+        className="flex w-full items-center justify-center gap-1 rounded-md border border-dashed border-border/70 px-2 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
+      >
+        <Plus className="size-3" aria-hidden="true" />
+        Add
+      </button>
+      {open && (
+        <div className="absolute left-0 top-full z-10 mt-1 w-44 rounded-md border border-border bg-card p-1 shadow-soft">
+          {CHILD_KINDS.map(({ kind, label }) => (
+            <ChildMenuItem
+              key={kind}
+              label={label}
+              onClick={() => onAdd(newBlock(kind) as SectionChild)}
+            />
+          ))}
+          <div className="my-1 h-px bg-border" />
+          {(Object.keys(FIELD_LABEL) as FieldType[]).map((t) => (
+            <ChildMenuItem
+              key={t}
+              label={FIELD_LABEL[t]}
+              onClick={() => {
+                const f = newBlock('field', roleId) as Extract<Block, { type: 'field' }>;
+                onAdd({ ...f, fieldType: t, label: FIELD_LABEL[t] });
+              }}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ChildMenuItem({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
+    >
+      {label}
+    </button>
   );
 }
 

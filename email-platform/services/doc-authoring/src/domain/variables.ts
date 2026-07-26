@@ -3,7 +3,7 @@
  * via `{ variable: name }`. Substitution resolves those runs to plain text at render time. Pure.
  */
 
-import { isVariableRun, type BlockDocument, type Run } from './blocks';
+import { flattenBlocks, isVariableRun, type BlockDocument, type Run } from './blocks';
 
 export interface VariableDef {
   /** Dotted name, e.g. `Client.Company`. Unique within a document. */
@@ -62,7 +62,8 @@ export function referencedVariables(doc: BlockDocument): string[] {
   const visitRuns = (runs: Run[]): void => {
     for (const run of runs) if (isVariableRun(run)) seen.add(run.variable);
   };
-  for (const block of doc) {
+  // flattenBlocks expands section columns, so container content is scanned too.
+  for (const block of flattenBlocks(doc)) {
     if (block.type === 'heading' || block.type === 'text') visitRuns(block.runs);
     if (block.type === 'table')
       for (const row of block.rows) for (const cell of row) visitRuns(cell);

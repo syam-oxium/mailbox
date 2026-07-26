@@ -1,6 +1,6 @@
 import { platform, ensureSeeded } from '@app/lib/platform';
 import { currentAuthoringActor } from '@app/lib/authoring-actor';
-import { runsToPlainText } from '@email-platform/doc-authoring/domain/blocks';
+import { flattenBlocks, runsToPlainText } from '@email-platform/doc-authoring/domain/blocks';
 import { PageShell } from '@app/components/page-shell';
 import { TemplatesView, type DraftItem, type TemplateItem } from './templates-view';
 
@@ -19,7 +19,8 @@ export default async function TemplatesPage() {
     title: t.title,
     category: t.category,
     blocks: t.content.length,
-    preview: t.content
+    // flattenBlocks so text living inside section columns previews too.
+    preview: flattenBlocks(t.content)
       .filter((b) => 'runs' in b)
       .slice(0, 2)
       .map((b) => ('runs' in b ? runsToPlainText(b.runs) : ''))
