@@ -30,6 +30,14 @@ import {
 } from './slash-commands';
 import { SlashMenu } from './slash-menu';
 import { CalendarMentionPopover, type CalendarMentionPick } from './calendar-mention';
+import {
+  applyMention,
+  detectMentionToken,
+  filterMentionPeople,
+  type MentionPerson,
+  type MentionToken,
+} from './mentions';
+import { MentionMenu } from './mention-menu';
 import { fromDateAndTime } from '../../calendar/event-datetime';
 import { parseDateInput, toDateInputParts } from '../../calendar/time-format';
 import type { CalendarMentionRef, ComposerProps } from './types';
@@ -49,6 +57,10 @@ import type { CalendarMentionRef, ComposerProps } from './types';
  * date" opens a date picker whose pick inserts a `📅` label inline and attaches a machine-readable
  * ref that rides in `onSend`'s `opts.calendarMention` (the server turns it into a calendar event +
  * email reminder). While the menu is open, Enter/Tab select and Escape dismisses — never sends.
+ *
+ * Typing "@" (line start or after a space) opens the WhatsApp-style people menu over
+ * `mentionPeople` — the conversation's members for a private channel / DM, the workspace roster for
+ * a public channel. Picking inserts `@email `, which the send path resolves into a real mention.
  */
 export function Composer({
   placeholder,
@@ -56,6 +68,7 @@ export function Composer({
   conversationId,
   enableAttachments = true,
   enableCalendarMention = true,
+  mentionPeople = [],
   onSend,
   onInput,
 }: ComposerProps) {
@@ -67,10 +80,13 @@ export function Composer({
   const [voiceOk, setVoiceOk] = useState(false);
   const [slash, setSlash] = useState<SlashToken | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
+  const [mention, setMention] = useState<MentionToken | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const [calOpen, setCalOpen] = useState(false);
   const [calMention, setCalMention] = useState<CalendarMentionPick | null>(null);
-  // Escape dismisses the menu for the CURRENT token only; typing a new "/" re-opens it.
+  // Escape dismisses each menu for the CURRENT token only; typing a new "/" or "@" re-opens it.
   const slashDismissedAt = useRef<number | null>(null);
+  const mentionDismissedAt = useRef<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const fieldId = useId();
@@ -119,6 +135,7 @@ export function Composer({
     uploads.clear();
     setCalMention(null);
     setSlash(null);
+    setMention(null);
     // Preserve the legacy contract: a plain text send passes `undefined` (not an empty opts object).
     const hasOpts = formatted || refs.length > 0 || mention !== null;
     onSend(
@@ -182,26 +199,41 @@ export function Composer({
       if (!el) return;
       el.focus();
       el.setSelectionRange(next.selectionStart, next.selectionEnd);
-      syncSlash({ value: el.value, selectionStart: next.selectionStart, selectionEnd: next.selectionEnd });
+      syncTokens({
+        value: el.value,
+        selectionStart: next.selectionStart,
+        selectionEnd: next.selectionEnd,
+      });
     });
   };
 
-  /** Re-derive the "/" token from the current field; opens/closes/filters the command menu. */
-  const syncSlash = (state: FieldState) => {
+  /** Re-derive the "/" and "@" tokens from the current field; opens/closes/filters both menus. */
+  const syncTokens = (state: FieldState) => {
     const token = detectSlashToken(state);
-    if (token && slashDismissedAt.current === token.start) {
-      setSlash(null);
-      return;
-    }
     if (!token) slashDismissedAt.current = null;
-    setSlash(token);
+    setSlash(token && slashDismissedAt.current === token.start ? null : token);
     setSlashIndex(0);
+
+    const at = mentionPeople.length > 0 ? detectMentionToken(state) : null;
+    if (!at) mentionDismissedAt.current = null;
+    setMention(at && mentionDismissedAt.current === at.start ? null : at);
+    setMentionIndex(0);
   };
 
   const slashCommands = slash
     ? filterSlashCommands(slash.query, { includeCalendar: enableCalendarMention })
     : [];
   const slashOpen = slash !== null && slashCommands.length > 0 && !disabled;
+
+  const mentionCandidates = mention ? filterMentionPeople(mentionPeople, mention.query) : [];
+  const mentionOpen = !slashOpen && mention !== null && mentionCandidates.length > 0 && !disabled;
+
+  /** Replace the "@" token with the picked person's `@email ` mention. */
+  const runMention = (person: MentionPerson) => {
+    if (!mention) return;
+    commitField(applyMention(readField(), mention, person));
+    setMention(null);
+  };
 
   /** Run a menu command: block commands rewrite the draft; "calendar" opens the date picker. */
   const runSlashCommand = (command: SlashCommand) => {
@@ -270,6 +302,26 @@ export function Composer({
         return;
       }
     }
+    // The "@" people menu owns the keyboard the same way (only one menu is ever open).
+    if (mentionOpen) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const delta = e.key === 'ArrowDown' ? 1 : -1;
+        setMentionIndex((i) => (i + delta + mentionCandidates.length) % mentionCandidates.length);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        runMention(mentionCandidates[mentionIndex] ?? mentionCandidates[0]!);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        mentionDismissedAt.current = mention?.start ?? null;
+        setMention(null);
+        return;
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       submit();
@@ -314,6 +366,14 @@ export function Composer({
               activeIndex={slashIndex}
               onHover={setSlashIndex}
               onSelect={runSlashCommand}
+            />
+          )}
+          {mentionOpen && (
+            <MentionMenu
+              people={mentionCandidates}
+              activeIndex={mentionIndex}
+              onHover={setMentionIndex}
+              onSelect={runMention}
             />
           )}
           {calOpen && (
@@ -417,14 +477,14 @@ export function Composer({
               setBody(e.target.value);
               if (!e.target.value.trim()) didFormat.current = false;
               if (e.target.value.trim()) onInput?.();
-              syncSlash({
+              syncTokens({
                 value: e.target.value,
                 selectionStart: e.target.selectionStart ?? e.target.value.length,
                 selectionEnd: e.target.selectionEnd ?? e.target.value.length,
               });
             }}
-            // Caret moves (clicks, arrow keys) re-evaluate the "/" token so the menu tracks the caret.
-            onSelect={() => syncSlash(readField())}
+            // Caret moves (clicks, arrow keys) re-evaluate the "/" and "@" tokens with the caret.
+            onSelect={() => syncTokens(readField())}
             onKeyDown={onKeyDown}
           />
 

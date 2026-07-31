@@ -68,11 +68,9 @@ beforeEach(() => {
 describe('sendChatMessage with a "/calendar" mention', () => {
   it('sends the message AND creates a timed event on the sender calendar with a 10-min reminder', async () => {
     const m = timedMention();
-    const res = await sendChatMessage(
-      'channel:general',
-      `Review contract 📅 ${m.label}`,
-      { calendarMention: { startIso: m.startIso, endIso: m.endIso, allDay: false, label: m.label } },
-    );
+    const res = await sendChatMessage('channel:general', `Review contract 📅 ${m.label}`, {
+      calendarMention: { startIso: m.startIso, endIso: m.endIso, allDay: false, label: m.label },
+    });
     expect(res).toEqual({ ok: true, calendarEventId: 'evt1' });
     expect(sendMessageFn).toHaveBeenCalledTimes(1);
     expect(createEventFn).toHaveBeenCalledWith({
@@ -100,7 +98,10 @@ describe('sendChatMessage with a "/calendar" mention', () => {
       },
     });
     expect(res.ok).toBe(true);
-    const input = createEventFn.mock.calls[0]?.[0] as { allDay: boolean; reminderMinutes: number[] };
+    const input = createEventFn.mock.calls[0]?.[0] as {
+      allDay: boolean;
+      reminderMinutes: number[];
+    };
     expect(input.allDay).toBe(true);
     // Negative minutes = AFTER the local-midnight start: 9:00 that morning.
     expect(input.reminderMinutes).toEqual([-540]);

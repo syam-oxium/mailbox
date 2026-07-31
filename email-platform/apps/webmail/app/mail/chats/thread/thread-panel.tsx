@@ -26,6 +26,8 @@ export interface ThreadPanelProps {
   onEdit?: (messageId: string, body: string, opts?: { format?: 'text' | 'markdown' }) => void;
   /** Delete a thread message (author-only, enforced server-side). Optional. */
   onDelete?: (messageId: string) => void;
+  /** People the reply composer's "@" menu offers (same list as the main composer). Optional. */
+  mentionPeople?: { email: string; name: string }[];
 }
 
 const noop = () => {};
@@ -48,6 +50,7 @@ export function ThreadPanel({
   onReact = noop,
   onEdit = noop,
   onDelete = noop,
+  mentionPeople = [],
 }: ThreadPanelProps) {
   const [replies, setReplies] = useState<MessageVM[]>([]);
   const [loading, setLoading] = useState(false);
@@ -215,6 +218,7 @@ export function ThreadPanel({
           // Replies go through replyInThread, which has no calendar-event path yet — hide the command
           // so a picked date is never silently dropped.
           enableCalendarMention={false}
+          mentionPeople={mentionPeople}
           onSend={(body, opts) => void sendReply(body, opts)}
         />
       </div>

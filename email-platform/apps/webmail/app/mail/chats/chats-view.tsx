@@ -167,7 +167,10 @@ export function ChatsView({
     myEmail: me.email,
     activeId,
     conversations,
-    markRead: (id) => markReadAction(id),
+    // The stable module-level action ref (NOT a fresh inline closure) — same rule as setTyping/
+    // heartbeat below. A per-render closure gave `markActiveRead` a new identity every render, so the
+    // mark-active-read effect re-ran (and revalidated, and re-rendered) in an endless loop.
+    markRead: markReadAction,
   });
 
   const notifications = useNotifications({
@@ -260,8 +263,8 @@ export function ChatsView({
   }, [openThreadParent]);
 
   // Mark the active conversation read whenever it changes: zero its unread/mention pills locally and
-  // persist the read cursor (§3.4). The server already marks-read on load; this keeps the client map
-  // in sync on client-side navigation and after inbound activity while the conversation is focused.
+  // persist the read cursor (§3.4). The server already marks-read on load (markActiveRead no-ops when
+  // nothing is unread); inbound activity while the conversation is focused is handled by `onInbound`.
   useEffect(() => {
     if (activeId) markActiveRead(activeId);
   }, [activeId, markActiveRead]);
@@ -412,6 +415,24 @@ export function ChatsView({
     () => conversations.find((c) => c.id === activeId) ?? null,
     [conversations, activeId],
   );
+
+  // People the composer's "@" menu offers (WhatsApp-style): a DM offers the peer; a private channel
+  // offers its explicit members; a public channel offers the whole workspace roster (its audience).
+  // Always excludes the signed-in user; names resolve through the same map live messages use.
+  const mentionPeople = useMemo(() => {
+    if (!active) return [];
+    const meNorm = me.email.toLowerCase();
+    if (active.kind === 'dm') {
+      return active.peerEmail ? [{ email: active.peerEmail, name: nameFor(active.peerEmail) }] : [];
+    }
+    if (active.visibility === 'private' && active.memberEmails.length > 0) {
+      return active.memberEmails
+        .filter((email) => email.toLowerCase() !== meNorm)
+        .map((email) => ({ email, name: nameFor(email) }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+    }
+    return orgUsers;
+  }, [active, me.email, nameFor, orgUsers]);
 
   const onToggleStar = useCallback(
     async (conversation: ConversationVM) => {
@@ -834,6 +855,7 @@ export function ChatsView({
                   <Composer
                     placeholder={composerPlaceholder}
                     conversationId={activeId ?? ''}
+                    mentionPeople={mentionPeople}
                     onSend={(body, opts) => void send(body, opts)}
                     onInput={onLocalInput}
                   />
@@ -849,6 +871,7 @@ export function ChatsView({
               parent={openThreadParent}
               me={{ email: me.email, name: me.name }}
               liveReply={liveThreadReply}
+              mentionPeople={mentionPeople}
               onClose={closeThreadPanel}
               onReact={(id, emoji) => void onReact(id, emoji)}
               onEdit={(id, body, opts) => void onEdit(id, body, opts)}

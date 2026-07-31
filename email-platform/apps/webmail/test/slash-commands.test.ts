@@ -103,10 +103,14 @@ describe('chats / slash-commands / applySlashCommand', () => {
   });
 
   it('keeps trailing text on its own line below an inserted fence', () => {
-    const next = applySlashCommand({ value: '/code tail', selectionStart: 5, selectionEnd: 5 }, 'code', {
-      start: 0,
-      query: 'code',
-    });
+    const next = applySlashCommand(
+      { value: '/code tail', selectionStart: 5, selectionEnd: 5 },
+      'code',
+      {
+        start: 0,
+        query: 'code',
+      },
+    );
     expect(next.value).toBe('```\n\n```\n tail');
     expect(next.selectionStart).toBe(4);
   });

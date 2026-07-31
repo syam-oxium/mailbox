@@ -12,15 +12,7 @@
 import type { FieldState } from './composer-format';
 
 export type SlashCommandId =
-  | 'h1'
-  | 'h2'
-  | 'h3'
-  | 'bullet'
-  | 'numbered'
-  | 'quote'
-  | 'divider'
-  | 'code'
-  | 'calendar';
+  'h1' | 'h2' | 'h3' | 'bullet' | 'numbered' | 'quote' | 'divider' | 'code' | 'calendar';
 
 export interface SlashCommand {
   id: SlashCommandId;
@@ -32,14 +24,49 @@ export interface SlashCommand {
 }
 
 export const SLASH_COMMANDS: SlashCommand[] = [
-  { id: 'h1', label: 'Heading 1', hint: 'Big section heading', keywords: ['h1', 'heading', 'title'] },
-  { id: 'h2', label: 'Heading 2', hint: 'Medium section heading', keywords: ['h2', 'heading', 'subtitle'] },
+  {
+    id: 'h1',
+    label: 'Heading 1',
+    hint: 'Big section heading',
+    keywords: ['h1', 'heading', 'title'],
+  },
+  {
+    id: 'h2',
+    label: 'Heading 2',
+    hint: 'Medium section heading',
+    keywords: ['h2', 'heading', 'subtitle'],
+  },
   { id: 'h3', label: 'Heading 3', hint: 'Small section heading', keywords: ['h3', 'heading'] },
-  { id: 'bullet', label: 'Bulleted list', hint: 'Simple bulleted list', keywords: ['bullet', 'list', 'ul', 'unordered'] },
-  { id: 'numbered', label: 'Numbered list', hint: 'List with numbering', keywords: ['numbered', 'list', 'ol', 'ordered', '1'] },
-  { id: 'quote', label: 'Quote', hint: 'Capture a quote', keywords: ['quote', 'blockquote', 'cite'] },
-  { id: 'divider', label: 'Divider', hint: 'Visually divide the message', keywords: ['divider', 'hr', 'rule', 'separator', 'line'] },
-  { id: 'code', label: 'Code block', hint: 'Multi-line code snippet', keywords: ['code', 'codeblock', 'snippet', 'pre'] },
+  {
+    id: 'bullet',
+    label: 'Bulleted list',
+    hint: 'Simple bulleted list',
+    keywords: ['bullet', 'list', 'ul', 'unordered'],
+  },
+  {
+    id: 'numbered',
+    label: 'Numbered list',
+    hint: 'List with numbering',
+    keywords: ['numbered', 'list', 'ol', 'ordered', '1'],
+  },
+  {
+    id: 'quote',
+    label: 'Quote',
+    hint: 'Capture a quote',
+    keywords: ['quote', 'blockquote', 'cite'],
+  },
+  {
+    id: 'divider',
+    label: 'Divider',
+    hint: 'Visually divide the message',
+    keywords: ['divider', 'hr', 'rule', 'separator', 'line'],
+  },
+  {
+    id: 'code',
+    label: 'Code block',
+    hint: 'Multi-line code snippet',
+    keywords: ['code', 'codeblock', 'snippet', 'pre'],
+  },
   {
     id: 'calendar',
     label: 'Calendar date',

@@ -167,6 +167,12 @@ export interface ComposerProps {
    */
   enableCalendarMention?: boolean;
   /**
+   * People offered by the "@" mention menu (WhatsApp-style): the conversation's members for a
+   * private channel / DM, or the whole workspace roster for a public channel. Empty/omitted
+   * disables the menu (typed @tokens still parse server-side).
+   */
+  mentionPeople?: { email: string; name: string }[];
+  /**
    * Emit a message. The body is always a single string; `opts.format` tells the caller whether it is
    * plain text or carries the composer's inline marks (so the server can transform + store it as
    * sanitized HTML). `opts.attachments` are the signed upload refs for any files / voice notes attached

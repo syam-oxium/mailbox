@@ -200,6 +200,62 @@ describe('chats / Composer "/" command menu (Notion-style)', () => {
   });
 });
 
+describe('chats / Composer "@" people mentions (WhatsApp-style)', () => {
+  const PEOPLE = [
+    { email: 'ada@partner.com', name: 'Ada Byron' },
+    { email: 'sam@acme.com', name: 'Sam Rivera' },
+  ];
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it('typing "@" lists the offered people; typing filters them', () => {
+    const { textarea } = renderComposer({ mentionPeople: PEOPLE });
+    fireEvent.change(textarea, { target: { value: '@' } });
+    expect(screen.getByRole('listbox', { name: 'Mention someone' })).toBeInTheDocument();
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+    fireEvent.change(textarea, { target: { value: '@sa' } });
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    expect(screen.getByRole('option', { name: /Sam Rivera/ })).toBeInTheDocument();
+  });
+
+  it('Enter picks the highlighted person, inserting @email — it does not send', () => {
+    const { onSend, textarea } = renderComposer({ mentionPeople: PEOPLE });
+    fireEvent.change(textarea, { target: { value: 'ping @sa' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(textarea.value).toBe('ping @sam@acme.com ');
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    expect(onSend).toHaveBeenCalledWith('ping @sam@acme.com', undefined);
+  });
+
+  it('clicking a person inserts their mention', () => {
+    const { textarea } = renderComposer({ mentionPeople: PEOPLE });
+    fireEvent.change(textarea, { target: { value: '@' } });
+    fireEvent.mouseDown(screen.getByRole('option', { name: /Ada Byron/ }));
+    expect(textarea.value).toBe('@ada@partner.com ');
+  });
+
+  it('Escape dismisses the menu without touching the draft', () => {
+    const { textarea } = renderComposer({ mentionPeople: PEOPLE });
+    fireEvent.change(textarea, { target: { value: '@ad' } });
+    fireEvent.keyDown(textarea, { key: 'Escape' });
+    expect(screen.queryByRole('listbox', { name: 'Mention someone' })).not.toBeInTheDocument();
+    expect(textarea.value).toBe('@ad');
+  });
+
+  it('no offered people never opens the menu', () => {
+    const { textarea } = renderComposer();
+    fireEvent.change(textarea, { target: { value: '@' } });
+    expect(screen.queryByRole('listbox', { name: 'Mention someone' })).not.toBeInTheDocument();
+  });
+
+  it('a mid-word @ never opens the menu', () => {
+    const { textarea } = renderComposer({ mentionPeople: PEOPLE });
+    fireEvent.change(textarea, { target: { value: 'a@b' } });
+    expect(screen.queryByRole('listbox', { name: 'Mention someone' })).not.toBeInTheDocument();
+  });
+});
+
 describe('chats / Composer calendar date mention', () => {
   beforeEach(() => vi.clearAllMocks());
 
