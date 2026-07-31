@@ -1,0 +1,61 @@
+name: vps-maintenance
+
+# Disk/space maintenance on the Hostinger VPS via the self-hosted runner (runs as root on the box).
+# Dispatch-only. mode=inventory is read-only; mode=cleanup removes monitoring stacks + reclaims
+# Docker space. NEVER touches /opt/email-platform/deploy/compose/.env or the mail-platform volumes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "inventory (read-only) or cleanup"
+        required: true
+        default: "inventory"
+
+jobs:
+  maintenance:
+    runs-on: [self-hosted, hostinger]
+    steps:
+      - name: Disk + Docker inventory (read-only)
+        if: ${{ inputs.mode == 'inventory' }}
+        run: |
+          set +e
+          echo "===== df -h ====="
+          df -h
+          echo "===== top-level du (/) ====="
+          du -xh --max-depth=1 / 2>/dev/null | sort -rh | head -25
+          echo "===== /var du ====="
+          du -xh --max-depth=2 /var 2>/dev/null | sort -rh | head -25
+          echo "===== /opt du ====="
+          du -xh --max-depth=2 /opt 2>/dev/null | sort -rh | head -25
+          echo "===== /root du ====="
+          du -xh --max-depth=1 /root 2>/dev/null | sort -rh | head -15
+          echo "===== docker system df -v ====="
+          docker system df
+          echo
+          docker system df -v 2>/dev/null | head -120
+          echo "===== docker compose projects ====="
+          docker compose ls -a
+          echo "===== docker ps -a ====="
+          docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Size}}'
+          echo "===== docker images ====="
+          docker images --format 'table {{.Repository}}:{{.Tag}}\t{{.Size}}\t{{.CreatedSince}}' | head -60
+          echo "===== docker volumes ====="
+          docker volume ls
+          echo "===== container json-log sizes ====="
+          for f in /var/lib/docker/containers/*/*-json.log; do
+            [ -f "$f" ] || continue
+            name=$(docker inspect --format '{{.Name}}' "$(basename "$(dirname "$f")")" 2>/dev/null)
+            echo "$(du -h "$f" | cut -f1)  $name  $f"
+          done | sort -rh | head -20
+          echo "===== journald usage ====="
+          journalctl --disk-usage
+          echo "===== biggest files >200MB outside /var/lib/docker ====="
+          find / -xdev -path /var/lib/docker -prune -o -type f -size +200M -print 2>/dev/null | head -30 | xargs -r du -h 2>/dev/null | sort -rh
+          exit 0
+
+      - name: Cleanup placeholder (defined after inventory review)
+        if: ${{ inputs.mode == 'cleanup' }}
+        run: |
+          echo "cleanup steps not defined yet — run inventory first"
+          exit 1
