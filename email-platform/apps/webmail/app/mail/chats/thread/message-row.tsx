@@ -87,11 +87,13 @@ function renderBody(body: string): React.ReactNode {
  * Render a formatted (`format === 'html'`) body. The body was already sanitized at the server-action
  * boundary; we re-sanitize on render as defence-in-depth (same deterministic `sanitizeEmailHtml`,
  * cheap to run twice) so a body that somehow reached the client unsanitized still cannot execute. The
- * output is a fixed, closed set of tags (strong/em/s/code/a) — never arbitrary user HTML.
+ * output is a fixed, closed set of tags (inline marks plus the slash-menu blocks: h1–h3, ul/ol/li,
+ * blockquote, hr, pre/code) — never arbitrary user HTML. Rendered in a DIV (`.tm-rich` styles the
+ * blocks): block tags inside a `<p>` would auto-close it during SSR HTML parsing and break hydration.
  */
 function renderHtmlBody(body: string): React.ReactNode {
   return (
-    <span
+    <div
       className="tm-rich [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-2 [&_code]:rounded [&_code]:bg-accent [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.85em]"
       // Re-sanitized here (D2 defence-in-depth); the input is a fixed, closed tag set — never raw user HTML.
       dangerouslySetInnerHTML={{ __html: sanitizeEmailHtml(body) }}
@@ -239,9 +241,18 @@ export function MessageRow({
               </Button>
             </div>
           </div>
+        ) : message.format === 'html' ? (
+          // DIV wrapper: a formatted body may contain block tags, which are invalid inside <p> (the
+          // SSR HTML parser would auto-close it and hydration would mismatch).
+          <div className="mt-0.5 whitespace-pre-wrap break-words text-sm text-foreground">
+            {renderHtmlBody(message.body)}
+            {message.editedAt && (
+              <span className="ml-1 text-xs text-muted-foreground">(edited)</span>
+            )}
+          </div>
         ) : (
           <p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-foreground">
-            {message.format === 'html' ? renderHtmlBody(message.body) : renderBody(message.body)}
+            {renderBody(message.body)}
             {message.editedAt && (
               <span className="ml-1 text-xs text-muted-foreground">(edited)</span>
             )}

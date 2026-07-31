@@ -11,7 +11,7 @@ import {
   cn,
   hasChatMarkdown,
 } from '@email-platform/ui';
-import { ArrowUp, Loader2, Mic, Paperclip, Plus, Type, X } from 'lucide-react';
+import { ArrowUp, CalendarPlus, Loader2, Mic, Paperclip, Plus, Type, X } from 'lucide-react';
 import { FormattingToolbar } from './formatting-toolbar';
 import { LinkDialog } from './link-dialog';
 import { AttachMenu } from './attach-menu';
@@ -20,7 +20,19 @@ import { useAttachmentUploads } from './use-attachment-uploads';
 import { voiceRecordingSupported } from './use-voice-recorder';
 import { formatDuration } from './attachment-format';
 import { applyInlineMark, applyLink, type FieldState, type InlineMark } from './composer-format';
-import type { ComposerProps } from './types';
+import {
+  applySlashCommand,
+  detectSlashToken,
+  filterSlashCommands,
+  removeSlashToken,
+  type SlashCommand,
+  type SlashToken,
+} from './slash-commands';
+import { SlashMenu } from './slash-menu';
+import { CalendarMentionPopover, type CalendarMentionPick } from './calendar-mention';
+import { fromDateAndTime } from '../../calendar/event-datetime';
+import { parseDateInput, toDateInputParts } from '../../calendar/time-format';
+import type { CalendarMentionRef, ComposerProps } from './types';
 
 /**
  * The chat message composer: a themed "prompt-box" with a WhatsApp-style attach menu (§ chat-attachments
@@ -31,12 +43,19 @@ import type { ComposerProps } from './types';
  *
  * Contract: Enter sends, Shift+Enter newlines, `disabled` disables, body clears on submit, `onInput`
  * drives the typing indicator. Formatting marks emit `{ format: 'markdown' }`.
+ *
+ * Typing "/" at the start of a line (or after a space) opens the Notion-style command menu: block
+ * formats (headings, lists, quote, divider, code) rewrite the draft as markdown, and "Calendar
+ * date" opens a date picker whose pick inserts a `📅` label inline and attaches a machine-readable
+ * ref that rides in `onSend`'s `opts.calendarMention` (the server turns it into a calendar event +
+ * email reminder). While the menu is open, Enter/Tab select and Escape dismisses — never sends.
  */
 export function Composer({
   placeholder,
   disabled = false,
   conversationId,
   enableAttachments = true,
+  enableCalendarMention = true,
   onSend,
   onInput,
 }: ComposerProps) {
@@ -46,6 +65,12 @@ export function Composer({
   const [menuOpen, setMenuOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [voiceOk, setVoiceOk] = useState(false);
+  const [slash, setSlash] = useState<SlashToken | null>(null);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [calOpen, setCalOpen] = useState(false);
+  const [calMention, setCalMention] = useState<CalendarMentionPick | null>(null);
+  // Escape dismisses the menu for the CURRENT token only; typing a new "/" re-opens it.
+  const slashDismissedAt = useRef<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const fieldId = useId();
@@ -58,23 +83,51 @@ export function Composer({
   const canSend = (!isEmpty || uploads.hasReady) && !uploads.uploading && !disabled;
   const didFormat = useRef(false);
 
+  /**
+   * Build the machine-readable ref for a picked date at SUBMIT time, in the browser's timezone
+   * (same authority as the event editor's `fromDateAndTime`). Timed mentions run 30 minutes; all-day
+   * mentions span local midnight to the NEXT local midnight (computed via calendar math, DST-safe).
+   */
+  const toCalendarMentionRef = (pick: CalendarMentionPick): CalendarMentionRef => {
+    if (pick.time) {
+      const startIso = fromDateAndTime(pick.date, pick.time);
+      const endIso = new Date(new Date(startIso).getTime() + 30 * 60 * 1000).toISOString();
+      return { startIso, endIso, allDay: false, label: pick.label };
+    }
+    const parts = parseDateInput(pick.date);
+    const next = parts
+      ? new Date(parts.year, parts.month - 1, parts.day + 1)
+      : new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const nextDay = toDateInputParts(next.getFullYear(), next.getMonth() + 1, next.getDate());
+    return {
+      startIso: fromDateAndTime(pick.date, '00:00'),
+      endIso: fromDateAndTime(nextDay, '00:00'),
+      allDay: true,
+      label: pick.label,
+    };
+  };
+
   const submit = () => {
     if (disabled || uploads.uploading) return;
     const trimmed = body.trim();
     const refs = uploads.toRefs();
     if (!trimmed && refs.length === 0) return;
     const formatted = trimmed !== '' && (didFormat.current || hasChatMarkdown(trimmed));
+    const mention = calMention ? toCalendarMentionRef(calMention) : null;
     setBody('');
     didFormat.current = false;
     uploads.clear();
+    setCalMention(null);
+    setSlash(null);
     // Preserve the legacy contract: a plain text send passes `undefined` (not an empty opts object).
-    const hasOpts = formatted || refs.length > 0;
+    const hasOpts = formatted || refs.length > 0 || mention !== null;
     onSend(
       trimmed,
       hasOpts
         ? {
             ...(formatted ? { format: 'markdown' as const } : {}),
             ...(refs.length > 0 ? { attachments: refs } : {}),
+            ...(mention ? { calendarMention: mention } : {}),
           }
         : undefined,
     );
@@ -129,7 +182,55 @@ export function Composer({
       if (!el) return;
       el.focus();
       el.setSelectionRange(next.selectionStart, next.selectionEnd);
+      syncSlash({ value: el.value, selectionStart: next.selectionStart, selectionEnd: next.selectionEnd });
     });
+  };
+
+  /** Re-derive the "/" token from the current field; opens/closes/filters the command menu. */
+  const syncSlash = (state: FieldState) => {
+    const token = detectSlashToken(state);
+    if (token && slashDismissedAt.current === token.start) {
+      setSlash(null);
+      return;
+    }
+    if (!token) slashDismissedAt.current = null;
+    setSlash(token);
+    setSlashIndex(0);
+  };
+
+  const slashCommands = slash
+    ? filterSlashCommands(slash.query, { includeCalendar: enableCalendarMention })
+    : [];
+  const slashOpen = slash !== null && slashCommands.length > 0 && !disabled;
+
+  /** Run a menu command: block commands rewrite the draft; "calendar" opens the date picker. */
+  const runSlashCommand = (command: SlashCommand) => {
+    if (!slash) return;
+    const field = readField();
+    if (command.id === 'calendar') {
+      commitField(removeSlashToken(field, slash));
+      setSlash(null);
+      setCalOpen(true);
+      return;
+    }
+    didFormat.current = true;
+    commitField(applySlashCommand(field, command.id, slash));
+    setSlash(null);
+  };
+
+  /** Insert the picked date's `📅` label at the caret and attach the mention to the draft. */
+  const onCalendarPick = (pick: CalendarMentionPick) => {
+    const { value, selectionStart, selectionEnd } = readField();
+    const before = value.slice(0, selectionStart);
+    const insert = `${before && !/\s$/.test(before) ? ' ' : ''}📅 ${pick.label}`;
+    const caret = selectionStart + insert.length;
+    commitField({
+      value: before + insert + value.slice(selectionEnd),
+      selectionStart: caret,
+      selectionEnd: caret,
+    });
+    setCalMention(pick);
+    setCalOpen(false);
   };
 
   const onMark = (mark: InlineMark) => {
@@ -149,6 +250,26 @@ export function Composer({
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // While the "/" menu is open it owns the keyboard: navigation and selection never send.
+    if (slashOpen) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const delta = e.key === 'ArrowDown' ? 1 : -1;
+        setSlashIndex((i) => (i + delta + slashCommands.length) % slashCommands.length);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        runSlashCommand(slashCommands[slashIndex] ?? slashCommands[0]!);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        slashDismissedAt.current = slash?.start ?? null;
+        setSlash(null);
+        return;
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       submit();
@@ -186,7 +307,43 @@ export function Composer({
       {recording ? (
         <VoiceRecorderBar onCancel={() => setRecording(false)} onComplete={onVoiceComplete} />
       ) : (
-        <div className="flex flex-col gap-2 rounded-2xl border border-border bg-card px-4 py-3 shadow-sm focus-within:ring-2 focus-within:ring-ring">
+        <div className="relative flex flex-col gap-2 rounded-2xl border border-border bg-card px-4 py-3 shadow-sm focus-within:ring-2 focus-within:ring-ring">
+          {slashOpen && (
+            <SlashMenu
+              commands={slashCommands}
+              activeIndex={slashIndex}
+              onHover={setSlashIndex}
+              onSelect={runSlashCommand}
+            />
+          )}
+          {calOpen && (
+            <CalendarMentionPopover onPick={onCalendarPick} onClose={() => setCalOpen(false)} />
+          )}
+
+          {calMention && (
+            <div className="flex flex-wrap gap-2">
+              <div className="relative flex items-center gap-2 rounded-lg border border-border bg-background/60 p-1.5 pr-7">
+                <span className="flex size-10 items-center justify-center rounded bg-primary/10 text-primary">
+                  <CalendarPlus className="size-4" aria-hidden="true" />
+                </span>
+                <span className="max-w-[14rem] text-xs">
+                  <span className="block truncate text-foreground">📅 {calMention.label}</span>
+                  <span className="block text-muted-foreground">
+                    Adds to calendar · email reminder
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  aria-label="Remove calendar date"
+                  onClick={() => setCalMention(null)}
+                  className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-full text-muted-foreground hover:bg-accent"
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {uploads.drafts.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {uploads.drafts.map((d) => (
@@ -260,7 +417,14 @@ export function Composer({
               setBody(e.target.value);
               if (!e.target.value.trim()) didFormat.current = false;
               if (e.target.value.trim()) onInput?.();
+              syncSlash({
+                value: e.target.value,
+                selectionStart: e.target.selectionStart ?? e.target.value.length,
+                selectionEnd: e.target.selectionEnd ?? e.target.value.length,
+              });
             }}
+            // Caret moves (clicks, arrow keys) re-evaluate the "/" token so the menu tracks the caret.
+            onSelect={() => syncSlash(readField())}
             onKeyDown={onKeyDown}
           />
 

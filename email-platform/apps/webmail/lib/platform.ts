@@ -40,7 +40,9 @@ import {
   FileConnectionRepo,
   connectorsFromEnv,
   serializeICalendar,
+  type CalendarEvent,
   type ImipPort,
+  type NotificationPort,
 } from '@email-platform/calendar';
 import {
   createExternalMailbox,
@@ -178,6 +180,65 @@ class MailboxImip implements ImipPort {
   }
 }
 
+/** Minimal HTML-escape for the reminder email body (values are our own event fields, but be safe). */
+function escapeReminderHtml(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/** Human-readable "when" line for a reminder email, in the server's locale/timezone. */
+function reminderWhen(event: CalendarEvent): string {
+  if (event.allDay) {
+    const day = event.start.toLocaleDateString(undefined, {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
+    return `${day} · all day`;
+  }
+  return event.start.toLocaleString(undefined, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+/**
+ * Email channel for calendar reminders (SYS-CAL-007): a due reminder is delivered as an email
+ * DIRECTLY INTO the organizer's own inbox via the mailbox `receive` path — reliable in every
+ * profile (no SMTP round-trip, no session needed, works from the background pump). `in_app`/`push`
+ * have no transport here yet and are ignored. Reminders whose event is already over are skipped so
+ * a process restart never emails about long-past events.
+ */
+class ReminderEmailNotifier implements NotificationPort {
+  async notify(event: CalendarEvent, channel: 'email' | 'in_app' | 'push'): Promise<void> {
+    if (channel !== 'email') return;
+    if (event.end.getTime() < Date.now()) return;
+    const to = event.organizer;
+    const domain = to.split('@')[1] ?? 'local';
+    const summary = escapeReminderHtml(event.summary);
+    const when = escapeReminderHtml(reminderWhen(event));
+    const details = [
+      `<p style="margin:0 0 4px 0"><strong>${summary}</strong></p>`,
+      `<p style="margin:0 0 4px 0">${when}</p>`,
+      event.location ? `<p style="margin:0 0 4px 0">${escapeReminderHtml(event.location)}</p>` : '',
+      event.description
+        ? `<p style="margin:12px 0 0 0">${escapeReminderHtml(event.description)}</p>`
+        : '',
+    ].join('');
+    await mailboxFor(to).service.receive({
+      from: `calendar-reminder@${domain}`,
+      to: [to],
+      subject: `Reminder: ${event.summary}`,
+      body: `<p style="margin:0 0 8px 0">⏰ Upcoming on your calendar</p>${details}`,
+      messageIdHeader: `cal-reminder-${event.id}-${event.start.getTime()}-${Date.now()}@local`,
+    });
+  }
+}
+
 function buildShared(): Shared {
   const s3Bucket = process.env.MEDIA_S3_BUCKET?.trim();
   const mailboxStoreDir = process.env.MAILBOX_STORE_DIR?.trim() || undefined;
@@ -228,10 +289,44 @@ function buildShared(): Shared {
   // in-memory repo so events live only for the process lifetime.
   const calendarStoreDir =
     process.env.CALENDAR_STORE_DIR?.trim() || (identityDir ? `${identityDir}/calendar` : undefined);
+  const calRepo = calendarStoreDir ? new FileCalendarRepo(calendarStoreDir) : undefined;
   const cal = createCalendar({
     imip: new MailboxImip(blobs),
-    ...(calendarStoreDir ? { repo: new FileCalendarRepo(calendarStoreDir) } : {}),
+    notifications: new ReminderEmailNotifier(),
+    ...(calRepo ? { repo: calRepo } : {}),
   });
+  // Reminder pump (SYS-CAL-007): deliver due reminders every minute as email into the organizer's
+  // inbox. buildShared is memoized on globalThis, so exactly ONE interval exists across HMR reloads;
+  // unref'd so it never holds the process open.
+  const reminderPump = setInterval(() => {
+    void cal.service.fireDueReminders(['email']).catch(() => undefined);
+  }, 60_000);
+  reminderPump.unref?.();
+  // The file repo persists EVENTS durably but reminders are transient in-memory scheduling state, so
+  // re-register future reminders from the persisted events once per boot. Reminders that became due
+  // while the process was down are dropped deliberately — a late "reminder" for a past instant is
+  // noise, and re-adding them would double-send anything fired just before the restart.
+  if (calRepo) {
+    void (async () => {
+      try {
+        const users = await identity.service.listUsers();
+        const now = Date.now();
+        for (const user of users) {
+          const events = await calRepo.eventsByCalendar(`cal:${user.email}`);
+          for (const event of events) {
+            for (const minutes of event.reminderMinutes) {
+              const fireAt = new Date(event.start.getTime() - minutes * 60_000);
+              if (fireAt.getTime() > now) {
+                await calRepo.putReminder({ eventId: event.id, fireAt, fired: false });
+              }
+            }
+          }
+        }
+      } catch {
+        // Best-effort: a failed re-registration only means silent reminders until events change.
+      }
+    })();
+  }
   // External calendar connections (Google / Outlook). Connectors are built from env — unconfigured
   // (and the UI shows a "set up credentials" state) until GOOGLE_/OUTLOOK_CALENDAR_CLIENT_ID+SECRET are
   // set. Connections (with OAuth tokens) persist next to the calendar store when durable.

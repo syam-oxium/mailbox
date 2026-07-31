@@ -19,6 +19,7 @@ import type { AttachmentDraftRef } from '@app/lib/chat-attachments';
 import { displayName } from '@app/lib/ui-helpers';
 import { toAttachmentVM } from './view-models';
 import type { MessageVM, ThreadSummaryVM } from './view-models';
+import type { CalendarMentionRef } from './thread/types';
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Something went wrong.';
@@ -59,21 +60,114 @@ function prepareBody(
   return { stored: html, mentionSource: body, format: 'html' };
 }
 
+// ── "/calendar" date mentions ─────────────────────────────────────────────────────────────────
+
+/** Sanity caps for a client-supplied calendar mention (its instants are client-computed). */
+const MENTION_MAX_DURATION_MS = 31 * 24 * 60 * 60 * 1000;
+const MENTION_MAX_LABEL_LEN = 200;
+/** Timed mention: email reminder 10 minutes before start. */
+const MENTION_TIMED_REMINDER_MINUTES = 10;
+/**
+ * All-day mention: remind at 9:00 local on the day. Reminders fire at `start − minutes`, so a
+ * NEGATIVE offset from the local-midnight start lands the email the morning of the event.
+ */
+const MENTION_ALL_DAY_REMINDER_MINUTES = -9 * 60;
+
+/**
+ * Validate a client-supplied mention and normalize its instants. Returns an error string instead of
+ * throwing so the caller can send the chat message regardless.
+ */
+function parseCalendarMention(
+  mention: CalendarMentionRef,
+): { start: Date; end: Date; allDay: boolean; label: string } | { error: string } {
+  const start = new Date(mention.startIso);
+  const end = new Date(mention.endIso);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    return { error: 'The mentioned date could not be read.' };
+  }
+  if (end.getTime() <= start.getTime()) return { error: 'The mentioned date range is invalid.' };
+  if (end.getTime() - start.getTime() > MENTION_MAX_DURATION_MS) {
+    return { error: 'The mentioned date range is too long.' };
+  }
+  const label = String(mention.label ?? '').slice(0, MENTION_MAX_LABEL_LEN);
+  return { start, end, allDay: Boolean(mention.allDay), label };
+}
+
+/**
+ * A clean event title from the message's markdown source: the `📅 <label>` token the composer
+ * inserted is removed (the event carries the real date), then the first non-empty line is stripped
+ * of its block prefix and truncated.
+ */
+function calendarMentionSummary(mentionSource: string, label: string): string {
+  const withoutToken = label ? mentionSource.split(`📅 ${label}`).join(' ') : mentionSource;
+  const firstLine =
+    withoutToken
+      .split('\n')
+      .map((l) => l.replace(/^(#{1,3} |[-*] |\d{1,3}[.)] |> |```.*)/, '').trim())
+      .find((l) => l !== '') ?? '';
+  const compact = firstLine.replace(/\s+/g, ' ').trim();
+  if (compact === '') return 'Chat reminder';
+  return compact.length > 80 ? `${compact.slice(0, 79)}…` : compact;
+}
+
+/**
+ * Create the calendar event for a "/calendar" mention on the SENDER's own calendar, with the email
+ * reminder pre-scheduled (timed: 10 minutes before; all-day: 9:00 that morning — delivered by the
+ * platform's reminder pump). Returns the event id, or an error string that the caller surfaces
+ * WITHOUT failing the already-sent chat message.
+ */
+async function createMentionEvent(
+  mention: CalendarMentionRef,
+  mentionSource: string,
+  conversationId: string,
+): Promise<{ id?: string; error?: string }> {
+  const parsed = parseCalendarMention(mention);
+  if ('error' in parsed) return { error: parsed.error };
+  try {
+    const conversation = await platform.chat.getConversation(conversationId);
+    const where = conversation?.name?.trim()
+      ? `#${conversation.name.trim()}`
+      : (conversation?.kind ?? 'chat');
+    const event = await platform.calendar.createEvent({
+      calendarId: platform.calendarId,
+      organizer: platform.owner,
+      summary: calendarMentionSummary(mentionSource, parsed.label),
+      description: `Created from your chat message in ${where}.`,
+      start: parsed.start,
+      end: parsed.end,
+      allDay: parsed.allDay,
+      reminderMinutes: [
+        parsed.allDay ? MENTION_ALL_DAY_REMINDER_MINUTES : MENTION_TIMED_REMINDER_MINUTES,
+      ],
+    });
+    revalidatePath('/mail/calendar');
+    return { id: event.id };
+  } catch (error: unknown) {
+    return { error: getErrorMessage(error) };
+  }
+}
+
 /**
  * Post a message to a conversation as the signed-in user. Mentions are computed here from the
  * identity roster (kept out of the domain) and passed to the service. When the composer sends
  * `format: 'markdown'`, the body is transformed to sanitized HTML at this boundary (D2) and stored
  * with `format: 'html'`; mentions are parsed from the plain-text source (D3). Attachments (if any) are
  * rebuilt from verified upload tokens (`buildAttachments`) — the empty-body send is allowed when at
- * least one attachment is present. Sending publishes a message.created envelope to the realtime hub so
- * live SSE subscribers receive it immediately; revalidating keeps the server-rendered history fresh.
- * The sender is ALWAYS platform.owner (the signed-in user) — never a client-supplied value.
+ * least one attachment is present. A `calendarMention` (the "/calendar" command) additionally creates
+ * an event on the SENDER's calendar with an email reminder; event failure never fails the send — the
+ * result stays ok with a warning message. Sending publishes a message.created envelope to the realtime
+ * hub so live SSE subscribers receive it immediately; revalidating keeps the server-rendered history
+ * fresh. The sender is ALWAYS platform.owner (the signed-in user) — never a client-supplied value.
  */
 export async function sendChatMessage(
   conversationId: string,
   body: string,
-  opts?: { format?: ComposerFormat; attachments?: AttachmentDraftRef[] },
-): Promise<{ ok: boolean; message?: string }> {
+  opts?: {
+    format?: ComposerFormat;
+    attachments?: AttachmentDraftRef[];
+    calendarMention?: CalendarMentionRef;
+  },
+): Promise<{ ok: boolean; message?: string; calendarEventId?: string }> {
   if (!getActor()) return { ok: false, message: 'Please sign in.' };
   try {
     const attachments = buildAttachments(conversationId, platform.owner, opts?.attachments);
@@ -85,6 +179,13 @@ export async function sendChatMessage(
       ...(attachments.length > 0 ? { attachments } : {}),
     });
     revalidateChats();
+    if (opts?.calendarMention) {
+      const result = await createMentionEvent(opts.calendarMention, mentionSource, conversationId);
+      if (result.error) {
+        return { ok: true, message: `Sent, but the calendar reminder failed: ${result.error}` };
+      }
+      return { ok: true, calendarEventId: result.id };
+    }
     return { ok: true };
   } catch (error: unknown) {
     return { ok: false, message: getErrorMessage(error) };

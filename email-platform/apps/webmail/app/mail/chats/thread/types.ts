@@ -133,6 +133,23 @@ export interface ForwardTargetVM {
  */
 export type ComposerFormat = 'text' | 'markdown';
 
+/**
+ * A calendar date mentioned in a message via the "/calendar" slash command. The composer computes
+ * the instants CLIENT-side (the browser is the timezone authority, exactly like the event editor's
+ * `fromDateAndTime`) and the server action creates the event + email reminder from them. `label` is
+ * the human-readable text the composer inserted inline (used to derive a clean event title).
+ */
+export interface CalendarMentionRef {
+  /** Event start as an ISO instant (all-day: local midnight of the picked day). */
+  startIso: string;
+  /** Event end as an ISO instant (timed: start + 30 min; all-day: next local midnight). */
+  endIso: string;
+  /** True when no time was picked — the mention is a whole-day reminder. */
+  allDay: boolean;
+  /** The inline label, e.g. "Fri, 8 Aug 2026, 2:00 PM". */
+  label: string;
+}
+
 /** Props for {@link Composer} — the themed prompt-box textarea + formatting toolbar + send control. */
 export interface ComposerProps {
   placeholder: string;
@@ -145,15 +162,25 @@ export interface ComposerProps {
   /** Show the attach menu + voice recorder (default true). Thread replies pass false for now. */
   enableAttachments?: boolean;
   /**
+   * Offer the "/calendar" date-mention command (default true). Callers whose send path does not
+   * create calendar events (thread replies for now) pass false so a pick is never silently dropped.
+   */
+  enableCalendarMention?: boolean;
+  /**
    * Emit a message. The body is always a single string; `opts.format` tells the caller whether it is
    * plain text or carries the composer's inline marks (so the server can transform + store it as
    * sanitized HTML). `opts.attachments` are the signed upload refs for any files / voice notes attached
-   * to this send (an empty body is allowed when there is at least one). Callers that ignore `opts` keep
-   * sending plain text unchanged.
+   * to this send (an empty body is allowed when there is at least one). `opts.calendarMention` is the
+   * "/calendar" date attached to this send — the server creates the calendar event + email reminder
+   * from it. Callers that ignore `opts` keep sending plain text unchanged.
    */
   onSend: (
     body: string,
-    opts?: { format?: ComposerFormat; attachments?: AttachmentDraftRef[] },
+    opts?: {
+      format?: ComposerFormat;
+      attachments?: AttachmentDraftRef[];
+      calendarMention?: CalendarMentionRef;
+    },
   ) => void;
   /**
    * Called on every keystroke that leaves non-empty content, for the typing indicator (§3.3). The

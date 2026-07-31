@@ -124,3 +124,94 @@ describe('chat-markdown / Slack-style flanking (typed markdown)', () => {
     expect(hasChatMarkdown('a*b*c')).toBe(false);
   });
 });
+
+describe('chat-markdown / block syntax (slash-menu commands)', () => {
+  it('renders headings 1–3 with inline marks applied inside', () => {
+    expect(chatMarkdownToHtml('# Title')).toBe('<h1>Title</h1>');
+    expect(chatMarkdownToHtml('## Sub *bold*')).toBe('<h2>Sub <strong>bold</strong></h2>');
+    expect(chatMarkdownToHtml('### Deep')).toBe('<h3>Deep</h3>');
+    // Four hashes / no space / empty heading stay literal.
+    expect(chatMarkdownToHtml('#### nope')).toBe('#### nope');
+    expect(chatMarkdownToHtml('#nope')).toBe('#nope');
+    expect(chatMarkdownToHtml('# ')).toBe('# ');
+  });
+
+  it('groups consecutive bullet lines into one <ul>', () => {
+    expect(chatMarkdownToHtml('- one\n- two\n* three')).toBe(
+      '<ul><li>one</li><li>two</li><li>three</li></ul>',
+    );
+  });
+
+  it('renders a numbered list only when the run starts at 1., renumbering from 1', () => {
+    expect(chatMarkdownToHtml('1. first\n2. second')).toBe(
+      '<ol><li>first</li><li>second</li></ol>',
+    );
+    // Prose starting mid-count stays literal so "2. see item" is never renumbered.
+    expect(chatMarkdownToHtml('2. see item')).toBe('2. see item');
+  });
+
+  it('groups consecutive quote lines into one blockquote with <br> between lines', () => {
+    expect(chatMarkdownToHtml('> a\n> b')).toBe('<blockquote>a<br>b</blockquote>');
+  });
+
+  it('renders --- alone on a line as a divider', () => {
+    expect(chatMarkdownToHtml('above\n---\nbelow')).toBe('above<hr>below');
+    expect(chatMarkdownToHtml('a -- b')).toBe('a -- b');
+  });
+
+  it('renders fenced code literally — no inline marks, newlines preserved', () => {
+    expect(chatMarkdownToHtml('```\nconst a = *x*;\nb()\n```')).toBe(
+      '<pre><code>const a = *x*;\nb()</code></pre>',
+    );
+    // An unclosed fence swallows the rest of the message.
+    expect(chatMarkdownToHtml('```js\ncode')).toBe('<pre><code>code</code></pre>');
+  });
+
+  it('escapes raw HTML inside every block type', () => {
+    expect(chatMarkdownToHtml('# <script>x</script>')).toBe(
+      '<h1>&lt;script&gt;x&lt;/script&gt;</h1>',
+    );
+    expect(chatMarkdownToHtml('```\n<script>x</script>\n```')).toBe(
+      '<pre><code>&lt;script&gt;x&lt;/script&gt;</code></pre>',
+    );
+  });
+
+  it('keeps plain runs around blocks byte-identical to the legacy transformer', () => {
+    expect(chatMarkdownToHtml('hello\n# Title\nworld')).toBe('hello<h1>Title</h1>world');
+    expect(chatMarkdownToHtml('a\n\nb')).toBe('a<br><br>b');
+  });
+
+  it('hasChatMarkdown detects block markers at line start only', () => {
+    expect(hasChatMarkdown('# heading')).toBe(true);
+    expect(hasChatMarkdown('text\n- item')).toBe(true);
+    expect(hasChatMarkdown('1. item')).toBe(true);
+    expect(hasChatMarkdown('> quote')).toBe(true);
+    expect(hasChatMarkdown('---')).toBe(true);
+    expect(hasChatMarkdown('```')).toBe(true);
+    expect(hasChatMarkdown('not # a heading')).toBe(false);
+    expect(hasChatMarkdown('score was 3 - 2')).toBe(false);
+    expect(hasChatMarkdown('2. see item')).toBe(false);
+  });
+
+  it('round-trips every block through chatHtmlToMarkdown for editing', () => {
+    const cases = [
+      '# Title',
+      '## Sub',
+      '### Deep',
+      '- one\n- two',
+      '1. first\n2. second',
+      '> a\n> b',
+      'above\n---\nbelow',
+      '```\ncode *here*\nline2\n```',
+      'intro\n# Title\n- a\n- b\ntail',
+      '# A\n## B',
+    ];
+    for (const md of cases) {
+      expect(chatHtmlToMarkdown(chatMarkdownToHtml(md))).toBe(md);
+    }
+  });
+
+  it('never collapses real blank lines when reversing (placeholder only)', () => {
+    expect(chatHtmlToMarkdown('a<br><br><br>b')).toBe('a\n\n\nb');
+  });
+});

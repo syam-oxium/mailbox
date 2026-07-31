@@ -11,7 +11,7 @@ import { Composer } from './thread/composer';
 import { ThreadPanel } from './thread/thread-panel';
 import { ThreadsView } from './thread/threads-view';
 import { ForwardMessageModal } from './thread/forward-message-modal';
-import type { ForwardTargetVM } from './thread/types';
+import type { CalendarMentionRef, ForwardTargetVM } from './thread/types';
 import type { AttachmentDraftRef } from '@app/lib/chat-attachments';
 import { HuddleDock } from './huddle/huddle-dock';
 import { mintHuddleTicket, type ActiveHuddleView, type HuddleTicket } from './huddle/actions';
@@ -469,7 +469,11 @@ export function ChatsView({
   const send = useCallback(
     async (
       body: string,
-      opts?: { format?: 'text' | 'markdown'; attachments?: AttachmentDraftRef[] },
+      opts?: {
+        format?: 'text' | 'markdown';
+        attachments?: AttachmentDraftRef[];
+        calendarMention?: CalendarMentionRef;
+      },
     ) => {
       if (!activeId) return;
       const trimmed = body.trim();

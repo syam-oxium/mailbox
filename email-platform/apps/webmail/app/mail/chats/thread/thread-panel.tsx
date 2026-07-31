@@ -212,6 +212,9 @@ export function ThreadPanel({
           placeholder="Reply…"
           conversationId={conversationId ?? ''}
           enableAttachments={false}
+          // Replies go through replyInThread, which has no calendar-event path yet — hide the command
+          // so a picked date is never silently dropped.
+          enableCalendarMention={false}
           onSend={(body, opts) => void sendReply(body, opts)}
         />
       </div>

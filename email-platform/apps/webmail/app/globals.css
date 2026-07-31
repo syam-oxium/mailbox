@@ -157,6 +157,46 @@
   .skip-link:focus {
     @apply not-sr-only fixed left-4 top-4 z-50 rounded-lg bg-primary px-4 py-2 text-primary-foreground shadow-float;
   }
+
+  /* Chat-scale styles for formatted message bodies (`.tm-rich`): the block elements the composer's
+     "/" slash commands emit (headings, lists, quote, divider, code block). Sized for a message
+     bubble, not a document — h1 is a section lead, not a page title. */
+  .tm-rich h1 {
+    @apply mb-1 mt-2 text-xl font-bold leading-snug;
+  }
+  .tm-rich h2 {
+    @apply mb-1 mt-2 text-lg font-semibold leading-snug;
+  }
+  .tm-rich h3 {
+    @apply mb-0.5 mt-1.5 text-base font-semibold leading-snug;
+  }
+  .tm-rich ul {
+    @apply my-1 list-disc pl-5;
+  }
+  .tm-rich ol {
+    @apply my-1 list-decimal pl-5;
+  }
+  .tm-rich li {
+    @apply my-0.5;
+  }
+  .tm-rich blockquote {
+    @apply my-1 border-l-2 border-border pl-3 text-muted-foreground;
+  }
+  .tm-rich hr {
+    @apply my-2 border-border;
+  }
+  .tm-rich pre {
+    @apply my-1.5 overflow-x-auto whitespace-pre rounded-lg bg-accent p-2.5 font-mono text-xs;
+  }
+  .tm-rich pre code {
+    @apply block bg-transparent p-0;
+  }
+  .tm-rich > :first-child {
+    @apply mt-0;
+  }
+  .tm-rich > :last-child {
+    @apply mb-0;
+  }
 }
 
 @layer utilities {
