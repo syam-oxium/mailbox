@@ -143,7 +143,13 @@ export class MailboxService {
       from: inbound.from,
       to: inbound.to,
       subject: inbound.subject,
-      snippet: inbound.body.slice(0, 140),
+      // Tag-strip BEFORE slicing (same as sendComposed) so an HTML body never truncates mid-tag
+      // and leaks markup like "<p sty" into the list snippet.
+      snippet: inbound.body
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 140),
       body: inbound.body,
       receivedAt,
       read: false,
