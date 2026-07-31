@@ -325,6 +325,9 @@ export function chatHtmlToMarkdown(html: string): string {
       .replace(/&amp;/g, '&')
       // Each block-boundary run (with any adjacent real newlines kept) becomes one line break;
       // outer padding is trimmed so a message that is a single block seeds without padding.
+      // The NUL control char is the DELIBERATE boundary placeholder (never present in sanitized
+      // HTML), so matching it here is the whole point — not an accidental control character.
+      // eslint-disable-next-line no-control-regex
       .replace(/\u0000+/g, '\n')
       .replace(/^\n+/, '')
       .replace(/\n+$/, '')
