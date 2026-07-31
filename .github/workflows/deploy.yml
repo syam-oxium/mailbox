@@ -96,6 +96,8 @@ jobs:
           fi
           docker compose up -d --build
           docker image prune -f
+          # cap the buildkit cache so repeated --build deploys can't flood the disk
+          docker builder prune -f --keep-storage 10GB || docker builder prune -af || true
           docker compose ps
 
       - name: External health check (non-blocking)
