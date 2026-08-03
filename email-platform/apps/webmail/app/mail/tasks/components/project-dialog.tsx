@@ -17,7 +17,16 @@ import {
 import { Plus } from 'lucide-react';
 import { createProjectAction } from '../work-actions';
 
-const COLORS = ['#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#06b6d4', '#f97316', '#6366f1'];
+const COLORS = [
+  '#3b82f6',
+  '#8b5cf6',
+  '#ec4899',
+  '#f59e0b',
+  '#10b981',
+  '#06b6d4',
+  '#f97316',
+  '#6366f1',
+];
 
 /** "New project" dialog: name, identifier (auto-suggested), description, color and icon. */
 export function NewProjectButton() {
@@ -141,7 +150,11 @@ export function NewProjectButton() {
                     aria-pressed={color === c}
                     onClick={() => setColor(c)}
                     className="size-6 rounded-full border-2 transition-transform hover:scale-110"
-                    style={{ backgroundColor: c, borderColor: color === c ? 'white' : 'transparent', outline: color === c ? `2px solid ${c}` : 'none' }}
+                    style={{
+                      backgroundColor: c,
+                      borderColor: color === c ? 'white' : 'transparent',
+                      outline: color === c ? `2px solid ${c}` : 'none',
+                    }}
                   />
                 ))}
               </div>

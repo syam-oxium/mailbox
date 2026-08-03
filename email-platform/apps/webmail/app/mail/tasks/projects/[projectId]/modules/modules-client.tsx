@@ -118,7 +118,9 @@ export function ModulesClient() {
                 </p>
                 <div className="mt-2 flex items-center gap-3">
                   <Progress value={progress.pct} className="h-1.5 flex-1" />
-                  <span className="text-xs tabular-nums text-muted-foreground">{progress.pct}%</span>
+                  <span className="text-xs tabular-nums text-muted-foreground">
+                    {progress.pct}%
+                  </span>
                 </div>
               </div>
             );
@@ -127,7 +129,10 @@ export function ModulesClient() {
       )}
 
       {editing && (
-        <ModuleDialog module={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />
+        <ModuleDialog
+          module={editing === 'new' ? null : editing}
+          onClose={() => setEditing(null)}
+        />
       )}
     </div>
   );

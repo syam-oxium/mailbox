@@ -369,7 +369,9 @@ function buildShared(): Shared {
   // SYS-TSK-002 — Plane-style work management (projects/items/cycles/modules). Durable when the
   // tasks dir is durable, and then ALWAYS with RandomIds: sequential ids restart at 1 on reboot
   // and would collide with persisted records (same rule as the mailbox/chat compositions).
-  const workRepo: WorkRepo | undefined = tasksStoreDir ? new FileWorkRepo(tasksStoreDir) : undefined;
+  const workRepo: WorkRepo | undefined = tasksStoreDir
+    ? new FileWorkRepo(tasksStoreDir)
+    : undefined;
   const wrk = createWork(workRepo ? { repo: workRepo, ids: new WorkRandomIds() } : {});
   // Durable, real-time chat. Explicit CHAT_STORE_DIR wins; otherwise co-locate with the shared
   // identity data dir (<IDENTITY_STORE_DIR>/chat). With neither set (demo/local) fall back to an

@@ -162,8 +162,8 @@ export function ItemPeek() {
                 {detail.parent && (
                   <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <CornerDownRight className="size-3.5" aria-hidden="true" />
-                    Sub-item of{' '}
-                    <span className="font-mono">{detail.parent.key}</span> {detail.parent.title}
+                    Sub-item of <span className="font-mono">{detail.parent.key}</span>{' '}
+                    {detail.parent.title}
                   </p>
                 )}
                 <TitleEditor
@@ -238,7 +238,11 @@ function DescriptionEditor({ value, onSave }: { value: string; onSave: (v: strin
 }
 
 function SectionHeading({ children }: { children: React.ReactNode }) {
-  return <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{children}</h4>;
+  return (
+    <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+      {children}
+    </h4>
+  );
 }
 
 function SubItems({
@@ -255,7 +259,12 @@ function SubItems({
     <section className="space-y-2">
       <div className="flex items-center justify-between">
         <SectionHeading>Sub-items ({detail.children.length})</SectionHeading>
-        <Button variant="ghost" size="sm" className="h-6 gap-1 text-xs" onClick={() => setAdding(true)}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-6 gap-1 text-xs"
+          onClick={() => setAdding(true)}
+        >
           <Plus className="size-3" aria-hidden="true" />
           Add
         </Button>
@@ -397,7 +406,12 @@ function Links({
     <section className="space-y-2">
       <div className="flex items-center justify-between">
         <SectionHeading>Links ({detail.links.length})</SectionHeading>
-        <Button variant="ghost" size="sm" className="h-6 gap-1 text-xs" onClick={() => setAdding(true)}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-6 gap-1 text-xs"
+          onClick={() => setAdding(true)}
+        >
           <Link2 className="size-3" aria-hidden="true" />
           Add
         </Button>
@@ -461,7 +475,11 @@ function Feed({
   membersList: { id: string; name: string }[];
 }) {
   const [comment, setComment] = useState('');
-  const nameOf = (id: string) => displayName(membersList.find((m) => m.id === id), id);
+  const nameOf = (id: string) =>
+    displayName(
+      membersList.find((m) => m.id === id),
+      id,
+    );
   const feed = [
     ...detail.comments.map((c) => ({ kind: 'comment' as const, at: c.createdAt, comment: c })),
     ...detail.activity.map((a) => ({ kind: 'activity' as const, at: a.at, activity: a })),
@@ -566,11 +584,12 @@ function FeedEntries({
             </div>
           </li>
         ) : (
-          <li key={entry.activity.id} className="flex items-center gap-2.5 text-xs text-muted-foreground">
+          <li
+            key={entry.activity.id}
+            className="flex items-center gap-2.5 text-xs text-muted-foreground"
+          >
             <span
-              className={cn(
-                'ml-2.5 size-1.5 shrink-0 rounded-full bg-border',
-              )}
+              className={cn('ml-2.5 size-1.5 shrink-0 rounded-full bg-border')}
               aria-hidden="true"
             />
             <span className="min-w-0 truncate">

@@ -1,11 +1,11 @@
 import { NotFoundError, ValidationError } from '@email-platform/domain-core';
+import { deriveIdentifier, isValidIdentifier, itemKey, type Project } from '../domain/work-project';
 import {
-  deriveIdentifier,
-  isValidIdentifier,
-  itemKey,
-  type Project,
-} from '../domain/work-project';
-import { compareStates, DEFAULT_STATES, type StateGroup, type WorkState } from '../domain/work-state';
+  compareStates,
+  DEFAULT_STATES,
+  type StateGroup,
+  type WorkState,
+} from '../domain/work-state';
 import {
   MODULE_STATUSES,
   type Cycle,
@@ -144,7 +144,11 @@ export class WorkService {
       color: input.color || paletteColor(name),
       icon: input.icon?.trim() || undefined,
       leadId: input.leadId ?? null,
-      memberIds: dedupe([actorId, ...(input.leadId ? [input.leadId] : []), ...(input.memberIds ?? [])]),
+      memberIds: dedupe([
+        actorId,
+        ...(input.leadId ? [input.leadId] : []),
+        ...(input.memberIds ?? []),
+      ]),
       nextSeq: 1,
       createdBy: actorId,
       createdAt: now,
@@ -181,7 +185,9 @@ export class WorkService {
       name,
       identifier,
       description:
-        patch.description !== undefined ? patch.description.trim() || undefined : existing.description,
+        patch.description !== undefined
+          ? patch.description.trim() || undefined
+          : existing.description,
       color: patch.color ?? existing.color,
       icon: patch.icon !== undefined ? patch.icon.trim() || undefined : existing.icon,
       leadId: patch.leadId !== undefined ? patch.leadId : existing.leadId,
@@ -261,7 +267,8 @@ export class WorkService {
       name,
       group: input.group,
       color: input.color || '#6b7280',
-      order: Math.max(-1, ...siblings.filter((s) => s.group === input.group).map((s) => s.order)) + 1,
+      order:
+        Math.max(-1, ...siblings.filter((s) => s.group === input.group).map((s) => s.order)) + 1,
       isDefault: siblings.length === 0,
     };
     await this.deps.repo.states.save(state);
@@ -399,7 +406,9 @@ export class WorkService {
     await this.deps.repo.cycles.delete(id);
   }
 
-  private cycleFields(input: CycleInput): Pick<Cycle, 'name' | 'description' | 'startDate' | 'endDate'> {
+  private cycleFields(
+    input: CycleInput,
+  ): Pick<Cycle, 'name' | 'description' | 'startDate' | 'endDate'> {
     const name = input.name?.trim() ?? '';
     if (!name) throw new ValidationError('a cycle needs a name');
     assertIsoDate(input.startDate, 'startDate');
@@ -416,7 +425,9 @@ export class WorkService {
 
   async listModules(projectId: string): Promise<WorkModule[]> {
     const modules = (await this.deps.repo.modules.list()).filter((m) => m.projectId === projectId);
-    return modules.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.name.localeCompare(b.name));
+    return modules.sort(
+      (a, b) => a.createdAt.localeCompare(b.createdAt) || a.name.localeCompare(b.name),
+    );
   }
 
   async createModule(actorId: string, projectId: string, input: ModuleInput): Promise<WorkModule> {
@@ -458,7 +469,8 @@ export class WorkService {
     const name = input.name?.trim() ?? '';
     if (!name) throw new ValidationError('a module needs a name');
     const status = input.status ?? 'planned';
-    if (!MODULE_STATUSES.includes(status)) throw new ValidationError(`unknown module status "${status}"`);
+    if (!MODULE_STATUSES.includes(status))
+      throw new ValidationError(`unknown module status "${status}"`);
     assertIsoDate(input.startDate, 'startDate');
     assertIsoDate(input.endDate, 'endDate');
     return {
@@ -530,11 +542,12 @@ export class WorkService {
     const updated: WorkItem = {
       ...existing,
       title,
-      description:
-        patch.description !== undefined ? patch.description : existing.description,
+      description: patch.description !== undefined ? patch.description : existing.description,
       stateId: nextStateId,
-      priority: patch.priority !== undefined ? this.checkPriority(patch.priority) : existing.priority,
-      assigneeIds: patch.assigneeIds !== undefined ? dedupe(patch.assigneeIds) : existing.assigneeIds,
+      priority:
+        patch.priority !== undefined ? this.checkPriority(patch.priority) : existing.priority,
+      assigneeIds:
+        patch.assigneeIds !== undefined ? dedupe(patch.assigneeIds) : existing.assigneeIds,
       labelIds: patch.labelIds !== undefined ? dedupe(patch.labelIds) : existing.labelIds,
       startDate: patch.startDate !== undefined ? normDate(patch.startDate) : existing.startDate,
       dueDate: patch.dueDate !== undefined ? normDate(patch.dueDate) : existing.dueDate,
@@ -630,11 +643,12 @@ export class WorkService {
     const item = await this.requireItem(id);
     const other = await this.requireItem(otherId);
     if (item.relations.some((r) => r.type === type && r.itemId === otherId)) return item;
-    const updated: WorkItem = { ...item, relations: [...item.relations, { type, itemId: otherId }] };
+    const updated: WorkItem = {
+      ...item,
+      relations: [...item.relations, { type, itemId: otherId }],
+    };
     const mirror = inverseRelation(type);
-    const mirrored: WorkItem = other.relations.some(
-      (r) => r.type === mirror && r.itemId === id,
-    )
+    const mirrored: WorkItem = other.relations.some((r) => r.type === mirror && r.itemId === id)
       ? other
       : { ...other, relations: [...other.relations, { type: mirror, itemId: id }] };
     await this.deps.repo.items.save(updated);
@@ -673,7 +687,11 @@ export class WorkService {
 
   // ------------------------------------------------------------------- links
 
-  async addLink(actorId: string, id: string, input: { url: string; title?: string }): Promise<WorkItem> {
+  async addLink(
+    actorId: string,
+    id: string,
+    input: { url: string; title?: string },
+  ): Promise<WorkItem> {
     const item = await this.requireItem(id);
     const url = input.url?.trim() ?? '';
     if (!/^https?:\/\//i.test(url)) throw new ValidationError('a link needs an http(s) URL');
@@ -713,7 +731,8 @@ export class WorkService {
 
   async editComment(actorId: string, commentId: string, body: string): Promise<WorkComment> {
     const comment = await this.requireComment(commentId);
-    if (comment.authorId !== actorId) throw new ValidationError('only the author can edit a comment');
+    if (comment.authorId !== actorId)
+      throw new ValidationError('only the author can edit a comment');
     const text = body?.trim() ?? '';
     if (!text) throw new ValidationError('a comment needs some text');
     const updated: WorkComment = {
@@ -727,13 +746,16 @@ export class WorkService {
 
   async deleteComment(actorId: string, commentId: string): Promise<void> {
     const comment = await this.requireComment(commentId);
-    if (comment.authorId !== actorId) throw new ValidationError('only the author can delete a comment');
+    if (comment.authorId !== actorId)
+      throw new ValidationError('only the author can delete a comment');
     await this.deps.repo.comments.delete(commentId);
   }
 
   async listComments(itemId: string): Promise<WorkComment[]> {
     const comments = (await this.deps.repo.comments.list()).filter((c) => c.itemId === itemId);
-    return comments.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    return comments.sort(
+      (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+    );
   }
 
   async listActivity(itemId: string): Promise<WorkActivity[]> {
@@ -805,23 +827,28 @@ export class WorkService {
   ): Promise<void> {
     if (patch.stateId !== undefined) {
       const state = await this.requireState(patch.stateId!);
-      if (state.projectId !== projectId) throw new ValidationError('state belongs to another project');
+      if (state.projectId !== projectId)
+        throw new ValidationError('state belongs to another project');
     }
     for (const labelId of patch.labelIds ?? []) {
       const label = await this.requireLabel(labelId);
-      if (label.projectId !== projectId) throw new ValidationError('label belongs to another project');
+      if (label.projectId !== projectId)
+        throw new ValidationError('label belongs to another project');
     }
     if (patch.cycleId != null) {
       const cycle = await this.requireCycle(patch.cycleId);
-      if (cycle.projectId !== projectId) throw new ValidationError('cycle belongs to another project');
+      if (cycle.projectId !== projectId)
+        throw new ValidationError('cycle belongs to another project');
     }
     for (const moduleId of patch.moduleIds ?? []) {
       const module = await this.requireModule(moduleId);
-      if (module.projectId !== projectId) throw new ValidationError('module belongs to another project');
+      if (module.projectId !== projectId)
+        throw new ValidationError('module belongs to another project');
     }
     if (patch.parentId != null) {
       const parent = await this.requireItem(patch.parentId);
-      if (parent.projectId !== projectId) throw new ValidationError('parent belongs to another project');
+      if (parent.projectId !== projectId)
+        throw new ValidationError('parent belongs to another project');
       if (selfId) await this.assertNoParentCycle(selfId, patch.parentId);
     }
   }
@@ -878,7 +905,9 @@ export class WorkService {
     if ((before.cycleId ?? null) !== (after.cycleId ?? null)) {
       changes.push({
         field: 'cycle',
-        from: before.cycleId ? ((await this.deps.repo.cycles.get(before.cycleId))?.name ?? null) : null,
+        from: before.cycleId
+          ? ((await this.deps.repo.cycles.get(before.cycleId))?.name ?? null)
+          : null,
         to: after.cycleId ? ((await this.deps.repo.cycles.get(after.cycleId))?.name ?? null) : null,
       });
     }

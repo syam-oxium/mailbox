@@ -46,9 +46,9 @@ describe('work / domain helpers (SYS-TSK-002)', () => {
   it('computes overdue and active-cycle windows', () => {
     expect(isOverdue({ dueDate: '2026-01-01', completedAt: null }, '2026-01-02')).toBe(true);
     expect(isOverdue({ dueDate: '2026-01-02', completedAt: null }, '2026-01-02')).toBe(false);
-    expect(isOverdue({ dueDate: '2026-01-01', completedAt: '2026-01-01T10:00:00Z' }, '2026-02-01')).toBe(
-      false,
-    );
+    expect(
+      isOverdue({ dueDate: '2026-01-01', completedAt: '2026-01-01T10:00:00Z' }, '2026-02-01'),
+    ).toBe(false);
     const cycle = {
       id: 'c',
       projectId: 'p',
@@ -78,9 +78,9 @@ describe('work / projects and states (SYS-TSK-002)', () => {
       'cancelled',
     ]);
     expect(states.filter((s) => s.isDefault)).toHaveLength(1);
-    await expect(service.createProject(ME, { name: 'Web Extras', identifier: 'WEB' })).rejects.toThrow(
-      /already in use/,
-    );
+    await expect(
+      service.createProject(ME, { name: 'Web Extras', identifier: 'WEB' }),
+    ).rejects.toThrow(/already in use/);
     await expect(service.createProject(ME, { name: 'Bad', identifier: '9X' })).rejects.toThrow(
       /identifier/,
     );
@@ -235,7 +235,11 @@ describe('work / labels, cycles, modules (SYS-TSK-002)', () => {
     const { service } = createWork();
     const { project } = await seedProject(service);
     await expect(
-      service.createCycle(ME, project.id, { name: 'Bad', startDate: '2026-02-01', endDate: '2026-01-01' }),
+      service.createCycle(ME, project.id, {
+        name: 'Bad',
+        startDate: '2026-02-01',
+        endDate: '2026-01-01',
+      }),
     ).rejects.toThrow(/after/);
     const sprint = await service.createCycle(ME, project.id, {
       name: 'Sprint 1',
@@ -250,7 +254,10 @@ describe('work / labels, cycles, modules (SYS-TSK-002)', () => {
   it('modules carry a lifecycle status and detach items on delete', async () => {
     const { service } = createWork();
     const { project } = await seedProject(service);
-    const auth = await service.createModule(ME, project.id, { name: 'Auth', status: 'in_progress' });
+    const auth = await service.createModule(ME, project.id, {
+      name: 'Auth',
+      status: 'in_progress',
+    });
     const item = await service.createItem(ME, project.id, { title: 'X', moduleIds: [auth.id] });
     const paused = await service.updateModule(auth.id, { name: 'Auth', status: 'paused' });
     expect(paused.status).toBe('paused');
@@ -304,7 +311,10 @@ describe('work / comments and activity (SYS-TSK-002)', () => {
     const { project } = await seedProject(service);
     const item = await service.createItem(ME, project.id, { title: 'X' });
     await expect(service.addLink(ME, item.id, { url: 'ftp://x' })).rejects.toThrow(/http/);
-    const withLink = await service.addLink(ME, item.id, { url: 'https://example.com', title: 'Spec' });
+    const withLink = await service.addLink(ME, item.id, {
+      url: 'https://example.com',
+      title: 'Spec',
+    });
     expect(withLink.links).toHaveLength(1);
     const removed = await service.removeLink(ME, item.id, withLink.links[0]!.id);
     expect(removed.links).toHaveLength(0);

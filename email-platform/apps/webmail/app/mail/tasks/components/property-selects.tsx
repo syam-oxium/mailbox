@@ -25,7 +25,9 @@ import { updateItemAction } from '../work-actions';
 import { useWork } from './work-context';
 import { LabelChip, MemberAvatar, MemberStack, PriorityIcon, StateDot } from './atoms';
 
-function usePatch(itemId: string): [(patch: Parameters<typeof updateItemAction>[1]) => void, boolean] {
+function usePatch(
+  itemId: string,
+): [(patch: Parameters<typeof updateItemAction>[1]) => void, boolean] {
   const { refresh } = useWork();
   const [pending, startTransition] = useTransition();
   const apply = (patch: Parameters<typeof updateItemAction>[1]) =>
@@ -339,7 +341,9 @@ export function EstimateSelect({ item }: { item: ItemVM }) {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <TriggerChip pending={pending} label="Estimate">
-          <span className="font-mono text-[10px]">{item.estimate != null ? `${item.estimate}pt` : 'Est.'}</span>
+          <span className="font-mono text-[10px]">
+            {item.estimate != null ? `${item.estimate}pt` : 'Est.'}
+          </span>
         </TriggerChip>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" onClick={(e) => e.stopPropagation()}>
@@ -372,4 +376,3 @@ export function FilterCheck({
     </label>
   );
 }
-

@@ -76,10 +76,16 @@ export function StateChip({ state }: { state: StateVM }) {
 /** Priority glyph: signal bars for high/medium/low, octagon for urgent, faint bars for none. */
 export function PriorityIcon({ priority, className }: { priority: Priority; className?: string }) {
   if (priority === 'urgent') {
-    return <AlertOctagon className={cn('size-3.5 shrink-0 text-red-500', className)} aria-hidden="true" />;
+    return (
+      <AlertOctagon
+        className={cn('size-3.5 shrink-0 text-red-500', className)}
+        aria-hidden="true"
+      />
+    );
   }
   const lit = priority === 'high' ? 3 : priority === 'medium' ? 2 : priority === 'low' ? 1 : 0;
-  const color = lit === 0 ? 'currentColor' : lit === 3 ? '#f97316' : lit === 2 ? '#f59e0b' : '#84cc16';
+  const color =
+    lit === 0 ? 'currentColor' : lit === 3 ? '#f97316' : lit === 2 ? '#f59e0b' : '#84cc16';
   return (
     <svg
       viewBox="0 0 14 14"
@@ -114,10 +120,17 @@ export function MemberAvatar({
   size?: 'sm' | 'md';
   className?: string;
 }) {
-  const name = displayName(members.find((m) => m.id === id), id);
+  const name = displayName(
+    members.find((m) => m.id === id),
+    id,
+  );
   return (
-    <Avatar className={cn(size === 'sm' ? 'size-5' : 'size-6', 'border border-background', className)}>
-      <AvatarFallback className={cn('bg-primary/10 text-primary', size === 'sm' ? 'text-[9px]' : 'text-[10px]')}>
+    <Avatar
+      className={cn(size === 'sm' ? 'size-5' : 'size-6', 'border border-background', className)}
+    >
+      <AvatarFallback
+        className={cn('bg-primary/10 text-primary', size === 'sm' ? 'text-[9px]' : 'text-[10px]')}
+      >
         {initialsOf(name)}
       </AvatarFallback>
     </Avatar>
@@ -142,13 +155,28 @@ export function MemberStack({ ids, members }: { ids: string[]; members: MemberVM
   );
 }
 
-export function LabelChip({ name, color, small }: { name: string; color: string; small?: boolean }) {
+export function LabelChip({
+  name,
+  color,
+  small,
+}: {
+  name: string;
+  color: string;
+  small?: boolean;
+}) {
   return (
     <Badge
       variant="outline"
-      className={cn('gap-1 border-border font-normal text-muted-foreground', small && 'px-1.5 py-0 text-[10px]')}
+      className={cn(
+        'gap-1 border-border font-normal text-muted-foreground',
+        small && 'px-1.5 py-0 text-[10px]',
+      )}
     >
-      <span className="size-1.5 rounded-full" style={{ backgroundColor: color }} aria-hidden="true" />
+      <span
+        className="size-1.5 rounded-full"
+        style={{ backgroundColor: color }}
+        aria-hidden="true"
+      />
       {name}
     </Badge>
   );

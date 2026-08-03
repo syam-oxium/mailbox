@@ -15,7 +15,18 @@ import {
 } from './property-selects';
 import { QuickAdd } from './quick-add';
 
-const HEADERS = ['Item', 'Title', 'State', 'Priority', 'Assignees', 'Labels', 'Cycle', 'Modules', 'Dates', 'Est.'];
+const HEADERS = [
+  'Item',
+  'Title',
+  'State',
+  'Priority',
+  'Assignees',
+  'Labels',
+  'Cycle',
+  'Modules',
+  'Dates',
+  'Est.',
+];
 
 /** Spreadsheet view: every property editable inline, one row per item. */
 export function TableView({ items }: { items: ItemVM[] }) {

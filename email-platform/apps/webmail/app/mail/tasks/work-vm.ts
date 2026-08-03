@@ -200,7 +200,9 @@ export async function loadItemDetail(itemId: string): Promise<ItemDetailVM> {
     const other = await platform.work.getItem(rel.itemId).catch(() => null);
     if (!other) continue;
     const otherProject =
-      other.projectId === item.projectId ? project : await platform.work.getProject(other.projectId);
+      other.projectId === item.projectId
+        ? project
+        : await platform.work.getProject(other.projectId);
     relations.push({
       type: rel.type,
       item: {
@@ -211,7 +213,9 @@ export async function loadItemDetail(itemId: string): Promise<ItemDetailVM> {
       },
     });
   }
-  const parent = item.parentId ? await platform.work.getItem(item.parentId).catch(() => null) : null;
+  const parent = item.parentId
+    ? await platform.work.getItem(item.parentId).catch(() => null)
+    : null;
   return {
     item: toItemVM(item, project, children.length, today),
     parent: parent

@@ -136,7 +136,9 @@ export function CalendarView({ items }: { items: ItemVM[] }) {
                   </button>
                 ))}
                 {dayItems.length > 3 && (
-                  <p className="px-1 text-[10px] text-muted-foreground">+{dayItems.length - 3} more</p>
+                  <p className="px-1 text-[10px] text-muted-foreground">
+                    +{dayItems.length - 3} more
+                  </p>
                 )}
               </div>
             </div>

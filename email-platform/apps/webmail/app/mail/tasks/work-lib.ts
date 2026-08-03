@@ -308,8 +308,10 @@ export function filterItems(items: ItemVM[], filters: ViewFilters): ItemVM[] {
     ) {
       return false;
     }
-    if (filters.labels.length && !item.labelIds.some((l) => filters.labels.includes(l))) return false;
-    if (q && !item.title.toLowerCase().includes(q) && !item.key.toLowerCase().includes(q)) return false;
+    if (filters.labels.length && !item.labelIds.some((l) => filters.labels.includes(l)))
+      return false;
+    if (q && !item.title.toLowerCase().includes(q) && !item.key.toLowerCase().includes(q))
+      return false;
     return true;
   });
 }
@@ -409,7 +411,11 @@ export function groupItems(items: ItemVM[], groupBy: GroupBy, ctx: GroupContext)
     label: m.name,
     items: items.filter((i) => i.moduleIds.includes(m.id)),
   }));
-  buckets.push({ key: 'none', label: 'No module', items: items.filter((i) => i.moduleIds.length === 0) });
+  buckets.push({
+    key: 'none',
+    label: 'No module',
+    items: items.filter((i) => i.moduleIds.length === 0),
+  });
   return buckets;
 }
 
@@ -428,7 +434,12 @@ export function progressOf(items: ItemVM[], states: StateVM[]): ProgressVM {
   const total = items.length;
   const completed = items.filter((i) => groupOf.get(i.stateId) === 'completed').length;
   const started = items.filter((i) => groupOf.get(i.stateId) === 'started').length;
-  return { total, completed, started, pct: total === 0 ? 0 : Math.round((completed / total) * 100) };
+  return {
+    total,
+    completed,
+    started,
+    pct: total === 0 ? 0 : Math.round((completed / total) * 100),
+  };
 }
 
 /** "Mar 4" style short date for chips; returns null for empty values. */

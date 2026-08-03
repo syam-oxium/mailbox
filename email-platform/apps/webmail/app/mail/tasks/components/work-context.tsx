@@ -2,15 +2,7 @@
 
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
-import type {
-  CycleVM,
-  ItemVM,
-  LabelVM,
-  MemberVM,
-  ModuleVM,
-  ProjectVM,
-  StateVM,
-} from '../work-lib';
+import type { CycleVM, ItemVM, LabelVM, MemberVM, ModuleVM, ProjectVM, StateVM } from '../work-lib';
 
 export interface WorkContextValue {
   project: ProjectVM;

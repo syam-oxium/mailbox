@@ -123,8 +123,8 @@ function StatesCard() {
       <CardHeader>
         <CardTitle className="text-base">Workflow states</CardTitle>
         <CardDescription>
-          Items flow through these states; each belongs to a fixed group that drives progress.
-          The starred state is the default for new items.
+          Items flow through these states; each belongs to a fixed group that drives progress. The
+          starred state is the default for new items.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

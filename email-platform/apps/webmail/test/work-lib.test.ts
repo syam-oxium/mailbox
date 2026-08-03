@@ -63,16 +63,34 @@ describe('work-lib view config', () => {
 describe('work-lib filtering/grouping/ordering', () => {
   const items = [
     item({ id: 'a', key: 'WEB-1', title: 'Fix nav', priority: 'urgent', stateId: 's-todo' }),
-    item({ id: 'b', key: 'WEB-2', title: 'Ship hero', priority: 'low', stateId: 's-done', completedAt: 'x' }),
-    item({ id: 'c', key: 'WEB-3', title: 'Nav copy', assigneeIds: ['me@a.com'], dueDate: '2026-01-05' }),
+    item({
+      id: 'b',
+      key: 'WEB-2',
+      title: 'Ship hero',
+      priority: 'low',
+      stateId: 's-done',
+      completedAt: 'x',
+    }),
+    item({
+      id: 'c',
+      key: 'WEB-3',
+      title: 'Nav copy',
+      assigneeIds: ['me@a.com'],
+      dueDate: '2026-01-05',
+    }),
   ];
 
   it('filters by state, priority, assignee (incl. unassigned) and query', () => {
     const base = { states: [], priorities: [], assignees: [], labels: [], query: '' };
     expect(filterItems(items, { ...base, states: ['s-done'] }).map((i) => i.id)).toEqual(['b']);
     expect(filterItems(items, { ...base, priorities: ['urgent'] }).map((i) => i.id)).toEqual(['a']);
-    expect(filterItems(items, { ...base, assignees: ['me@a.com'] }).map((i) => i.id)).toEqual(['c']);
-    expect(filterItems(items, { ...base, assignees: ['none'] }).map((i) => i.id)).toEqual(['a', 'b']);
+    expect(filterItems(items, { ...base, assignees: ['me@a.com'] }).map((i) => i.id)).toEqual([
+      'c',
+    ]);
+    expect(filterItems(items, { ...base, assignees: ['none'] }).map((i) => i.id)).toEqual([
+      'a',
+      'b',
+    ]);
     expect(filterItems(items, { ...base, query: 'nav' }).map((i) => i.id)).toEqual(['a', 'c']);
     expect(filterItems(items, { ...base, query: 'web-2' }).map((i) => i.id)).toEqual(['b']);
   });

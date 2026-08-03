@@ -3,13 +3,7 @@
 import Link from 'next/link';
 import { Card, CardContent, Progress } from '@email-platform/ui';
 import { AlertTriangle, CircleCheck, ListTodo, PenLine } from 'lucide-react';
-import {
-  progressOf,
-  type ItemVM,
-  type MemberVM,
-  type ProjectVM,
-  type StateVM,
-} from './work-lib';
+import { progressOf, type ItemVM, type MemberVM, type ProjectVM, type StateVM } from './work-lib';
 import { MemberStack, PriorityIcon, ProjectGlyph, StateDot } from './components/atoms';
 
 export interface OverviewData {
@@ -84,7 +78,12 @@ export function OverviewClient({ data }: { data: OverviewData }) {
                     </span>
                   )}
                   {project && (
-                    <ProjectGlyph name={project.name} color={project.color} icon={project.icon} size="sm" />
+                    <ProjectGlyph
+                      name={project.name}
+                      color={project.color}
+                      icon={project.icon}
+                      size="sm"
+                    />
                   )}
                 </Link>
               );
@@ -115,7 +114,12 @@ export function OverviewClient({ data }: { data: OverviewData }) {
                   className="group rounded-2xl border border-border bg-card p-4 shadow-soft transition-shadow hover:shadow-card"
                 >
                   <div className="flex items-start gap-3">
-                    <ProjectGlyph name={project.name} color={project.color} icon={project.icon} size="lg" />
+                    <ProjectGlyph
+                      name={project.name}
+                      color={project.color}
+                      icon={project.icon}
+                      size="lg"
+                    />
                     <div className="min-w-0 flex-1">
                       <p className="flex items-baseline gap-2">
                         <span className="truncate font-medium">{project.name}</span>

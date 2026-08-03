@@ -80,7 +80,8 @@ export function CyclesClient() {
                       <p className="mt-0.5 text-xs text-muted-foreground">{cycle.description}</p>
                     )}
                     <p className="mt-1 text-xs text-muted-foreground">
-                      {shortDate(cycle.startDate) ?? 'No start'} → {shortDate(cycle.endDate) ?? 'No end'}
+                      {shortDate(cycle.startDate) ?? 'No start'} →{' '}
+                      {shortDate(cycle.endDate) ?? 'No end'}
                       {' · '}
                       {cycleItems.length} item{cycleItems.length === 1 ? '' : 's'}
                     </p>
@@ -117,10 +118,7 @@ export function CyclesClient() {
       )}
 
       {editing && (
-        <CycleDialog
-          cycle={editing === 'new' ? null : editing}
-          onClose={() => setEditing(null)}
-        />
+        <CycleDialog cycle={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />
       )}
     </div>
   );
