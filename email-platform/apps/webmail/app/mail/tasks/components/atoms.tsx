@@ -5,6 +5,7 @@ import { AlertOctagon, Ban, Circle, CircleDashed, CircleDot, CircleCheck } from 
 import {
   displayName,
   initialsOf,
+  shortDate,
   type MemberVM,
   type Priority,
   type StateGroup,
@@ -182,13 +183,11 @@ export function LabelChip({
   );
 }
 
-/** Due-date chip; red when overdue. */
+/** Due-date chip; red when overdue. shortDate is deterministic — never locale-formatted —
+ *  because this renders on the server and would otherwise hydration-mismatch. */
 export function DueChip({ date, overdue }: { date: string | null; overdue: boolean }) {
   if (!date) return null;
-  const d = new Date(`${date}T00:00:00`);
-  const text = Number.isNaN(d.getTime())
-    ? date
-    : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const text = shortDate(date) ?? date;
   return (
     <span
       className={cn(

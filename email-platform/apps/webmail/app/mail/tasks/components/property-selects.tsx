@@ -64,6 +64,7 @@ const TriggerChip = forwardRef<HTMLButtonElement, TriggerChipProps>(function Tri
       }}
       className={cn(
         'inline-flex h-6 items-center gap-1.5 rounded-md border border-border bg-card px-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background',
         pending && 'opacity-50',
         className,
       )}

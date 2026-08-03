@@ -442,12 +442,51 @@ export function progressOf(items: ItemVM[], states: StateVM[]): ProgressVM {
   };
 }
 
-/** "Mar 4" style short date for chips; returns null for empty values. */
+const MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+/**
+ * "Aug 4" style short date for chips; returns null for empty values. Deterministic (fixed
+ * month table, never toLocaleDateString) because these chips render on the SERVER too — a
+ * locale-dependent format hydration-mismatches whenever the browser locale orders day/month
+ * differently than the server.
+ */
 export function shortDate(iso: string | null | undefined): string | null {
   if (!iso) return null;
   const d = new Date(`${iso}T00:00:00`);
   if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+}
+
+/** "August 2026" style label for the calendar view header (same determinism rule as shortDate). */
+export function monthYearLabel(year: number, monthIndex: number): string {
+  const FULL = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ] as const;
+  return `${FULL[monthIndex] ?? ''} ${year}`;
 }
 
 /** Relative "2h ago" formatting for comments/activity timestamps. */
@@ -462,7 +501,8 @@ export function timeAgo(iso: string, now = Date.now()): string {
   if (h < 24) return `${h}h ago`;
   const d = Math.floor(h / 24);
   if (d < 30) return `${d}d ago`;
-  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const date = new Date(iso);
+  return `${MONTHS[date.getMonth()]} ${date.getDate()}`;
 }
 
 /** Human sentence for one activity entry ("changed state from Todo to Done"). */

@@ -11,7 +11,9 @@
     --card-foreground: 40 6% 20%;
     --popover: 0 0% 100%;
     --popover-foreground: 40 6% 20%;
-    --primary: 210 77% 46%;
+    /* AA-verified (≥4.5:1) in BOTH roles: as button fill under white text AND as link/brand
+       text on the canvas + cards. Checked with packages/ui contrast helpers — keep it that way. */
+    --primary: 210 80% 42%;
     --primary-foreground: 0 0% 100%;
     --secondary: 48 8% 95%;
     --secondary-foreground: 40 6% 25%;
@@ -25,11 +27,12 @@
     --destructive-foreground: 0 0% 100%;
     --success: 152 48% 32%;
     --success-foreground: 0 0% 100%;
-    --warning: 32 90% 42%;
+    /* Deep amber: 4.97:1 under white text, 4.60:1 as text on the canvas. */
+    --warning: 32 95% 34%;
     --warning-foreground: 0 0% 100%;
     --border: 48 6% 90%;
     --input: 48 6% 88%;
-    --ring: 210 77% 46%;
+    --ring: 210 80% 42%;
     --chart-1: 48 95% 60%;
     --chart-2: 200 80% 62%;
     --chart-3: 348 80% 70%;
@@ -38,54 +41,57 @@
     --radius: 0.375rem;
     --sidebar-background: 42 30% 97%;
     --sidebar-foreground: 40 4% 38%;
-    --sidebar-primary: 210 77% 46%;
+    --sidebar-primary: 210 80% 42%;
     --sidebar-primary-foreground: 0 0% 100%;
     --sidebar-accent: 48 8% 93%;
     --sidebar-accent-foreground: 40 6% 18%;
     --sidebar-border: 48 6% 91%;
-    --sidebar-ring: 210 77% 46%;
+    --sidebar-ring: 210 80% 42%;
   }
 
   .dark {
-    /* Notion Mail · Dark — charcoal canvas */
-    --background: 0 0% 11%;
-    --foreground: 60 3% 83%;
-    --card: 0 0% 13%;
-    --card-foreground: 60 3% 83%;
-    --popover: 0 0% 15%;
-    --popover-foreground: 60 3% 83%;
-    --primary: 210 77% 46%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 0 0% 18%;
-    --secondary-foreground: 60 3% 83%;
-    --muted: 0 0% 16%;
-    --muted-foreground: 0 0% 60%;
-    --accent: 0 0% 20%;
-    --accent-foreground: 60 3% 85%;
-    --highlight: 0 0% 24%;
-    --highlight-foreground: 60 3% 85%;
-    --destructive: 4 72% 48%;
-    --destructive-foreground: 0 0% 100%;
-    --success: 152 48% 33%;
-    --success-foreground: 0 0% 100%;
+    /* Threadmail · Dark — warm charcoal canvas (matches the warm light theme instead of flat
+       neutral gray). Accent colors flip to their LIGHT variants with dark ink on top so they
+       clear WCAG AA both as fills and as text on the canvas — verified with the packages/ui
+       contrast helpers (primary 6.98:1 as text, 7.17:1 as fill; destructive 5.13/5.14). */
+    --background: 30 4% 10%;
+    --foreground: 40 8% 86%;
+    --card: 30 4% 13%;
+    --card-foreground: 40 8% 86%;
+    --popover: 30 4% 15%;
+    --popover-foreground: 40 8% 86%;
+    --primary: 210 90% 66%;
+    --primary-foreground: 214 60% 10%;
+    --secondary: 30 4% 18%;
+    --secondary-foreground: 40 8% 86%;
+    --muted: 30 4% 16%;
+    --muted-foreground: 35 5% 65%;
+    --accent: 30 4% 20%;
+    --accent-foreground: 40 8% 88%;
+    --highlight: 30 5% 24%;
+    --highlight-foreground: 40 8% 88%;
+    --destructive: 4 82% 62%;
+    --destructive-foreground: 0 0% 10%;
+    --success: 152 55% 48%;
+    --success-foreground: 152 80% 8%;
     --warning: 32 85% 55%;
     --warning-foreground: 0 0% 8%;
-    --border: 0 0% 22%;
-    --input: 0 0% 24%;
-    --ring: 210 77% 46%;
+    --border: 30 4% 21%;
+    --input: 30 4% 24%;
+    --ring: 210 90% 66%;
     --chart-1: 48 90% 60%;
     --chart-2: 200 75% 60%;
     --chart-3: 348 75% 68%;
     --chart-4: 24 85% 60%;
     --chart-5: 258 55% 68%;
-    --sidebar-background: 0 0% 9%;
-    --sidebar-foreground: 0 0% 66%;
-    --sidebar-primary: 210 77% 46%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 0 0% 18%;
-    --sidebar-accent-foreground: 60 3% 85%;
-    --sidebar-border: 0 0% 20%;
-    --sidebar-ring: 210 77% 46%;
+    --sidebar-background: 30 5% 8%;
+    --sidebar-foreground: 35 5% 68%;
+    --sidebar-primary: 210 90% 66%;
+    --sidebar-primary-foreground: 214 60% 10%;
+    --sidebar-accent: 30 4% 18%;
+    --sidebar-accent-foreground: 40 8% 88%;
+    --sidebar-border: 30 4% 20%;
+    --sidebar-ring: 210 90% 66%;
   }
 
   /* High-contrast theme (Doc-2 UI-A11Y-081 / UI-SET-003): pure black/white, ≥7:1 body text. */
@@ -144,8 +150,22 @@
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
+  /* Text selection stays legible in every theme: a primary-tinted wash under unchanged text
+     (the old highlight-gray was near-invisible against dark surfaces). */
   ::selection {
-    @apply bg-highlight text-highlight-foreground;
+    background-color: hsl(var(--primary) / 0.3);
+  }
+  /* Keyboard-focus fallback (UI-A11Y): components style their own focus-visible ring and set
+     outline-none; anything that doesn't still gets a clear 2px ring instead of nothing. */
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+  /* Blinking caret picks up the brand color in text fields. */
+  input,
+  textarea,
+  [contenteditable='true'] {
+    caret-color: hsl(var(--primary));
   }
 }
 
@@ -235,12 +255,13 @@
     background-size: 6px 6px;
   }
 
-  /* Warm aurora wash for the sign-in canvas. */
+  /* Brand aurora wash for the sign-in canvas — primary-led so it reads in light AND dark
+     (the old highlight-gray lead washed out against both canvases). */
   .bg-aurora {
     background-image:
-      radial-gradient(60% 50% at 12% 0%, hsl(var(--highlight) / 0.5) 0%, transparent 60%),
-      radial-gradient(50% 50% at 100% 10%, hsl(var(--chart-2) / 0.28) 0%, transparent 55%),
-      radial-gradient(60% 60% at 80% 100%, hsl(var(--chart-3) / 0.22) 0%, transparent 60%);
+      radial-gradient(60% 50% at 12% 0%, hsl(var(--primary) / 0.14) 0%, transparent 60%),
+      radial-gradient(50% 50% at 100% 10%, hsl(var(--chart-2) / 0.2) 0%, transparent 55%),
+      radial-gradient(60% 60% at 80% 100%, hsl(var(--chart-3) / 0.16) 0%, transparent 60%);
   }
 
   /* Subtle entrance for panes/rows. */

@@ -3,7 +3,7 @@
 import { useMemo, useState, useTransition } from 'react';
 import { Button, cn } from '@email-platform/ui';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import type { ItemVM } from '../work-lib';
+import { monthYearLabel, type ItemVM } from '../work-lib';
 import { updateItemAction } from '../work-actions';
 import { useWork } from './work-context';
 import { PriorityIcon } from './atoms';
@@ -43,7 +43,8 @@ export function CalendarView({ items }: { items: ItemVM[] }) {
   }, [items]);
 
   const todayKey = ymd(new Date());
-  const monthLabel = anchor.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  // Deterministic label (not toLocaleDateString) — this renders during SSR too.
+  const monthLabel = monthYearLabel(anchor.getFullYear(), anchor.getMonth());
   const undated = items.filter((i) => !i.dueDate).length;
 
   const dropOn = (dayKey: string) => (e: React.DragEvent) => {

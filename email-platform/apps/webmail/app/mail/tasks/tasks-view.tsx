@@ -8,6 +8,7 @@ import { Trash2, ListTodo } from 'lucide-react';
 import { EMPTY_RESULT } from '@app/lib/action-types';
 import { SubmitButton, FormStatus } from '@app/components/form';
 import { addTask, toggleTask, deleteTask } from './actions';
+import { shortDate } from './work-lib';
 
 export interface TaskItem {
   id: string;
@@ -16,10 +17,10 @@ export interface TaskItem {
   dueDate?: string | null;
 }
 
+// Deterministic (no toLocaleDateString): this renders on the server, and a locale-dependent
+// day/month order hydration-mismatches against the browser locale.
 function formatDue(dueDate: string): string {
-  const d = new Date(dueDate.length <= 10 ? `${dueDate}T00:00:00` : dueDate);
-  if (Number.isNaN(d.getTime())) return dueDate;
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return shortDate(dueDate.length <= 10 ? dueDate : dueDate.slice(0, 10)) ?? dueDate;
 }
 
 export function TasksView({ tasks }: { tasks: TaskItem[] }) {

@@ -32,7 +32,8 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: '#1a1814',
+  // Matches the dark theme canvas (hsl(30 4% 10%)) so the browser chrome blends in.
+  themeColor: '#1b1a18',
   width: 'device-width',
   initialScale: 1,
 };
