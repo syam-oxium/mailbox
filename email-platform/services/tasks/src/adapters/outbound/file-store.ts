@@ -9,7 +9,7 @@ import type { TaskRepo } from '../../ports/outbound/repositories';
  * SEPARATE process that only reads sees writes made by another process without a restart. Single
  * writer per file is assumed. Mirrors identity-directory's JsonKeyedStore.
  */
-class JsonKeyedStore<T> {
+export class JsonKeyedStore<T> {
   private cache: Map<string, T> | null = null;
   private mtimeMs = -1;
   private writeChain: Promise<void> = Promise.resolve();

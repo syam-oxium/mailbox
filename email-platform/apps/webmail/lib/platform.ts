@@ -50,7 +50,18 @@ import {
   FileExternalAccountRepo,
 } from '@email-platform/external-mailbox';
 import { createContacts, ContactsService, InMemoryDirectory } from '@email-platform/contacts';
-import { createTasks, TasksService, FileTaskRepo, type TaskRepo } from '@email-platform/tasks';
+import {
+  createTasks,
+  createWork,
+  TasksService,
+  WorkService,
+  FileTaskRepo,
+  FileWorkRepo,
+  RandomIds as WorkRandomIds,
+  type TaskRepo,
+  type WorkRepo,
+} from '@email-platform/tasks';
+import { seedDemoWork } from './work-seed';
 import {
   createChat,
   ChatService,
@@ -123,6 +134,7 @@ interface Shared {
   contacts: ContactsService;
   directory: InMemoryDirectory;
   tasks: TasksService;
+  work: WorkService;
   chat: ChatService;
   huddle: HuddleService;
   documents: DocumentsService;
@@ -354,6 +366,11 @@ function buildShared(): Shared {
     ? new FileTaskRepo(tasksStoreDir)
     : undefined;
   const tsk = createTasks(taskRepo ? { repo: taskRepo } : {});
+  // SYS-TSK-002 — Plane-style work management (projects/items/cycles/modules). Durable when the
+  // tasks dir is durable, and then ALWAYS with RandomIds: sequential ids restart at 1 on reboot
+  // and would collide with persisted records (same rule as the mailbox/chat compositions).
+  const workRepo: WorkRepo | undefined = tasksStoreDir ? new FileWorkRepo(tasksStoreDir) : undefined;
+  const wrk = createWork(workRepo ? { repo: workRepo, ids: new WorkRandomIds() } : {});
   // Durable, real-time chat. Explicit CHAT_STORE_DIR wins; otherwise co-locate with the shared
   // identity data dir (<IDENTITY_STORE_DIR>/chat). With neither set (demo/local) fall back to an
   // in-memory repo. The realtime hub is ONE shared InProcessChatRealtime instance so the SSE stream
@@ -464,6 +481,7 @@ function buildShared(): Shared {
     contacts: con.service,
     directory: con.directory,
     tasks: tsk.service,
+    work: wrk.service,
     chat: cht.service,
     huddle: hdl.service,
     documents: docs.service,
@@ -533,6 +551,7 @@ interface Platform {
   contacts: ContactsService;
   directory: InMemoryDirectory;
   tasks: TasksService;
+  work: WorkService;
   chat: ChatService;
   huddle: HuddleService;
   documents: DocumentsService;
@@ -560,6 +579,7 @@ export const platform: Platform = {
   contacts: shared.contacts,
   directory: shared.directory,
   tasks: shared.tasks,
+  work: shared.work,
   chat: shared.chat,
   huddle: shared.huddle,
   documents: shared.documents,
@@ -741,6 +761,10 @@ export async function ensureSeeded(): Promise<void> {
       ],
     });
   }
+
+  // Demo work-management data (projects/items/cycles/modules) so the Tasks section opens rich.
+  // Idempotent against a durable store — skipped when any project already exists.
+  await seedDemoWork(shared.work, DEMO_OWNER);
 
   const sm = await shared.shared.create('Support', 'support@acme.com', DEMO_OWNER);
   shared.sharedMailboxId = sm.id;
