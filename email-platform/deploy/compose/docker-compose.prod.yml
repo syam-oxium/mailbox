@@ -6,6 +6,14 @@
 #   IMAGE_PREFIX=ghcr.io/<owner>   IMAGE_TAG=<git-sha|latest>   (set in /opt/mailbox/.env by CI)
 name: email-platform
 
+# Docker's json-file driver never rotates by default — caddy's log alone grew to ~1 GB in three weeks
+# on the VPS. Cap every container at 3 × 50 MB; takes effect when a deploy recreates the container.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: '50m'
+    max-file: '3'
+
 x-app-env: &app-env
   NODE_ENV: production
   SESSION_COOKIE_SECURE: 'true'
@@ -32,6 +40,7 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - '80:80'
       - '443:443'
@@ -51,6 +60,7 @@ services:
   webmail:
     image: ${IMAGE_PREFIX:?set IMAGE_PREFIX in .env}/mailbox-webmail:${IMAGE_TAG:-latest}
     restart: unless-stopped
+    logging: *default-logging
     environment:
       <<: *app-env
       PORT: '3000'
@@ -63,9 +73,13 @@ services:
   admin:
     image: ${IMAGE_PREFIX:?set IMAGE_PREFIX in .env}/mailbox-admin:${IMAGE_TAG:-latest}
     restart: unless-stopped
+    logging: *default-logging
     environment:
       <<: *app-env
       PORT: '3000'
+      # Welcome emails on user creation are delivered through webmail's internal inbound endpoint
+      # (webmail is the sole mailbox writer); INBOUND_SECRET already arrives via *app-env.
+      WEBMAIL_INBOUND_URL: http://webmail:3000/api/inbound
     volumes:
       - appdata:/data
     expose:
@@ -74,6 +88,7 @@ services:
   inbound:
     image: ${IMAGE_PREFIX:?set IMAGE_PREFIX in .env}/mailbox-inbound:${IMAGE_TAG:-latest}
     restart: unless-stopped
+    logging: *default-logging
     environment:
       NODE_ENV: production
       INBOUND_PORT: '25'
@@ -87,6 +102,7 @@ services:
   postfix:
     image: ${IMAGE_PREFIX:?set IMAGE_PREFIX in .env}/mailbox-postfix:${IMAGE_TAG:-latest}
     restart: unless-stopped
+    logging: *default-logging
     environment:
       MAIL_HOSTNAME: ${MAIL_HOSTNAME:-mail.${PLATFORM_DOMAIN:-localhost}}
     expose:

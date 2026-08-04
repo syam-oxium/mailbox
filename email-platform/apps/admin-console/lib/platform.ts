@@ -72,28 +72,43 @@ function build(): Platform {
   // Live resolver, shared by record grading (checkDnsRecords) and provider detection; Domain
   // Connect discovery (SYS-FND-001) rides the same resolver for its `_domainconnect` TXT probe.
   const dns = new NodeDnsVerifier();
+  const identity = createIdentityDirectory({
+    dns,
+    domainConnect: new HttpDomainConnectSettings(dns),
+    dkim: new NodeDkimKeyGenerator(),
+    mailDns: readMailDnsConfig(),
+    ...(domainStorePath ? { domains: new FileDomainRepository(domainStorePath) } : {}),
+    ...(identityDir
+      ? {
+          users: new FileUserRepository(`${identityDir}/users.json`),
+          orgUnits: new FileOrgUnitRepository(`${identityDir}/org-units.json`),
+          // Org profile (name + website) and uploaded company documents persist under the same
+          // shared data dir, so admin (writer) and webmail (reader) see one org identity.
+          ...fileOrganizationAdapters(identityDir),
+        }
+      : {}),
+  });
   return {
-    identity: createIdentityDirectory({
-      dns,
-      domainConnect: new HttpDomainConnectSettings(dns),
-      dkim: new NodeDkimKeyGenerator(),
-      mailDns: readMailDnsConfig(),
-      ...(domainStorePath ? { domains: new FileDomainRepository(domainStorePath) } : {}),
-      ...(identityDir
-        ? {
-            users: new FileUserRepository(`${identityDir}/users.json`),
-            orgUnits: new FileOrgUnitRepository(`${identityDir}/org-units.json`),
-            // Org profile (name + website) and uploaded company documents persist under the same
-            // shared data dir, so admin (writer) and webmail (reader) see one org identity.
-            ...fileOrganizationAdapters(identityDir),
-          }
-        : {}),
-    }),
+    identity,
     admin: createAdminControlPlane(),
     security: createSecurityAccess().service,
     inbound: createInboundSecurity({
       config: DEFAULT_PIPELINE_CONFIG,
-      roster: { reviewers: ['admin@acme.com'] },
+      // Static fallback only; the provider below is what release/deny actually consult.
+      roster: { reviewers: [] },
+      // Reviewer roster follows the live directory: every ACTIVE admin (keyed by EMAIL — the
+      // server actions pass actor.email). A list frozen at build time would go stale the moment
+      // an admin is added, and the old hardcoded ['admin@acme.com'] never matched any real
+      // reviewer id, so release/deny always threw PermissionDenied.
+      rosterProvider: async () => ({
+        reviewers: (await identity.service.listUsers())
+          .filter(
+            (u) =>
+              u.status === 'active' &&
+              u.roles.some((r) => r === 'super_admin' || r === 'delegated_admin'),
+          )
+          .map((u) => u.email),
+      }),
     }).service,
     compliance: createComplianceArchival().service,
     deliverability: createDeliverability(),

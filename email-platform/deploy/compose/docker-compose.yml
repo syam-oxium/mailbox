@@ -13,6 +13,14 @@ x-dns: &public-dns
     - 1.1.1.1
     - 8.8.8.8
 
+# Docker's json-file driver never rotates by default — caddy's log alone grew to ~1 GB in three weeks
+# on the VPS. Cap every container at 3 × 50 MB; takes effect when a deploy recreates the container.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: '50m'
+    max-file: '3'
+
 x-app-env: &app-env
   NODE_ENV: production
   SESSION_COOKIE_SECURE: 'true'
@@ -62,6 +70,7 @@ services:
     image: caddy:2-alpine
     <<: *public-dns
     restart: unless-stopped
+    logging: *default-logging
     # Reach the host-networked huddle-sfu gateway (:4100) — host.docker.internal maps to the host.
     extra_hosts:
       - 'host.docker.internal:host-gateway'
@@ -88,6 +97,7 @@ services:
         APP: webmail
     <<: *public-dns
     restart: unless-stopped
+    logging: *default-logging
     environment:
       <<: *app-env
       PORT: '3000'
@@ -98,6 +108,11 @@ services:
       # host is the coturn instance (runs on the host, reachable at WEBMAIL_DOMAIN:3478). See §5.7.
       HUDDLE_TICKET_SECRET: ${HUDDLE_TICKET_SECRET:?set in .env}
       HUDDLE_CHAT_BRIDGE_SECRET: ${HUDDLE_CHAT_BRIDGE_SECRET:?set in .env}
+      # MUST match the huddle-sfu container's HUDDLE_STORE_DIR below: the SFU is the sole writer of
+      # huddles.json and webmail reads it (the "Join huddle · N" badge) from THIS path on the shared
+      # appdata volume. Without it webmail derives <chat store>/huddle (/data/chat/huddle) and never
+      # sees the huddles the gateway writes to /data/huddle.
+      HUDDLE_STORE_DIR: /data/huddle
       HUDDLE_STUN_HOST: ${WEBMAIL_DOMAIN:?set WEBMAIL_DOMAIN in .env}
       # M1 TURN relay host (coturn) + the SAME static secret coturn uses. mintHuddleTicket derives
       # short-lived HMAC creds from TURN_SECRET; the secret itself never leaves the server. coturn runs on
@@ -137,10 +152,14 @@ services:
         APP: admin-console
     <<: *public-dns
     restart: unless-stopped
+    logging: *default-logging
     environment:
       <<: *app-env
       PORT: '3000'
       OTEL_SERVICE_NAME: admin-console
+      # Welcome emails on user creation are delivered through webmail's internal inbound endpoint
+      # (webmail is the sole mailbox writer); INBOUND_SECRET already arrives via *app-env.
+      WEBMAIL_INBOUND_URL: http://webmail:3000/api/inbound
     volumes:
       - appdata:/data
     expose:
@@ -152,6 +171,7 @@ services:
       dockerfile: deploy/docker/Dockerfile.daemon
     <<: *public-dns
     restart: unless-stopped
+    logging: *default-logging
     environment:
       NODE_ENV: production
       INBOUND_PORT: '25'
@@ -168,6 +188,7 @@ services:
       dockerfile: deploy/docker/Dockerfile.postfix
     <<: *public-dns
     restart: unless-stopped
+    logging: *default-logging
     environment:
       MAIL_HOSTNAME: ${MAIL_HOSTNAME:-mail.${PLATFORM_DOMAIN:-localhost}}
     expose:
@@ -188,6 +209,7 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.huddle
     restart: unless-stopped
+    logging: *default-logging
     # HOST networking (like coturn) is REQUIRED for mediasoup: docker-proxy source-NATs incoming UDP, so
     # mediasoup's ICE sees every client as the proxy and connectivity never completes → NO audio/video.
     # On the host network the SFU binds the RTC range (40000-40100) + the WS port directly on the host —
@@ -226,6 +248,7 @@ services:
     image: coturn/coturn:latest
     <<: *public-dns
     restart: unless-stopped
+    logging: *default-logging
     network_mode: host # TURN relay needs the real host ports/IP
     environment:
       TURN_SECRET: ${TURN_SECRET:?set in .env}
@@ -251,6 +274,7 @@ services:
   postgres:
     profiles: ['infra']
     image: postgres:16-alpine
+    logging: *default-logging
     environment:
       POSTGRES_USER: platform
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-platform}
@@ -266,16 +290,19 @@ services:
   redis:
     profiles: ['infra']
     image: redis:7-alpine
+    logging: *default-logging
     command: ['redis-server', '--save', '', '--appendonly', 'no']
 
   nats:
     profiles: ['infra']
     image: nats:2-alpine
+    logging: *default-logging
     command: ['-js']
 
   minio:
     profiles: ['infra']
     image: minio/minio:latest
+    logging: *default-logging
     command: ['server', '/data', '--console-address', ':9001']
     environment:
       MINIO_ROOT_USER: platform
@@ -286,6 +313,7 @@ services:
   opensearch:
     profiles: ['infra']
     image: opensearchproject/opensearch:2.18.0
+    logging: *default-logging
     environment:
       discovery.type: single-node
       DISABLE_SECURITY_PLUGIN: 'true'

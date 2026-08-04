@@ -37,6 +37,7 @@ import {
   CalendarService,
   ExternalCalendarService,
   FileCalendarRepo,
+  RandomIds as CalendarRandomIds,
   FileConnectionRepo,
   connectorsFromEnv,
   serializeICalendar,
@@ -62,6 +63,7 @@ import {
   type WorkRepo,
 } from '@email-platform/tasks';
 import { seedDemoWork } from './work-seed';
+import { resolveHuddleStoreDir } from './huddle-store-dir';
 import {
   createChat,
   ChatService,
@@ -305,13 +307,28 @@ function buildShared(): Shared {
   const cal = createCalendar({
     imip: new MailboxImip(blobs),
     notifications: new ReminderEmailNotifier(),
-    ...(calRepo ? { repo: calRepo } : {}),
+    // Durable repo ⇒ ALWAYS RandomIds: the default SequentialIds restarts its counter at 1 on
+    // reboot, so a new event would collide with — and overwrite — a persisted one (same rule as
+    // the mailbox/chat/work compositions).
+    ...(calRepo ? { repo: calRepo, ids: new CalendarRandomIds() } : {}),
   });
-  // Reminder pump (SYS-CAL-007): deliver due reminders every minute as email into the organizer's
-  // inbox. buildShared is memoized on globalThis, so exactly ONE interval exists across HMR reloads;
-  // unref'd so it never holds the process open.
+  // Per-user mailbox registry, hoisted so the background pump below can iterate it. Entries are
+  // created lazily by mailboxFor() as users touch their mailbox.
+  const mailboxes: Map<string, { service: MailboxService; repo: MailboxRepo }> = new Map();
+  // Background pump — one interval, memoized with buildShared on globalThis (exactly ONE across
+  // HMR reloads), unref'd so it never holds the process open. Every minute it:
+  //  1. Reminder pump (SYS-CAL-007): delivers due calendar reminders as email into the organizer's
+  //     inbox.
+  //  2. Outbox pump (SYS-MBX-002): releases due scheduled/undo-hold sends to transport. Without
+  //     this call the outbox path had NO production caller — queued entries were never released.
+  //     Scope note: it covers every mailbox this process has loaded (mailboxFor is lazy); an entry
+  //     queued by a user releases while their mailbox stays cached, which holds for the process
+  //     lifetime since the map is never evicted.
   const reminderPump = setInterval(() => {
     void cal.service.fireDueReminders(['email']).catch(() => undefined);
+    for (const mb of mailboxes.values()) {
+      void mb.service.processOutbox().catch(() => undefined);
+    }
   }, 60_000);
   reminderPump.unref?.();
   // The file repo persists EVENTS durably but reminders are transient in-memory scheduling state, so
@@ -365,7 +382,9 @@ function buildShared(): Shared {
   const taskRepo: TaskRepo | undefined = tasksStoreDir
     ? new FileTaskRepo(tasksStoreDir)
     : undefined;
-  const tsk = createTasks(taskRepo ? { repo: taskRepo } : {});
+  // Durable repo ⇒ ALWAYS RandomIds (same rule as createWork below): the default SequentialIds
+  // restarts at task-1 on reboot and silently overwrites persisted tasks.
+  const tsk = createTasks(taskRepo ? { repo: taskRepo, ids: new WorkRandomIds() } : {});
   // SYS-TSK-002 — Plane-style work management (projects/items/cycles/modules). Durable when the
   // tasks dir is durable, and then ALWAYS with RandomIds: sequential ids restart at 1 on reboot
   // and would collide with persisted records (same rule as the mailbox/chat compositions).
@@ -401,11 +420,15 @@ function buildShared(): Shared {
     ids: new ChatRandomIds(),
     ...(chatRepo ? { repo: chatRepo } : {}),
   });
-  // Durable huddle records (huddle plan §5.3). Co-located with the chat store dir (a huddle is a facet
-  // of a Conversation) — CHAT_STORE_DIR wins, else <IDENTITY_STORE_DIR>/chat, else in-memory (demo).
-  // FileHuddleRepo persists huddles.json (mtime-reload + atomic temp+rename 0600) under <dir>/huddle.
-  const huddleRepo: HuddleRepo | undefined = chatStoreDir
-    ? new FileHuddleRepo(`${chatStoreDir}/huddle`)
+  // Durable huddle records (huddle plan §5.3). The huddle-sfu gateway is the SOLE writer and keys its
+  // store on HUDDLE_STORE_DIR, so an explicit HUDDLE_STORE_DIR wins here too — compose sets the same
+  // value on both containers over the shared /data volume, otherwise webmail would read a different
+  // path than the gateway writes and the "Join huddle" badge would never light up. Fallback co-locates
+  // with the chat store dir (a huddle is a facet of a Conversation): <chatStoreDir>/huddle, else
+  // in-memory (demo). FileHuddleRepo persists huddles.json (mtime-reload + atomic temp+rename 0600).
+  const huddleStoreDir = resolveHuddleStoreDir(process.env.HUDDLE_STORE_DIR, chatStoreDir);
+  const huddleRepo: HuddleRepo | undefined = huddleStoreDir
+    ? new FileHuddleRepo(huddleStoreDir)
     : undefined;
   const hdl = createHuddle(huddleRepo ? { repo: huddleRepo } : {});
   // Documents (doc control + e-sign, docs/adr/doc-signing-control-plan.md). Explicit

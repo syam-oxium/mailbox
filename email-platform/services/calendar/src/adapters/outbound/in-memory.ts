@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type {
   CalendarRepo,
   Clock,
@@ -20,6 +21,18 @@ export class SequentialIds implements IdGenerator {
     const n = (this.counters.get(prefix) ?? 0) + 1;
     this.counters.set(prefix, n);
     return `${prefix}-${n}`;
+  }
+}
+
+/**
+ * Collision-resistant ids for DURABLE deployments. SequentialIds restarts its counter at 1 on
+ * every process start, so over a persisted FileCalendarRepo a new event would mint an id that
+ * collides with — and silently overwrites — an existing event (same failure class the mailbox,
+ * chat, and work compositions guard against). Pair FileCalendarRepo with RandomIds, always.
+ */
+export class RandomIds implements IdGenerator {
+  next(prefix: string): string {
+    return `${prefix}-${randomUUID()}`;
   }
 }
 

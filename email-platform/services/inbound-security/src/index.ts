@@ -61,6 +61,7 @@ export function createInboundSecurity(overrides: Partial<InboundDeps> = {}): {
     ids: overrides.ids ?? new SequentialIds(),
     config: overrides.config ?? DEFAULT_PIPELINE_CONFIG,
     roster: overrides.roster ?? { reviewers: [] },
+    ...(overrides.rosterProvider ? { rosterProvider: overrides.rosterProvider } : {}),
     retainInbound: overrides.retainInbound ?? true,
   };
   return { service: new InboundSecurityService(deps), store, journal, audit };

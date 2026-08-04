@@ -221,6 +221,18 @@ describe('work / items (SYS-TSK-002)', () => {
 });
 
 describe('work / labels, cycles, modules (SYS-TSK-002)', () => {
+  it('updateLabel enforces the same per-project uniqueness as createLabel', async () => {
+    const { service } = createWork();
+    const project = await service.createProject(ME, { name: 'Web' });
+    await service.createLabel(project.id, { name: 'Bug' });
+    const feat = await service.createLabel(project.id, { name: 'Feature' });
+    // Renaming onto an existing label (case-insensitive) must be rejected, matching createLabel.
+    await expect(service.updateLabel(feat.id, { name: 'bug' })).rejects.toThrow(/exists/);
+    // A case-only rename of the SAME label is not a duplicate.
+    const renamed = await service.updateLabel(feat.id, { name: 'FEATURE' });
+    expect(renamed.name).toBe('FEATURE');
+  });
+
   it('labels are unique per project and detach from items on delete', async () => {
     const { service } = createWork();
     const { project } = await seedProject(service);

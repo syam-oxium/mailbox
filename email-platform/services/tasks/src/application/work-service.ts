@@ -349,6 +349,12 @@ export class WorkService {
     const existing = await this.requireLabel(id);
     const name = patch.name !== undefined ? patch.name.trim() : existing.name;
     if (!name) throw new ValidationError('a label needs a name');
+    // Same per-project uniqueness as createLabel (case-insensitive), excluding the label itself
+    // so a case-only rename is not a duplicate.
+    const siblings = await this.listLabels(existing.projectId);
+    if (siblings.some((l) => l.id !== id && l.name.toLowerCase() === name.toLowerCase())) {
+      throw new ValidationError(`label "${name}" already exists`);
+    }
     const updated = { ...existing, name, color: patch.color ?? existing.color };
     await this.deps.repo.labels.save(updated);
     return updated;

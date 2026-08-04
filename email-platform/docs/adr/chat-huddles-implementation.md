@@ -313,6 +313,13 @@ Add **coturn** and **huddle-sfu** to `deploy/compose/docker-compose.yml`:
       # M0: STUN is enough (3478). TURN relay range + TURNS(5349) added in M1.
 ```
 
+> **Store alignment (post-M1 fix):** `HUDDLE_STORE_DIR: /data/huddle` is set on the **webmail**
+> service too. The gateway is the sole writer of `huddles.json`; webmail's read side (the
+> "Join huddle · N" badge, §5.3) resolves `HUDDLE_STORE_DIR` first and only falls back to
+> `<chat store>/huddle` when unset (`apps/webmail/lib/huddle-store-dir.ts`). Before this,
+> webmail derived `/data/chat/huddle` while the gateway wrote `/data/huddle`, so the badge
+> never lit up in the compose deployment.
+
 **Caddyfile** (`deploy/docker/caddy/Caddyfile`) — add a WS route to the webmail block so `wss://<host>/huddle/ws` proxies to the SFU (Caddy handles the upgrade transparently):
 
 ```

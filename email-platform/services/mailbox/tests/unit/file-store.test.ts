@@ -56,6 +56,18 @@ describe('FileMailboxRepo', () => {
     expect(await r.getMessage('m1')).toBeNull();
   });
 
+  it('FAILS LOUD on a corrupt mailbox file instead of reading it as empty', async () => {
+    // A corrupt/unreadable file must throw: silently treating it as an empty mailbox means the
+    // very next write persists an EMPTY document over the user's real mail (same fail-loud
+    // rationale as identity-directory's JsonKeyedStore).
+    const path = tmp();
+    await fs.writeFile(path, '{ this is not json', 'utf8');
+    const repo = new FileMailboxRepo(path);
+    await expect(repo.messages()).rejects.toThrow();
+    // The corrupt file must be left untouched (no destructive overwrite happened).
+    expect(await fs.readFile(path, 'utf8')).toBe('{ this is not json');
+  });
+
   it('starts empty and returns default settings when the file is absent', async () => {
     const r = new FileMailboxRepo(tmp());
     expect(await r.messages()).toEqual([]);

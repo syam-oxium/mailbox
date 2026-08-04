@@ -518,9 +518,15 @@ export class MailboxService {
     for (const entry of due) {
       const attachments = await hydrateAttachments(this.deps.blobs, entry.attachments);
       const messageIdHeader = `${entry.id}@local`;
+      // Same envelope contract as sendComposed: cc/bcc travel as separate fields (Bcc stays
+      // envelope-only at the adapter) and are kept off the stored To line below.
+      const cc = (entry.cc ?? []).filter(Boolean);
+      const bcc = (entry.bcc ?? []).filter(Boolean);
       await this.deps.outbound.send({
         from: this.deps.owner,
         to: entry.to,
+        ...(cc.length ? { cc } : {}),
+        ...(bcc.length ? { bcc } : {}),
         subject: entry.subject,
         body: entry.body,
         messageId: messageIdHeader,

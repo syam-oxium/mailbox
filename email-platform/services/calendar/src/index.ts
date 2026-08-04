@@ -23,6 +23,7 @@ export {
 export {
   SystemClock,
   SequentialIds,
+  RandomIds,
   InMemoryCalendarRepo,
   CapturingNotifications,
   CapturingImip,

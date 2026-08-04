@@ -124,6 +124,41 @@ describe('mailbox / compose: scheduled + undo send (SYS-MBX-002)', () => {
     void entry;
   });
 
+  it('delivers cc/bcc on a released scheduled send, keeping them off the stored To line', async () => {
+    const { service, outbound, clock } = setup();
+    const draft = await service.saveDraft({
+      to: ['alex@x.com'],
+      cc: ['jane@x.com'],
+      bcc: ['secret@x.com'],
+      subject: 'Later',
+      body: 'see you then',
+    });
+    await service.send(draft.id, { undoWindowSeconds: 15 });
+
+    clock.advance(16_000);
+    await service.processOutbox();
+
+    // Same envelope contract as sendComposed: To/Cc/Bcc are separate fields, never merged into To.
+    const transmitted = outbound.sent[0]!;
+    expect(transmitted.to).toEqual(['alex@x.com']);
+    expect(transmitted.cc).toEqual(['jane@x.com']);
+    expect(transmitted.bcc).toEqual(['secret@x.com']);
+
+    // The stored Sent copy keeps cc/bcc off the visible To line (matches sendComposed).
+    const sent = await service.listFolder('Sent');
+    expect(sent[0]!.messages[0]!.to).toEqual(['alex@x.com']);
+  });
+
+  it('omits cc/bcc envelope fields when the draft has none', async () => {
+    const { service, outbound, clock } = setup();
+    const draft = await service.saveDraft({ to: ['bob@beta.com'], subject: 'Plain', body: 'hi' });
+    await service.send(draft.id, { undoWindowSeconds: 15 });
+    clock.advance(16_000);
+    await service.processOutbox();
+    expect(outbound.sent[0]!.cc).toBeUndefined();
+    expect(outbound.sent[0]!.bcc).toBeUndefined();
+  });
+
   it('undo cancels a held message', async () => {
     const { service, outbound, clock } = setup();
     const draft = await service.saveDraft({ to: ['bob@beta.com'], subject: 'Oops', body: 'no' });

@@ -33,7 +33,9 @@
     ".next-alt/types/**/*.ts",
     ".next-0b8a/types/**/*.ts",
     ".next-docs/types/**/*.ts",
-    ".next-build-docs/types/**/*.ts"
+    ".next-build-docs/types/**/*.ts",
+    ".next-welcome/types/**/*.ts",
+    ".next-loopfix/types/**/*.ts"
   ],
   "exclude": ["node_modules"]
 }

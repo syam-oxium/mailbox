@@ -4,7 +4,11 @@
     {
       "name": "webmail",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--dir", "email-platform/apps/webmail", "dev"],
+      "runtimeArgs": [
+        "--dir",
+        "email-platform/apps/webmail",
+        "dev"
+      ],
       "port": 3000
     },
     {
@@ -59,11 +63,11 @@
         "SEED_DEMO_DATA=true",
         "GOOGLE_MAIL_CLIENT_SECRET=fake-secret",
         "GOOGLE_MAIL_CLIENT_ID=fake-client-id.apps.googleusercontent.com",
-        "IDENTITY_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/17e6d3c8-d7a7-4008-8901-978025a2118d/scratchpad/preview-appdata",
-        "MAILBOX_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/17e6d3c8-d7a7-4008-8901-978025a2118d/scratchpad/preview-appdata/mailboxes",
-        "DOMAIN_STORE_PATH=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/17e6d3c8-d7a7-4008-8901-978025a2118d/scratchpad/preview-appdata/domains.json",
-        "ATTACHMENT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/17e6d3c8-d7a7-4008-8901-978025a2118d/scratchpad/preview-appdata/attachments",
-        "CHAT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/17e6d3c8-d7a7-4008-8901-978025a2118d/scratchpad/preview-appdata/chat",
+        "IDENTITY_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/f6dd30ae-6fe8-4ccf-84bc-673534a07171/scratchpad/preview-appdata",
+        "MAILBOX_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/f6dd30ae-6fe8-4ccf-84bc-673534a07171/scratchpad/preview-appdata/mailboxes",
+        "DOMAIN_STORE_PATH=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/f6dd30ae-6fe8-4ccf-84bc-673534a07171/scratchpad/preview-appdata/domains.json",
+        "ATTACHMENT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/f6dd30ae-6fe8-4ccf-84bc-673534a07171/scratchpad/preview-appdata/attachments",
+        "CHAT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/f6dd30ae-6fe8-4ccf-84bc-673534a07171/scratchpad/preview-appdata/chat",
         "CHAT_ATTACHMENT_TOKEN_SECRET=devpreviewsecret0123456789abcdef",
         "pnpm",
         "--dir",
@@ -76,7 +80,11 @@
     {
       "name": "admin",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--dir", "email-platform/apps/admin-console", "dev"],
+      "runtimeArgs": [
+        "--dir",
+        "email-platform/apps/admin-console",
+        "dev"
+      ],
       "port": 3001
     },
     {
@@ -157,6 +165,49 @@
         "3002"
       ],
       "port": 3002
+    },
+    {
+      "name": "admin-demo-orgs",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "IDENTITY_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/4e0cb177-f2f1-4761-87f6-901cdd54dae0/scratchpad/admin-appdata",
+        "DOMAIN_STORE_PATH=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/4e0cb177-f2f1-4761-87f6-901cdd54dae0/scratchpad/admin-appdata/domains.json",
+        "ATTACHMENT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/4e0cb177-f2f1-4761-87f6-901cdd54dae0/scratchpad/admin-appdata/attachments",
+        "INBOUND_SECRET=localdevwelcomesecret123",
+        "WEBMAIL_INBOUND_URL=http://127.0.0.1:3033/api/inbound",
+        "pnpm",
+        "--dir",
+        "email-platform/apps/admin-console",
+        "exec",
+        "next",
+        "dev",
+        "-p",
+        "3031"
+      ],
+      "port": 3031
+    },
+    {
+      "name": "webmail-welcome",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "IDENTITY_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/4e0cb177-f2f1-4761-87f6-901cdd54dae0/scratchpad/admin-appdata",
+        "DOMAIN_STORE_PATH=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/4e0cb177-f2f1-4761-87f6-901cdd54dae0/scratchpad/admin-appdata/domains.json",
+        "ATTACHMENT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/4e0cb177-f2f1-4761-87f6-901cdd54dae0/scratchpad/admin-appdata/attachments",
+        "MAILBOX_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/4e0cb177-f2f1-4761-87f6-901cdd54dae0/scratchpad/admin-appdata/mailboxes",
+        "INBOUND_SECRET=localdevwelcomesecret123",
+        "NEXT_DIST_DIR=.next-welcome",
+        "GOOGLE_MAIL_CLIENT_SECRET=fake-secret",
+        "GOOGLE_MAIL_CLIENT_ID=fake-client-id.apps.googleusercontent.com",
+        "pnpm",
+        "--dir",
+        "email-platform/apps/webmail",
+        "exec",
+        "next",
+        "dev",
+        "-p",
+        "3033"
+      ],
+      "port": 3033
     }
   ]
 }

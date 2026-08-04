@@ -25,6 +25,10 @@ export interface OutboxEntry {
   id: string;
   draftId: string;
   to: string[];
+  /** Cc recipients — carried so a held/scheduled release delivers them (optional: legacy entries lack it). */
+  cc?: string[];
+  /** Bcc recipients — envelope-only at transport, never a visible header. */
+  bcc?: string[];
   subject: string;
   body: string;
   state: OutboxState;
@@ -51,6 +55,8 @@ export function queueForSend(params: {
     id: params.id,
     draftId: params.draft.id,
     to: params.draft.to,
+    ...(params.draft.cc.length ? { cc: params.draft.cc } : {}),
+    ...(params.draft.bcc.length ? { bcc: params.draft.bcc } : {}),
     subject: params.draft.subject,
     body: params.draft.body,
     state: params.scheduledAt ? 'scheduled' : 'undo_hold',

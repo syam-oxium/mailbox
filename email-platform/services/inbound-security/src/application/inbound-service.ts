@@ -25,6 +25,13 @@ export interface InboundDeps {
   audit: AuditPort;
   config: PipelineConfig;
   roster: ReviewerRoster;
+  /**
+   * Optional dynamic roster source consulted INSTEAD of the static `roster` when present. Lets a
+   * composition root derive reviewers from a live directory (e.g. "every current admin's email")
+   * rather than a list frozen at build time. Reviewer identifiers are compared verbatim by the
+   * domain, so provider and callers must agree on one convention (this platform uses emails).
+   */
+  rosterProvider?: () => Promise<ReviewerRoster>;
   /** SYS-INB-005: retain inbound (incl. spam/quarantine) via journaling. */
   retainInbound: boolean;
 }
@@ -84,16 +91,23 @@ export class InboundSecurityService {
 
   async releaseQuarantine(id: string, reviewer: string, note?: string): Promise<QuarantineEntry> {
     const entry = await this.requireEntry(id);
-    const updated = release(entry, this.deps.roster, reviewer, this.deps.clock.now(), note);
+    const roster = await this.resolveRoster();
+    const updated = release(entry, roster, reviewer, this.deps.clock.now(), note);
     await this.deps.store.putQuarantine(updated);
     return updated;
   }
 
   async denyQuarantine(id: string, reviewer: string, note?: string): Promise<QuarantineEntry> {
     const entry = await this.requireEntry(id);
-    const updated = deny(entry, this.deps.roster, reviewer, this.deps.clock.now(), note);
+    const roster = await this.resolveRoster();
+    const updated = deny(entry, roster, reviewer, this.deps.clock.now(), note);
     await this.deps.store.putQuarantine(updated);
     return updated;
+  }
+
+  /** Dynamic roster wins over the static one so reviewer lists can follow the live directory. */
+  private resolveRoster(): Promise<ReviewerRoster> {
+    return this.deps.rosterProvider?.() ?? Promise.resolve(this.deps.roster);
   }
 
   /** SYS-INB-006: searchable disposition history / message tracing. */

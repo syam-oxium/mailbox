@@ -22,6 +22,33 @@ function msg(overrides: Partial<InboundMessage> = {}): InboundMessage {
   };
 }
 
+describe('inbound-security / dynamic reviewer roster', () => {
+  const badAuth: AuthResults = { spf: 'pass', dkim: 'pass', dmarc: 'fail', arc: 'none' };
+
+  it('consults rosterProvider (when supplied) instead of the static roster', async () => {
+    const { service } = createInboundSecurity({
+      clock: new FakeClock(),
+      roster: { reviewers: [] }, // static roster empty — provider must win
+      rosterProvider: async () => ({ reviewers: ['admin@corp.example'] }),
+    });
+    const r = await service.process(msg({ id: 'q1', auth: badAuth }));
+    expect(r.disposition).toBe('quarantine');
+    const released = await service.releaseQuarantine(r.quarantineId!, 'admin@corp.example', 'ok');
+    expect(released.state).toBe('released');
+  });
+
+  it('still denies reviewers the provider does not list', async () => {
+    const { service } = createInboundSecurity({
+      clock: new FakeClock(),
+      rosterProvider: async () => ({ reviewers: ['admin@corp.example'] }),
+    });
+    const r = await service.process(msg({ id: 'q2', auth: badAuth }));
+    await expect(service.denyQuarantine(r.quarantineId!, 'intruder@corp.example')).rejects.toThrow(
+      /not a named quarantine reviewer/,
+    );
+  });
+});
+
 describe('inbound-security / pipeline (SYS-INB-001/002/003)', () => {
   it('delivers clean authenticated mail', () => {
     const r = runPipeline(msg(), DEFAULT_PIPELINE_CONFIG);

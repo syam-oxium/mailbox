@@ -42,20 +42,27 @@ export class FileMailboxRepo implements MailboxRepo {
 
   private async load(): Promise<MailboxDoc> {
     if (this.doc) return this.doc;
+    let raw: string;
     try {
-      const raw = await fs.readFile(this.filePath, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<MailboxDoc>;
-      this.doc = {
-        ...emptyDoc(),
-        ...parsed,
-        settings: { ...DEFAULT_SETTINGS, ...parsed.settings },
-      };
+      raw = await fs.readFile(this.filePath, 'utf8');
     } catch (err: unknown) {
-      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-        console.error(`[FileMailboxRepo] could not read ${this.filePath}:`, err);
+      // ENOENT means a brand-new mailbox — an empty document is CORRECT. Anything else
+      // (EACCES/EIO/…) must FAIL LOUD: silently treating an unreadable file as empty means the
+      // very next write persists an empty document over the user's real mail (same fail-loud
+      // rationale as identity-directory's JsonKeyedStore).
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        this.doc = emptyDoc();
+        return this.doc;
       }
-      this.doc = emptyDoc();
+      throw err;
     }
+    // Corrupt/partial JSON also fails loud (never cached as empty) for the same reason.
+    const parsed = JSON.parse(raw) as Partial<MailboxDoc>;
+    this.doc = {
+      ...emptyDoc(),
+      ...parsed,
+      settings: { ...DEFAULT_SETTINGS, ...parsed.settings },
+    };
     return this.doc;
   }
 
