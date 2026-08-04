@@ -96,7 +96,7 @@ export const GUEST_NAME_MAX_LENGTH = 60;
 export function sanitizeGuestName(input: string): string | null {
   const cleaned = input
     // eslint-disable-next-line no-control-regex -- deliberately strip raw control chars from user input
-    .replace(/[\u0000-\u001F\u007F]/g, " ")
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, GUEST_NAME_MAX_LENGTH)

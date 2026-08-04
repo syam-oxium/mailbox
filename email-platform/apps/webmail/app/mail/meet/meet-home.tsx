@@ -17,16 +17,7 @@ import {
   Label,
   cn,
 } from '@email-platform/ui';
-import {
-  CalendarDays,
-  Check,
-  Copy,
-  Keyboard,
-  Link2,
-  Loader2,
-  Plus,
-  Video,
-} from 'lucide-react';
+import { CalendarDays, Check, Copy, Keyboard, Link2, Loader2, Plus, Video } from 'lucide-react';
 import { createMeeting, resolveMeeting, scheduleMeeting, type MeetingView } from './actions';
 
 export interface MeetHomeProps {
@@ -58,7 +49,14 @@ function CopyButton({ text, label }: { text: string; label: string }) {
     }
   }, [text]);
   return (
-    <Button type="button" variant="outline" size="sm" aria-label={label} onClick={() => void onCopy()} className="gap-1.5">
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      aria-label={label}
+      onClick={() => void onCopy()}
+      className="gap-1.5"
+    >
       {copied ? (
         <Check className="size-4 text-emerald-600" aria-hidden="true" />
       ) : (
@@ -270,7 +268,10 @@ function MeetingRow({ meeting }: { meeting: MeetingView }) {
           {meeting.scheduledFor ? formatWhen(meeting.scheduledFor) : meeting.code}
         </p>
       </div>
-      <CopyButton text={meeting.shareUrl} label={`Copy link for ${meeting.title ?? meeting.code}`} />
+      <CopyButton
+        text={meeting.shareUrl}
+        label={`Copy link for ${meeting.title ?? meeting.code}`}
+      />
       <Button type="button" size="sm" onClick={() => router.push(meeting.path)}>
         Join
       </Button>

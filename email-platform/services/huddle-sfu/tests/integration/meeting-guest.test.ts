@@ -63,10 +63,7 @@ function ticketFor(
   return signTicket(buildClaims(email, conversationId, Date.now(), 120_000, extras), SECRET);
 }
 
-async function connectAndJoin(
-  gateway: HuddleGatewayType,
-  token: string,
-): Promise<FakeSocket> {
+async function connectAndJoin(gateway: HuddleGatewayType, token: string): Promise<FakeSocket> {
   const ws = new FakeSocket();
   const req = {
     url: `/huddle/ws?token=${token}`,
@@ -117,9 +114,11 @@ describe('gateway — standalone meeting huddles with guests', () => {
     // The persisted huddle holds all three actives, kind channel (payload omitted kind → channel).
     const live = await repo.activeForConversation(conversationId);
     expect(live!.kind).toBe('channel');
-    expect(activeParticipants(live!).map((p) => p.email).sort()).toEqual(
-      [guestEmail, 'host@acme.com', 'late@acme.com'].sort(),
-    );
+    expect(
+      activeParticipants(live!)
+        .map((p) => p.email)
+        .sort(),
+    ).toEqual([guestEmail, 'host@acme.com', 'late@acme.com'].sort());
 
     // Everyone leaves: the huddle ends cleanly and the ChatBridge was NEVER touched — there is no
     // chat conversation behind a meeting.

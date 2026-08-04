@@ -131,7 +131,11 @@ export function MeetingRoom({ code, title, mode, myEmail }: MeetingRoomProps) {
             Rejoin
           </Button>
           {mode === 'member' && (
-            <Button type="button" variant="ghost" onClick={() => window.location.assign('/mail/meet')}>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => window.location.assign('/mail/meet')}
+            >
               Back to meetings
             </Button>
           )}
@@ -410,7 +414,9 @@ function MeetingStage({
               organisation.
             </p>
             <div className="mt-2 flex items-center gap-1.5 rounded-lg bg-accent/60 px-2 py-1.5">
-              <span className="min-w-0 flex-1 truncate text-xs">{shareUrl.replace(/^https?:\/\//, '')}</span>
+              <span className="min-w-0 flex-1 truncate text-xs">
+                {shareUrl.replace(/^https?:\/\//, '')}
+              </span>
               <button
                 type="button"
                 aria-label="Copy meeting link"

@@ -106,8 +106,9 @@ describe('guest ticket claims', () => {
   });
 
   it('rejects well-signed claims with malformed extras', () => {
-    expect(verifyClaims({ userEmail: 'a@x.com', conversationId: 'c', exp: NOW + 1, name: 7 }, NOW))
-      .toEqual({ ok: false, reason: 'malformed' });
+    expect(
+      verifyClaims({ userEmail: 'a@x.com', conversationId: 'c', exp: NOW + 1, name: 7 }, NOW),
+    ).toEqual({ ok: false, reason: 'malformed' });
     expect(
       verifyClaims({ userEmail: 'a@x.com', conversationId: 'c', exp: NOW + 1, guest: 'yes' }, NOW),
     ).toEqual({ ok: false, reason: 'malformed' });
@@ -122,7 +123,11 @@ describe('peerJoinedEvent guest extras', () => {
       name: 'Priya',
       guest: true,
     });
-    expect(guest.payload).toEqual({ userEmail: 'guest-abc@guest.meet', name: 'Priya', guest: true });
+    expect(guest.payload).toEqual({
+      userEmail: 'guest-abc@guest.meet',
+      name: 'Priya',
+      guest: true,
+    });
     const member = peerJoinedEvent(meta, 'huddle-1', 'a@acme.com');
     expect(member.payload).toEqual({ userEmail: 'a@acme.com' });
   });
