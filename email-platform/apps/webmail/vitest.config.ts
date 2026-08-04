@@ -8,6 +8,8 @@ export default defineConfig({
   resolve: {
     alias: {
       '@app': fileURLToPath(new URL('.', import.meta.url)),
+      // Next aliases the `server-only` marker itself; vitest needs a stub to resolve it.
+      'server-only': fileURLToPath(new URL('./test/stubs/server-only.ts', import.meta.url)),
     },
   },
   test: {

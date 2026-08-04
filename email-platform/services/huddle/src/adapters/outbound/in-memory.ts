@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { isActive, normalizeHuddle, type Huddle } from '../../domain/huddle';
+import { normalizeMeeting, type Meeting } from '../../domain/meeting';
 import type { HuddleSignalEnvelope } from '../../domain/signal';
 import type {
   ChatBridge,
@@ -7,6 +8,7 @@ import type {
   HuddleRealtime,
   HuddleRepo,
   IdGenerator,
+  MeetingRepo,
 } from '../../ports/outbound/repositories';
 
 export class SystemClock implements Clock {
@@ -82,6 +84,24 @@ export class InProcessHuddleRealtime implements HuddleRealtime {
     return () => {
       this.emitter.off(InProcessHuddleRealtime.EVENT, listener);
     };
+  }
+}
+
+/** In-memory MeetingRepo for tests and the demo (no-store-dir) webmail wiring. Keyed by code. */
+export class InMemoryMeetingRepo implements MeetingRepo {
+  private meetings = new Map<string, Meeting>();
+
+  async save(meeting: Meeting): Promise<void> {
+    const normalized = normalizeMeeting(meeting);
+    this.meetings.set(normalized.code, normalized);
+  }
+
+  async getByCode(code: string): Promise<Meeting | null> {
+    return this.meetings.get(code.trim().toLowerCase()) ?? null;
+  }
+
+  async list(): Promise<Meeting[]> {
+    return [...this.meetings.values()];
   }
 }
 

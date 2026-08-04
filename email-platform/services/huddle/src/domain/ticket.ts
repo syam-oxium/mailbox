@@ -16,6 +16,16 @@ export interface HuddleTicketClaims {
   conversationId: string;
   /** Absolute expiry, epoch ms. */
   exp: number;
+  /**
+   * Display name for identities the directory cannot resolve — set (server-side, sanitized) when a
+   * meeting GUEST joins with a synthetic `@guest.meet` address. Absent for org members.
+   */
+  name?: string;
+  /**
+   * True for an outside (unverified) meeting guest. Only webmail's guest-ticket surface mints this,
+   * and ONLY for `meeting:` conversations — a guest ticket for a chat conversation is never signed.
+   */
+  guest?: boolean;
 }
 
 /** Why a ticket was rejected — surfaced to the gateway so it can pick the right close code. */
@@ -40,7 +50,7 @@ export function verifyClaims(claims: unknown, nowMs: number): VerifyClaimsResult
   if (claims == null || typeof claims !== 'object') {
     return { ok: false, reason: 'malformed' };
   }
-  const { userEmail, conversationId, exp } = claims as Record<string, unknown>;
+  const { userEmail, conversationId, exp, name, guest } = claims as Record<string, unknown>;
   if (
     !isNonEmptyString(userEmail) ||
     !isNonEmptyString(conversationId) ||
@@ -49,12 +59,22 @@ export function verifyClaims(claims: unknown, nowMs: number): VerifyClaimsResult
   ) {
     return { ok: false, reason: 'malformed' };
   }
+  // The guest extras are OPTIONAL but strictly typed when present — a well-signed ticket carrying a
+  // malformed extra is rejected rather than half-honored.
+  if (name !== undefined && !isNonEmptyString(name)) return { ok: false, reason: 'malformed' };
+  if (guest !== undefined && typeof guest !== 'boolean') return { ok: false, reason: 'malformed' };
   if (exp <= nowMs) {
     return { ok: false, reason: 'expired' };
   }
   return {
     ok: true,
-    claims: { userEmail: normalizeEmail(userEmail), conversationId, exp },
+    claims: {
+      userEmail: normalizeEmail(userEmail),
+      conversationId,
+      exp,
+      ...(name !== undefined ? { name: name.trim() } : {}),
+      ...(guest !== undefined ? { guest } : {}),
+    },
   };
 }
 
@@ -67,10 +87,13 @@ export function buildClaims(
   conversationId: string,
   issuedAtMs: number,
   ttlMs: number,
+  extras?: { name?: string; guest?: boolean },
 ): HuddleTicketClaims {
   return {
     userEmail: normalizeEmail(userEmail),
     conversationId,
     exp: issuedAtMs + ttlMs,
+    ...(extras?.name !== undefined ? { name: extras.name.trim() } : {}),
+    ...(extras?.guest !== undefined ? { guest: extras.guest } : {}),
   };
 }

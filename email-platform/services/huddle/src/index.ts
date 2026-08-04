@@ -1,4 +1,5 @@
 export * from './domain/huddle';
+export * from './domain/meeting';
 export * from './domain/signal';
 export * from './domain/ticket';
 export { HuddleService, type HuddleDeps } from './application/huddle-service';
@@ -9,16 +10,19 @@ export type {
   Authz,
   Clock,
   IdGenerator,
+  MeetingRepo,
 } from './ports/outbound/repositories';
 export {
   SystemClock,
   SequentialIds,
   InMemoryHuddleRepo,
+  InMemoryMeetingRepo,
   InProcessHuddleRealtime,
   InMemoryChatBridge,
 } from './adapters/outbound/in-memory';
-export { FileHuddleRepo } from './adapters/outbound/file-store';
+export { FileHuddleRepo, FileMeetingRepo } from './adapters/outbound/file-store';
 export { signTicket, verifyTicket } from './adapters/outbound/ticket-crypto';
+export { generateMeetingCode, generateGuestId } from './adapters/outbound/meeting-code';
 
 import { HuddleService, type HuddleDeps } from './application/huddle-service';
 import {

@@ -20,6 +20,7 @@ import {
   SequentialIds,
   SystemClock,
   errorEvent,
+  isMeetingConversationId,
   newProducerEvent,
   peerJoinedEvent,
   peerLeftEvent,
@@ -132,9 +133,20 @@ export class HuddleGateway {
       this.rejectUnauthorized(ws);
       return;
     }
+    // Defense in depth: a GUEST ticket is only ever minted for the standalone-meeting namespace by
+    // webmail's guest surface. Even a correctly-signed guest ticket must never open a chat
+    // conversation's huddle, so the namespace is re-checked here at the trust boundary.
+    if (verified.ticket.guest && !isMeetingConversationId(verified.ticket.conversationId)) {
+      console.warn('[huddle-sfu] WS rejected: guest ticket outside meeting: namespace (4401)');
+      this.rejectUnauthorized(ws);
+      return;
+    }
     console.log(`[huddle-sfu] WS connected: ${verified.ticket.userEmail}`);
     const conn: RoomConn = {
       userEmail: verified.ticket.userEmail,
+      // Guest extras ride the verified ticket → welcome roster (meeting guests only).
+      ...(verified.ticket.name !== undefined ? { name: verified.ticket.name } : {}),
+      ...(verified.ticket.guest ? { guest: true } : {}),
       send: (data) => {
         if (ws.readyState === ws.OPEN) ws.send(data);
       },
@@ -287,10 +299,20 @@ export class HuddleGateway {
       welcomeEvent(
         this.meta(),
         huddleId,
-        result.peers.map((p) => ({ userEmail: p.userEmail })),
+        result.peers.map((p) => ({
+          userEmail: p.userEmail,
+          ...(p.name !== undefined ? { name: p.name } : {}),
+          ...(p.guest ? { guest: true } : {}),
+        })),
       ),
     );
-    this.broadcast(huddleId, peerJoinedEvent(this.meta(), huddleId, state.ticket.userEmail));
+    this.broadcast(
+      huddleId,
+      peerJoinedEvent(this.meta(), huddleId, state.ticket.userEmail, {
+        ...(state.ticket.name !== undefined ? { name: state.ticket.name } : {}),
+        ...(state.ticket.guest ? { guest: true } : {}),
+      }),
+    );
   }
 
   /** Build the `newProducer` fan-out envelope for a room producer. */

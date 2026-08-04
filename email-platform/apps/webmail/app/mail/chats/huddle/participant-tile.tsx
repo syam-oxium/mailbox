@@ -36,7 +36,10 @@ export function ParticipantTile({
   stream = null,
   fill = false,
 }: ParticipantTileProps) {
-  const name = displayName(participant.email);
+  // Meeting guests carry their entered name on the wire (their synthetic @guest.meet address is
+  // meaningless to the directory); members derive from their email as before.
+  const name = participant.name ?? displayName(participant.email);
+  const avatarSeed = participant.name ?? participant.email;
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const showVideo = participant.video && stream != null;
 
@@ -90,19 +93,15 @@ export function ParticipantTile({
             )}
           >
             <Avatar className="size-16">
-              <AvatarFallback
-                className={cn('text-lg font-semibold', avatarClass(participant.email))}
-              >
-                {initials(participant.email)}
+              <AvatarFallback className={cn('text-lg font-semibold', avatarClass(avatarSeed))}>
+                {initials(avatarSeed)}
               </AvatarFallback>
             </Avatar>
           </div>
         ) : (
           <Avatar className={cn('size-10 ring-2 ring-transparent transition-colors', ring)}>
-            <AvatarFallback
-              className={cn('text-[11px] font-semibold', avatarClass(participant.email))}
-            >
-              {initials(participant.email)}
+            <AvatarFallback className={cn('text-[11px] font-semibold', avatarClass(avatarSeed))}>
+              {initials(avatarSeed)}
             </AvatarFallback>
           </Avatar>
         )}
@@ -131,8 +130,16 @@ export function ParticipantTile({
           </span>
         )}
       </span>
-      <span className="max-w-full truncate text-[11px] text-muted-foreground">
-        {participant.isSelf ? 'You' : name.split(' ')[0]}
+      <span className="flex max-w-full items-center gap-1 text-[11px] text-muted-foreground">
+        <span className="truncate">{participant.isSelf ? 'You' : name.split(' ')[0]}</span>
+        {participant.guest && (
+          <span
+            className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-px text-[9px] font-medium text-amber-600"
+            title="Joined from a shared link — not a verified member"
+          >
+            Unverified
+          </span>
+        )}
       </span>
     </div>
   );

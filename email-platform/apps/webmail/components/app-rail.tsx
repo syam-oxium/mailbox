@@ -13,6 +13,7 @@ import {
   FileSignature,
   Settings,
   LifeBuoy,
+  Video,
 } from 'lucide-react';
 import { isSystemFolder } from '@app/lib/system-folders';
 
@@ -38,6 +39,7 @@ const TOP: readonly RailModule[] = [
   { href: '/mail/calendar', label: 'Calendar', icon: CalendarDays },
   { href: '/mail/contacts', label: 'Contacts', icon: Contact },
   { href: '/mail/chats', label: 'Chats', icon: MessageSquare },
+  { href: '/mail/meet', label: 'Meet', icon: Video },
   { href: '/mail/tasks', label: 'Tasks', icon: ListTodo },
   { href: '/mail/documents', label: 'Documents', icon: FileSignature },
 ] as const;

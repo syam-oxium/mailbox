@@ -1,7 +1,8 @@
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { isActive, normalizeHuddle, type Huddle } from '../../domain/huddle';
-import type { HuddleRepo } from '../../ports/outbound/repositories';
+import { normalizeMeeting, type Meeting } from '../../domain/meeting';
+import type { HuddleRepo, MeetingRepo } from '../../ports/outbound/repositories';
 
 /** Bumped when the on-disk shape gains a field a future backfill would need to reason about. */
 const HUDDLE_STORE_VERSION = 1;
@@ -127,5 +128,32 @@ export class FileHuddleRepo implements HuddleRepo {
       // Deterministic: newest-started wins if (unexpectedly) two are live at once.
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));
     return live[0] ?? null;
+  }
+}
+
+/**
+ * Durable MeetingRepo for standalone meetings: `<dir>/meetings.json` keyed by the join code, in the
+ * SAME store dir as `huddles.json`. Webmail is the sole writer (create/schedule); the gateway never
+ * opens this file — a signed ticket is the join authorization. Same atomic/mtime-aware store, so a
+ * lookup after a cross-process write (e.g. webmail cluster) sees fresh data without a restart.
+ */
+export class FileMeetingRepo implements MeetingRepo {
+  private readonly meetings: JsonKeyedStore<Meeting>;
+
+  constructor(dir: string) {
+    this.meetings = new JsonKeyedStore(join(dir, 'meetings.json'), (m) => m.code);
+  }
+
+  async save(meeting: Meeting): Promise<void> {
+    return this.meetings.put(normalizeMeeting(meeting));
+  }
+
+  async getByCode(code: string): Promise<Meeting | null> {
+    const raw = await this.meetings.byKey(code.trim().toLowerCase());
+    return raw ? normalizeMeeting(raw) : null;
+  }
+
+  async list(): Promise<Meeting[]> {
+    return (await this.meetings.values()).map(normalizeMeeting);
   }
 }

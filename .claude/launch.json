@@ -78,6 +78,34 @@
       "autoPort": true
     },
     {
+      "name": "webmail-meet",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "SEED_DEMO_DATA=true",
+        "NEXT_DIST_DIR=.next-meet",
+        "GOOGLE_MAIL_CLIENT_SECRET=fake-secret",
+        "GOOGLE_MAIL_CLIENT_ID=fake-client-id.apps.googleusercontent.com",
+        "IDENTITY_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/d4a5ae0e-d5db-445f-bb84-64f430d219da/scratchpad/preview-appdata",
+        "MAILBOX_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/d4a5ae0e-d5db-445f-bb84-64f430d219da/scratchpad/preview-appdata/mailboxes",
+        "DOMAIN_STORE_PATH=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/d4a5ae0e-d5db-445f-bb84-64f430d219da/scratchpad/preview-appdata/domains.json",
+        "ATTACHMENT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/d4a5ae0e-d5db-445f-bb84-64f430d219da/scratchpad/preview-appdata/attachments",
+        "CHAT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/d4a5ae0e-d5db-445f-bb84-64f430d219da/scratchpad/preview-appdata/chat",
+        "CHAT_ATTACHMENT_TOKEN_SECRET=devpreviewsecret0123456789abcdef",
+        "HUDDLE_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/d4a5ae0e-d5db-445f-bb84-64f430d219da/scratchpad/preview-appdata/huddle",
+        "HUDDLE_TICKET_SECRET=meetdevticketsecret0123456789ab",
+        "HUDDLE_WS_URL=ws://127.0.0.1:4141/huddle/ws",
+        "pnpm",
+        "--dir",
+        "email-platform/apps/webmail",
+        "exec",
+        "next",
+        "dev",
+        "-p",
+        "3040"
+      ],
+      "port": 3040
+    },
+    {
       "name": "admin",
       "runtimeExecutable": "pnpm",
       "runtimeArgs": [

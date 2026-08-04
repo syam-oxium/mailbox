@@ -62,9 +62,16 @@ export interface HuddleSignalEnvelope<T = unknown> {
 
 // ── Payload shapes ─────────────────────────────────────────────────────────────────────────────
 
-/** A minimal roster entry sent in `welcome`/`peer.joined` — identity only, no media state. */
+/**
+ * A minimal roster entry sent in `welcome`/`peer.joined` — identity only, no media state. The two
+ * optional extras exist for meeting GUESTS (standalone `meeting:` huddles): `name` carries the
+ * guest-entered display name (the directory cannot resolve a synthetic `@guest.meet` address) and
+ * `guest: true` flags the peer as unverified so tiles/rosters can badge it. Absent for org members.
+ */
 export interface HuddlePeer {
   userEmail: string;
+  name?: string;
+  guest?: boolean;
 }
 
 export interface WelcomePayload {
@@ -73,6 +80,10 @@ export interface WelcomePayload {
 }
 export interface PeerJoinedPayload {
   userEmail: string;
+  /** Guest display name (meetings only) — see {@link HuddlePeer}. */
+  name?: string;
+  /** True for an unverified meeting guest — see {@link HuddlePeer}. */
+  guest?: boolean;
 }
 export interface PeerLeftPayload {
   userEmail: string;
@@ -243,8 +254,13 @@ export function peerJoinedEvent(
   meta: SignalMeta,
   huddleId: string,
   userEmail: string,
+  extras?: { name?: string; guest?: boolean },
 ): HuddleSignalEnvelope<PeerJoinedPayload> {
-  return envelope('peer.joined', meta, huddleId, { userEmail });
+  return envelope('peer.joined', meta, huddleId, {
+    userEmail,
+    ...(extras?.name !== undefined ? { name: extras.name } : {}),
+    ...(extras?.guest ? { guest: true } : {}),
+  });
 }
 
 export function peerLeftEvent(

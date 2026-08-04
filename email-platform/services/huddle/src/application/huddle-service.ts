@@ -12,6 +12,7 @@ import {
   type HuddleKind,
   type HuddleParticipant,
 } from '../domain/huddle';
+import { isMeetingConversationId } from '../domain/meeting';
 import {
   huddleLifecycleEvent,
   peerJoinedEvent,
@@ -111,10 +112,12 @@ export class HuddleService {
       return joined;
     }
     // No live huddle here — create one, post the thread root, and seed the starter as participant.
-    const threadRootMessageId = await this.deps.chat.postSystemMessage(
-      conversationId,
-      HUDDLE_STARTED_BODY,
-    );
+    // Standalone meetings (`meeting:` namespace) have NO chat conversation, so the ChatBridge side
+    // effect is skipped entirely — no thread root exists and the create never depends on webmail's
+    // bridge route being up.
+    const threadRootMessageId = isMeetingConversationId(conversationId)
+      ? undefined
+      : await this.deps.chat.postSystemMessage(conversationId, HUDDLE_STARTED_BODY);
     const created: Huddle = {
       id: this.deps.ids.next('huddle'),
       conversationId,
@@ -122,7 +125,7 @@ export class HuddleService {
       startedBy: me,
       startedAt: now,
       participants: [seedParticipant(me, now)],
-      threadRootMessageId,
+      ...(threadRootMessageId !== undefined ? { threadRootMessageId } : {}),
     };
     await this.deps.repo.save(created);
     this.deps.realtime.publish(peerJoinedEvent(this.signalMeta(), created.id, me));
@@ -144,7 +147,7 @@ export class HuddleService {
     if (endsNow) next = { ...next, endedAt: now };
     await this.deps.repo.save(next);
     this.deps.realtime.publish(peerLeftEvent(this.signalMeta(), next.id, me));
-    if (endsNow) {
+    if (endsNow && !isMeetingConversationId(huddle.conversationId)) {
       const durationMs = new Date(now).getTime() - new Date(huddle.startedAt).getTime();
       await this.deps.chat.postSystemMessage(huddle.conversationId, endedBody(durationMs));
     }

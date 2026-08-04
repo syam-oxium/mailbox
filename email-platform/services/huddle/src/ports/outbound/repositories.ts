@@ -1,4 +1,5 @@
 import type { Huddle } from '../../domain/huddle';
+import type { Meeting } from '../../domain/meeting';
 import type { HuddleSignalEnvelope } from '../../domain/signal';
 
 export interface Clock {
@@ -18,6 +19,17 @@ export interface HuddleRepo {
   save(h: Huddle): Promise<void>;
   get(id: string): Promise<Huddle | null>;
   activeForConversation(conversationId: string): Promise<Huddle | null>;
+}
+
+/**
+ * Persistence for standalone meetings (Meet-style rooms independent of chat). Keyed by the human
+ * join `code` — the shareable-link credential. `list` returns everything (the store is small and the
+ * caller filters/sorts); webmail is the sole writer, the gateway never touches meetings.
+ */
+export interface MeetingRepo {
+  save(meeting: Meeting): Promise<void>;
+  getByCode(code: string): Promise<Meeting | null>;
+  list(): Promise<Meeting[]>;
 }
 
 /**

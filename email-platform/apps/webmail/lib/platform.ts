@@ -77,7 +77,10 @@ import {
   createHuddle,
   HuddleService,
   FileHuddleRepo,
+  FileMeetingRepo,
+  InMemoryMeetingRepo,
   type HuddleRepo,
+  type MeetingRepo,
 } from '@email-platform/huddle';
 import {
   createDocuments,
@@ -139,6 +142,7 @@ interface Shared {
   work: WorkService;
   chat: ChatService;
   huddle: HuddleService;
+  meetings: MeetingRepo;
   documents: DocumentsService;
   authoring: AuthoringService;
   estamping: EStampingService;
@@ -431,6 +435,11 @@ function buildShared(): Shared {
     ? new FileHuddleRepo(huddleStoreDir)
     : undefined;
   const hdl = createHuddle(huddleRepo ? { repo: huddleRepo } : {});
+  // Standalone meetings (Meet-style rooms). Webmail is the SOLE writer of meetings.json; it lives in
+  // the same huddle store dir so the one volume carries both files. In-memory in demo/local.
+  const meetings: MeetingRepo = huddleStoreDir
+    ? new FileMeetingRepo(huddleStoreDir)
+    : new InMemoryMeetingRepo();
   // Documents (doc control + e-sign, docs/adr/doc-signing-control-plan.md). Explicit
   // DOCUMENTS_STORE_DIR wins; otherwise co-locate with the shared identity data dir
   // (<IDENTITY_STORE_DIR>/documents). With neither set (demo/local) fall back to in-memory stores.
@@ -509,6 +518,7 @@ function buildShared(): Shared {
     work: wrk.service,
     chat: cht.service,
     huddle: hdl.service,
+    meetings,
     documents: docs.service,
     authoring: authoring.service,
     estamping: est.service,
@@ -579,6 +589,7 @@ interface Platform {
   work: WorkService;
   chat: ChatService;
   huddle: HuddleService;
+  meetings: MeetingRepo;
   documents: DocumentsService;
   authoring: AuthoringService;
   estamping: EStampingService;
@@ -607,6 +618,7 @@ export const platform: Platform = {
   work: shared.work,
   chat: shared.chat,
   huddle: shared.huddle,
+  meetings: shared.meetings,
   documents: shared.documents,
   authoring: shared.authoring,
   estamping: shared.estamping,

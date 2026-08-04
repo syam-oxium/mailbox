@@ -12,6 +12,10 @@ import { verifyTicket, type HuddleTicketClaims } from '@email-platform/huddle';
 export interface VerifiedTicket {
   userEmail: string;
   conversationId: string;
+  /** Guest display name (standalone-meeting guests only). */
+  name?: string;
+  /** True when the ticket was minted for an unverified meeting guest. */
+  guest?: boolean;
 }
 
 export type TicketVerifyResult = { ok: true; ticket: VerifiedTicket } | { ok: false };
@@ -33,6 +37,11 @@ export function verifyGatewayTicket(
   const claims: HuddleTicketClaims = result.claims;
   return {
     ok: true,
-    ticket: { userEmail: claims.userEmail, conversationId: claims.conversationId },
+    ticket: {
+      userEmail: claims.userEmail,
+      conversationId: claims.conversationId,
+      ...(claims.name !== undefined ? { name: claims.name } : {}),
+      ...(claims.guest !== undefined ? { guest: claims.guest } : {}),
+    },
   };
 }

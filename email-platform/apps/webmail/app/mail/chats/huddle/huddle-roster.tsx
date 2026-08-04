@@ -18,7 +18,9 @@ export function HuddleRoster({ participants, speakingEmails, className }: Huddle
   return (
     <ul className={cn('space-y-0.5', className)}>
       {participants.map((p) => {
-        const name = displayName(p.email);
+        // Meeting guests carry their entered name (their synthetic address is meaningless).
+        const name = p.name ?? displayName(p.email);
+        const seed = p.name ?? p.email;
         const speaking = speakingEmails.has(p.email) && !p.muted;
         return (
           <li key={p.email} className="flex items-center gap-2.5 rounded-lg px-1.5 py-1">
@@ -28,13 +30,21 @@ export function HuddleRoster({ participants, speakingEmails, className }: Huddle
                 speaking && 'ring-emerald-500',
               )}
             >
-              <AvatarFallback className={cn('text-[10px] font-semibold', avatarClass(p.email))}>
-                {initials(p.email)}
+              <AvatarFallback className={cn('text-[10px] font-semibold', avatarClass(seed))}>
+                {initials(seed)}
               </AvatarFallback>
             </Avatar>
             <span className="min-w-0 flex-1 truncate text-sm">
               {p.isSelf ? `${name} (you)` : name}
             </span>
+            {p.guest && (
+              <span
+                className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-600"
+                title="Joined from a shared link — not a verified member"
+              >
+                Unverified
+              </span>
+            )}
             {p.muted ? (
               <MicOff className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             ) : (

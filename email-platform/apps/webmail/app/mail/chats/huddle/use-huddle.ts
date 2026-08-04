@@ -51,6 +51,13 @@ export type HuddleStatus = 'idle' | 'connecting' | 'connected' | 'failed' | 'lef
 /** One roster entry the dock renders a tile for (identity + last-known remote mute/video state). */
 export interface HuddleParticipantView {
   email: string;
+  /**
+   * Display name carried on the wire for identities the directory cannot resolve — meeting GUESTS
+   * with a synthetic `@guest.meet` address. Absent for org members (the UI derives their name).
+   */
+  name?: string;
+  /** True when this participant joined as an unverified outside guest (meetings only). */
+  guest?: boolean;
   /** True when this remote peer has muted their mic (from `peer.muted`); always false for self. */
   muted: boolean;
   /**
@@ -75,6 +82,10 @@ export interface UseHuddleArgs {
   myEmail: string;
   /** The signed ticket + `wsUrl`/`iceServers` from `mintHuddleTicket`; `null` keeps the hook idle. */
   ticket: HuddleTicket | null;
+  /** The local user's display name for their own tile — set for meeting GUESTS (synthetic email). */
+  myName?: string;
+  /** True when the local user joined as an unverified meeting guest. */
+  guest?: boolean;
 }
 
 export interface UseHuddleResult {
@@ -169,7 +180,7 @@ function isInitiator(myEmail: string, peerEmail: string): boolean {
  * first peer) negotiates a single P2P `RTCPeerConnection`. Everything is torn down on `leave()` and on
  * unmount. Kept side-effect-free at import time so the server render never touches a browser API.
  */
-export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
+export function useHuddle({ myEmail, ticket, myName, guest }: UseHuddleArgs): UseHuddleResult {
   const [status, setStatus] = useState<HuddleStatus>('idle');
   const [participants, setParticipants] = useState<HuddleParticipantView[]>([]);
   const [muted, setMuted] = useState(false);
@@ -231,6 +242,11 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
   useEffect(() => {
     myEmailRef.current = myEmail;
   }, [myEmail]);
+  // The local user's own name/guest extras for their self roster row (meeting guests only).
+  const selfExtrasRef = useRef<{ name?: string; guest?: boolean }>({ name: myName, guest });
+  useEffect(() => {
+    selfExtrasRef.current = { name: myName, guest };
+  }, [myName, guest]);
   // Mirror `videoAvailable` in a ref so the stable `toggleVideo` reads it without re-creating.
   const videoAvailableRef = useRef(videoAvailable);
   useEffect(() => {
@@ -865,7 +881,12 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
      * initial video is assumed ON (Slack default) until a `peer.video` broadcast says otherwise; self's
      * video reflects whether the camera actually came up. Records the single peer for stream keying.
      */
-    const upsertParticipant = (email: string, isSelf: boolean, remoteMuted = false): void => {
+    const upsertParticipant = (
+      email: string,
+      isSelf: boolean,
+      remoteMuted = false,
+      extras?: { name?: string; guest?: boolean },
+    ): void => {
       const key = email.trim().toLowerCase();
       // `peerEmailRef` names the SINGLE P2P peer for `ontrack` stream-keying — a DM-only concern. A
       // channel huddle has N peers and keys remote streams by the SFU producer's `userEmail` instead.
@@ -875,7 +896,15 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
         const video = isSelf ? videoAvailableRef.current : true;
         return [
           ...rows,
-          { email: key, isSelf, muted: isSelf ? false : remoteMuted, video, screensharing: false },
+          {
+            email: key,
+            isSelf,
+            muted: isSelf ? false : remoteMuted,
+            video,
+            screensharing: false,
+            ...(extras?.name !== undefined ? { name: extras.name } : {}),
+            ...(extras?.guest ? { guest: true } : {}),
+          },
         ];
       });
     };
@@ -897,9 +926,12 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
       switch (env.type) {
         case 'welcome': {
           const p = env.payload as WelcomePayload;
-          upsertParticipant(myEmailRef.current, true);
+          upsertParticipant(myEmailRef.current, true, false, selfExtrasRef.current);
           for (const peer of p.peers) {
-            upsertParticipant(peer.userEmail, false);
+            upsertParticipant(peer.userEmail, false, false, {
+              name: peer.name,
+              guest: peer.guest,
+            });
             // P2P only: the deterministic initiator offers. A channel peer publishes to the SFU instead
             // and consumes each `newProducer`, so there is no per-peer offer.
             if (!isChannel) void maybeOffer(peer.userEmail);
@@ -908,7 +940,7 @@ export function useHuddle({ myEmail, ticket }: UseHuddleArgs): UseHuddleResult {
         }
         case 'peer.joined': {
           const p = env.payload as PeerJoinedPayload;
-          upsertParticipant(p.userEmail, false);
+          upsertParticipant(p.userEmail, false, false, { name: p.name, guest: p.guest });
           if (!isChannel) void maybeOffer(p.userEmail);
           break;
         }

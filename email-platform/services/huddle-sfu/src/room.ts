@@ -13,6 +13,10 @@ export interface RoomConn {
   send(data: string): void;
   /** The verified email of the peer on this connection (from the ticket). */
   userEmail: string;
+  /** Guest display name from the ticket (standalone-meeting guests only) — for the welcome roster. */
+  name?: string;
+  /** True when this peer joined as an unverified meeting guest (from the ticket). */
+  guest?: boolean;
 }
 
 /** The DM room cap: a 1:1 P2P huddle is exactly two peers (M0, unchanged). */
