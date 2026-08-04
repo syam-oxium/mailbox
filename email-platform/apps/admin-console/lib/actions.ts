@@ -4,11 +4,17 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import type { Role } from '@email-platform/contracts';
 import type { OrganizationId, UserId } from '@email-platform/domain-core';
-import { DEFAULT_ORGANIZATION_ID, domainOrgId } from '@email-platform/identity-directory';
+import {
+  DEFAULT_ORGANIZATION_ID,
+  DEFAULT_WELCOME_SUBJECT,
+  DEFAULT_WELCOME_TEMPLATE,
+  domainOrgId,
+} from '@email-platform/identity-directory';
 import { randomToken } from '@email-platform/crypto';
 import { sanitizeEmailHtml } from '@email-platform/ui';
 import { platform } from './platform';
 import { getActor, setSessionCookie, clearSessionCookie } from './session';
+import { deliverWelcomeMail } from './welcome-mail';
 import type { ActionResult } from './action-types';
 
 /**
@@ -103,10 +109,19 @@ export async function createUser(_prev: ActionResult, formData: FormData): Promi
       ...(designation ? { designation } : {}),
     });
     await platform.credentials.setPassword(created.email, password);
+    // Per-organisation welcome email (best-effort — creation already succeeded). 'skipped' means
+    // the org disabled it or no inbound secret is configured; only a real failure is surfaced.
+    const welcome = await deliverWelcomeMail({
+      email: created.email,
+      displayName: created.displayName,
+      ...(designation ? { designation } : {}),
+    }).catch(() => 'failed' as const);
     revalidatePath('/users');
     return {
       ok: true,
-      message: `Mailbox created for ${created.email}. Hand over the password below — the user must change it on first login.`,
+      message:
+        `Mailbox created for ${created.email}. Hand over the password below — the user must change it on first login.` +
+        (welcome === 'failed' ? ' (The welcome email could not be delivered.)' : ''),
       password,
     };
   } catch (e) {
@@ -333,6 +348,52 @@ export async function updateOrg(_prev: ActionResult, formData: FormData): Promis
     return { ok: true, message: 'Organisation details saved.' };
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : 'Could not save organisation' };
+  }
+}
+
+/** Loose HTML/text normalization for "did the admin actually change the default?" comparisons. */
+function normalizeForDefaultCompare(value: string): string {
+  return value
+    .replace(/<br\s*\/?>/gi, '<br>')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Save one organisation's welcome-email settings (enabled toggle + subject + body) through the
+ * dedicated service write path — it must work on an UNNAMED organisation (the fresh-install
+ * default), so no other profile field rides along or is required. The body is sanitised with the
+ * shared email sanitiser; plain-text {{variables}} survive sanitisation. Values that still equal
+ * the platform defaults are stored as '' (the "use the default" sentinel), so organisations that
+ * never customised keep following future improvements to the defaults.
+ */
+export async function updateWelcomeEmail(
+  _prev: ActionResult,
+  formData: FormData,
+): Promise<ActionResult> {
+  const actor = getActor();
+  if (!actor) return { ok: false, message: 'Not authenticated' };
+  try {
+    const orgId = String(formData.get('orgId') ?? '').trim();
+    if (orgId === '') {
+      return { ok: false, message: 'Missing organisation reference.' };
+    }
+    const subject = String(formData.get('welcomeSubject') ?? '').trim();
+    const template = sanitizeEmailHtml(String(formData.get('welcomeTemplate') ?? ''));
+    const isDefaultSubject = subject === DEFAULT_WELCOME_SUBJECT.trim();
+    const isDefaultTemplate =
+      normalizeForDefaultCompare(template) ===
+      normalizeForDefaultCompare(sanitizeEmailHtml(DEFAULT_WELCOME_TEMPLATE));
+    await platform.identity.service.updateWelcomeSettings(actor, orgId as OrganizationId, {
+      welcomeEnabled: formData.get('welcomeEnabled') === 'on',
+      welcomeSubject: isDefaultSubject ? '' : subject,
+      welcomeTemplate: isDefaultTemplate ? '' : template,
+    });
+    revalidatePath('/organisation');
+    revalidatePath(`/organisation/${orgId}`);
+    return { ok: true, message: 'Welcome email saved.' };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : 'Could not save welcome email' };
   }
 }
 

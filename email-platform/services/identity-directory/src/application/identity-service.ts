@@ -34,6 +34,7 @@ import {
   DEFAULT_ORGANIZATION_ID,
   defaultOrganization,
   normalizeWebsite,
+  withOrganizationDefaults,
   type Organization,
   type OrgDocument,
 } from '../domain/organization';
@@ -243,7 +244,9 @@ export class IdentityService {
    * order for the admin list and pickers.
    */
   async listOrganizations(): Promise<Organization[]> {
-    const stored = await this.deps.organizations.all();
+    // Normalize on read: records persisted before a field existed (e.g. welcome email) read back
+    // complete, mirroring what the legacy single-profile reader always did.
+    const stored = (await this.deps.organizations.all()).map(withOrganizationDefaults);
     const withDefault = stored.some((o) => o.id === DEFAULT_ORGANIZATION_ID)
       ? stored
       : [defaultOrganization(), ...stored];
@@ -257,7 +260,7 @@ export class IdentityService {
   /** Open read: one organisation by id. The default organisation always resolves (lazily). */
   async getOrganization(id: OrganizationId = DEFAULT_ORGANIZATION_ID): Promise<Organization> {
     const stored = await this.deps.organizations.get(id);
-    if (stored) return stored;
+    if (stored) return withOrganizationDefaults(stored);
     if (id === DEFAULT_ORGANIZATION_ID) return defaultOrganization();
     throw new NotFoundError('Organisation not found');
   }
@@ -272,7 +275,7 @@ export class IdentityService {
     const reg = await this.deps.domains.get(domain);
     const orgId = reg ? domainOrgId(reg) : DEFAULT_ORGANIZATION_ID;
     const stored = await this.deps.organizations.get(orgId);
-    return stored ?? this.getOrganization();
+    return stored ? withOrganizationDefaults(stored) : this.getOrganization();
   }
 
   /** Create an additional organisation alongside the default one (guarded: mail-policy managers). */
@@ -291,6 +294,9 @@ export class IdentityService {
       website: normalizeWebsite(input.website ?? ''),
       documents: [],
       signatureTemplate: '',
+      welcomeEnabled: true,
+      welcomeSubject: '',
+      welcomeTemplate: '',
       createdAt: this.deps.clock.now().toISOString(),
     };
     await this.deps.organizations.save(org);
@@ -354,7 +360,8 @@ export class IdentityService {
   /**
    * Update an organisation's name + website (guarded: mail-policy managers). Website is normalized.
    * The signature template is optional: when omitted the existing value is left untouched (read-
-   * modify-write), so a name/website edit never wipes the template and vice-versa.
+   * modify-write), so a name/website edit never wipes the template and vice-versa. Welcome-email
+   * settings have their own write path (updateWelcomeSettings) and are never touched here.
    */
   async updateOrganization(
     actor: Actor,
@@ -372,6 +379,34 @@ export class IdentityService {
       name: input.name.trim(),
       website: normalizeWebsite(input.website ?? ''),
       signatureTemplate: input.signatureTemplate ?? current.signatureTemplate,
+      // First save of the implicit default organisation stamps its creation time.
+      createdAt: current.createdAt || this.deps.clock.now().toISOString(),
+    };
+    await this.deps.organizations.save(updated);
+    return updated;
+  }
+
+  /**
+   * Update an organisation's welcome-email settings (guarded: mail-policy managers). A separate
+   * write path from updateOrganization ON PURPOSE: it must not require a name — the fresh-install
+   * default organisation is unnamed, and disabling or customising its welcome mail has to work
+   * before the org profile is filled in. Name, website, signature, and documents are untouched.
+   */
+  async updateWelcomeSettings(
+    actor: Actor,
+    orgId: OrganizationId,
+    input: { welcomeEnabled: boolean; welcomeSubject: string; welcomeTemplate: string },
+  ): Promise<Organization> {
+    assert(
+      can(actor.roles, 'admin.mail_policy.manage'),
+      () => new PermissionDeniedError('Not permitted'),
+    );
+    const current = await this.getOrganization(orgId);
+    const updated: Organization = {
+      ...current,
+      welcomeEnabled: input.welcomeEnabled,
+      welcomeSubject: input.welcomeSubject,
+      welcomeTemplate: input.welcomeTemplate,
       // First save of the implicit default organisation stamps its creation time.
       createdAt: current.createdAt || this.deps.clock.now().toISOString(),
     };

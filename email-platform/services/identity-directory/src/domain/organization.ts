@@ -27,6 +27,15 @@ export interface OrganizationProfile {
    * renderSignatureTemplate. Empty string ⇒ no org template configured.
    */
   signatureTemplate: string;
+  /** Send a welcome email to every newly created mailbox under this organisation's domains. */
+  welcomeEnabled: boolean;
+  /** Welcome email subject ({{variables}} allowed). Empty string ⇒ the platform default subject. */
+  welcomeSubject: string;
+  /**
+   * Welcome email body (raw HTML with {{name}}/{{email}}/… placeholders, same variable set as the
+   * signature template). Empty string ⇒ the platform default body.
+   */
+  welcomeTemplate: string;
 }
 
 /** Empty starting profile — merged over on read so legacy/partial files pick up new fields. */
@@ -35,7 +44,19 @@ export const DEFAULT_ORGANIZATION: OrganizationProfile = {
   website: '',
   documents: [],
   signatureTemplate: '',
+  welcomeEnabled: true,
+  welcomeSubject: '',
+  welcomeTemplate: '',
 };
+
+/**
+ * Merge a stored organisation over the profile defaults so records persisted BEFORE a field
+ * existed (e.g. the welcome-email fields) read back complete. Every service read path applies
+ * this — the keyed file store returns records verbatim, unlike the legacy single-profile reader.
+ */
+export function withOrganizationDefaults(org: Organization): Organization {
+  return { ...DEFAULT_ORGANIZATION, ...org };
+}
 
 /** A stored organisation: the profile fields plus its identity + creation metadata. */
 export interface Organization extends OrganizationProfile {

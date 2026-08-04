@@ -26,6 +26,7 @@ export * from './domain/user';
 export * from './domain/org-unit';
 export * from './domain/organization';
 export * from './domain/signature-template';
+export * from './domain/welcome-email';
 export * from './domain/domain-registration';
 export * from './domain/dns-records';
 export * from './domain/dns-provider';

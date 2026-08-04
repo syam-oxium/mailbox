@@ -1,10 +1,12 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@email-platform/ui';
-import { ArrowLeft, Building2, Files, PenLine, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, Building2, Files, MailPlus, PenLine, TriangleAlert } from 'lucide-react';
 import type { OrganizationId } from '@email-platform/domain-core';
 import {
   DEFAULT_ORGANIZATION_ID,
+  DEFAULT_WELCOME_SUBJECT,
+  DEFAULT_WELCOME_TEMPLATE,
   domainOrgId,
   SIGNATURE_TEMPLATE_VARIABLES,
 } from '@email-platform/identity-directory';
@@ -14,6 +16,7 @@ import { getActor } from '@app/lib/session';
 import { OrganisationForm } from '../organisation-form';
 import { OrgDocuments } from '../org-documents';
 import { SignatureTemplate } from '../signature-template';
+import { WelcomeEmailForm } from '../welcome-email-form';
 import { DeleteOrganisationForm } from '../delete-organisation-form';
 
 export const dynamic = 'force-dynamic';
@@ -78,6 +81,30 @@ export default async function OrganisationSettingsPage({ params }: { params: { i
               name={org.name}
               website={org.website}
               signatureTemplate={org.signatureTemplate}
+              variables={SIGNATURE_TEMPLATE_VARIABLES}
+            />
+          </CardContent>
+        </Card>
+
+        <Card className="shadow-card">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <MailPlus className="size-5 text-muted-foreground" aria-hidden="true" />
+              Welcome email
+            </CardTitle>
+            <CardDescription>
+              Sent automatically to every new user created under this organisation&rsquo;s domains.
+              Customise the subject and body with {'{{variables}}'}.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <WelcomeEmailForm
+              orgId={org.id}
+              welcomeEnabled={org.welcomeEnabled}
+              welcomeSubject={org.welcomeSubject}
+              welcomeTemplate={org.welcomeTemplate}
+              defaultSubject={DEFAULT_WELCOME_SUBJECT}
+              defaultTemplate={DEFAULT_WELCOME_TEMPLATE}
               variables={SIGNATURE_TEMPLATE_VARIABLES}
             />
           </CardContent>

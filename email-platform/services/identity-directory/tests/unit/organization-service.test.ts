@@ -36,8 +36,75 @@ describe('identity-directory / organization profile', () => {
       website: '',
       documents: [],
       signatureTemplate: '',
+      welcomeEnabled: true,
+      welcomeSubject: '',
+      welcomeTemplate: '',
       createdAt: '',
     });
+  });
+
+  it('welcome settings have their own write path and survive profile edits', async () => {
+    await dir.service.updateWelcomeSettings(superAdmin, DEFAULT_ORGANIZATION_ID, {
+      welcomeEnabled: false,
+      welcomeSubject: 'Hello {{name}}',
+      welcomeTemplate: '<p>Custom body</p>',
+    });
+    // A later details edit must NOT wipe the welcome settings…
+    const renamed = await dir.service.updateOrganization(superAdmin, DEFAULT_ORGANIZATION_ID, {
+      name: 'Acme Corp',
+      signatureTemplate: '<p>{{email}}</p>',
+    });
+    expect(renamed.welcomeEnabled).toBe(false);
+    expect(renamed.welcomeSubject).toBe('Hello {{name}}');
+    expect(renamed.welcomeTemplate).toBe('<p>Custom body</p>');
+    // …and a welcome save leaves the profile alone (name, signature, documents untouched).
+    const saved = await dir.service.updateWelcomeSettings(superAdmin, DEFAULT_ORGANIZATION_ID, {
+      welcomeEnabled: true,
+      welcomeSubject: '',
+      welcomeTemplate: '',
+    });
+    expect(saved.name).toBe('Acme Corp');
+    expect(saved.signatureTemplate).toBe('<p>{{email}}</p>');
+  });
+
+  it('welcome settings save on an UNNAMED organisation (fresh install, before any profile edit)', async () => {
+    const saved = await dir.service.updateWelcomeSettings(superAdmin, DEFAULT_ORGANIZATION_ID, {
+      welcomeEnabled: false,
+      welcomeSubject: '',
+      welcomeTemplate: '',
+    });
+    expect(saved.name).toBe('');
+    expect(saved.welcomeEnabled).toBe(false);
+    expect((await dir.service.getOrganization()).welcomeEnabled).toBe(false);
+  });
+
+  it('enforces least privilege on welcome settings', async () => {
+    await expect(
+      dir.service.updateWelcomeSettings(plainUser, DEFAULT_ORGANIZATION_ID, {
+        welcomeEnabled: false,
+        welcomeSubject: '',
+        welcomeTemplate: '',
+      }),
+    ).rejects.toBeInstanceOf(PermissionDeniedError);
+  });
+
+  it('organisations stored before the welcome fields existed read back with defaults', async () => {
+    // Simulate a record persisted by the previous release (no welcome fields on disk).
+    const legacyShaped = {
+      id: DEFAULT_ORGANIZATION_ID,
+      name: 'Acme',
+      website: '',
+      documents: [],
+      signatureTemplate: '',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    await dir.deps.organizations.save(legacyShaped as never);
+    const read = await dir.service.getOrganization();
+    expect(read.welcomeEnabled).toBe(true);
+    expect(read.welcomeSubject).toBe('');
+    expect(read.welcomeTemplate).toBe('');
+    expect((await dir.service.listOrganizations())[0]!.welcomeEnabled).toBe(true);
+    expect((await dir.service.organizationForDomain('anything.example')).welcomeEnabled).toBe(true);
   });
 
   it('persists a signatureTemplate without wiping name/website (read-modify-write)', async () => {

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const updateOrganization = vi.fn(async (..._a: unknown[]) => ({}));
 const createOrganization = vi.fn(async (..._a: unknown[]) => ({ id: 'org-new' }));
+const updateWelcomeSettings = vi.fn(async (..._a: unknown[]) => ({}));
 const deleteOrganization = vi.fn(async (..._a: unknown[]) => {});
 const assignDomainOrganization = vi.fn(async (..._a: unknown[]) => ({ domain: 'x.com' }));
 const startDomainVerificationSvc = vi.fn(async (..._a: unknown[]) => ({
@@ -29,6 +30,7 @@ vi.mock('@app/lib/platform', () => ({
       service: {
         updateOrganization: (...a: unknown[]) => updateOrganization(...a),
         createOrganization: (...a: unknown[]) => createOrganization(...a),
+        updateWelcomeSettings: (...a: unknown[]) => updateWelcomeSettings(...a),
         deleteOrganization: (...a: unknown[]) => deleteOrganization(...a),
         assignDomainOrganization: (...a: unknown[]) => assignDomainOrganization(...a),
         startDomainVerification: (...a: unknown[]) => startDomainVerificationSvc(...a),
@@ -45,6 +47,7 @@ import {
   deleteOrganisation,
   moveDomain,
   startDomainVerification,
+  updateWelcomeEmail,
   updateOrg,
   uploadOrgDocument,
   deleteOrgDocument,
@@ -61,6 +64,7 @@ describe('organisation actions', () => {
   beforeEach(() => {
     updateOrganization.mockClear();
     createOrganization.mockClear();
+    updateWelcomeSettings.mockClear();
     deleteOrganization.mockClear();
     assignDomainOrganization.mockClear();
     startDomainVerificationSvc.mockClear();
@@ -170,6 +174,85 @@ describe('organisation actions', () => {
       expect(result.ok).toBe(true);
       expect(result.message).toContain('TOK123');
       expect(result.message).toContain('already registered');
+    });
+  });
+
+  describe('updateWelcomeEmail', () => {
+    it('rejects a missing organisation reference', async () => {
+      const result = await updateWelcomeEmail(EMPTY_RESULT, form({ welcomeSubject: 'Hi' }));
+      expect(result.ok).toBe(false);
+      expect(updateWelcomeSettings).not.toHaveBeenCalled();
+    });
+
+    it('saves through the dedicated write path — no org name required (unnamed default org)', async () => {
+      const result = await updateWelcomeEmail(
+        EMPTY_RESULT,
+        form({
+          orgId: 'org-default',
+          welcomeEnabled: 'on',
+          welcomeSubject: 'Hello {{name}}',
+          welcomeTemplate: '<p>Custom</p>',
+        }),
+      );
+      expect(result.ok).toBe(true);
+      expect(updateWelcomeSettings).toHaveBeenCalledWith(actor, 'org-default', {
+        welcomeEnabled: true,
+        welcomeSubject: 'Hello {{name}}',
+        welcomeTemplate: '<p>Custom</p>',
+      });
+    });
+
+    it('an unchecked toggle disables the welcome mail', async () => {
+      await updateWelcomeEmail(
+        EMPTY_RESULT,
+        form({ orgId: 'org-default', welcomeSubject: 'x', welcomeTemplate: '<p>x</p>' }),
+      );
+      const [, , input] = updateWelcomeSettings.mock.calls[0] as [
+        unknown,
+        string,
+        { welcomeEnabled: boolean },
+      ];
+      expect(input.welcomeEnabled).toBe(false);
+    });
+
+    it('sanitises the body and preserves {{variables}}', async () => {
+      await updateWelcomeEmail(
+        EMPTY_RESULT,
+        form({
+          orgId: 'org-default',
+          welcomeEnabled: 'on',
+          welcomeSubject: 's',
+          welcomeTemplate: '<p>Hi {{name}}</p><script>alert(1)</script>',
+        }),
+      );
+      const [, , input] = updateWelcomeSettings.mock.calls[0] as [
+        unknown,
+        string,
+        { welcomeTemplate: string },
+      ];
+      expect(input.welcomeTemplate).not.toContain('<script>');
+      expect(input.welcomeTemplate).toContain('{{name}}');
+    });
+
+    it("values equal to the platform defaults store as '' so the org keeps following them", async () => {
+      const { DEFAULT_WELCOME_SUBJECT, DEFAULT_WELCOME_TEMPLATE } =
+        await import('@email-platform/identity-directory');
+      await updateWelcomeEmail(
+        EMPTY_RESULT,
+        form({
+          orgId: 'org-default',
+          welcomeEnabled: 'on',
+          welcomeSubject: DEFAULT_WELCOME_SUBJECT,
+          welcomeTemplate: DEFAULT_WELCOME_TEMPLATE,
+        }),
+      );
+      const [, , input] = updateWelcomeSettings.mock.calls[0] as [
+        unknown,
+        string,
+        { welcomeSubject: string; welcomeTemplate: string },
+      ];
+      expect(input.welcomeSubject).toBe('');
+      expect(input.welcomeTemplate).toBe('');
     });
   });
 
