@@ -23,7 +23,8 @@ export interface UseUnreadResult {
   mentions: CountMap;
   /**
    * Zero the active conversation's unread/mention counters locally and persist the read cursor via the
-   * injected `markRead` action. Idempotent — calling it when the conversation is already read is a no-op.
+   * injected `markRead` action. Idempotent — when nothing is tracked as unread for the conversation it
+   * does nothing at all (no server call), so callers may invoke it freely on mount/navigation.
    */
   markActiveRead: (conversationId: string) => void;
   /**
@@ -82,7 +83,11 @@ export interface UseUnreadOptions {
   activeId: string | null;
   /** Conversation lookup so the hook can read `muted` (muted convs still track, but suppress unread). */
   conversations: readonly ConversationVM[];
-  /** Persists the read cursor server-side. Injected so tests can supply a stub. */
+  /**
+   * Persists the read cursor server-side. Injected so tests can supply a stub. Read through a ref, so
+   * the callback identity never re-triggers consumers' effects — this action typically revalidates the
+   * route, and an identity-driven re-run would refresh → re-render → re-run in an endless loop.
+   */
   markRead: (conversationId: string) => Promise<{ ok: boolean }>;
 }
 
@@ -91,11 +96,12 @@ export interface UseUnreadOptions {
  * `unreadSummary`, then maintains counts incrementally from realtime `message.created` events:
  *
  *  - A message from me, in the ACTIVE conversation, or from a MUTED conversation never raises the
- *    unread badge (muted convs still track mentions silently via the mention map).
+ *    unread badge (muted convs still track mentions silently via the mention map). A message in the
+ *    active conversation still advances the read cursor via `markRead` (it is being read right now).
  *  - Otherwise `unread` is incremented; if the message mentions me / `@channel` / `@here`, `mentions`
  *    is incremented too.
  *  - When a conversation becomes active, its unread/mention counters are zeroed locally and the read
- *    cursor is persisted via `markRead`.
+ *    cursor is persisted via `markRead` — skipped entirely when nothing is tracked as unread.
  *
  * The active conversation is tracked through a ref so the long-lived event handler never needs to be
  * re-created. Returns immutable snapshots so consumers can rely on referential stability between
@@ -140,6 +146,21 @@ export function useUnread({
     mutedRef.current = mutedById;
   }, [mutedById]);
 
+  // `markRead` rides a ref so callers may pass any closure without destabilizing `markActiveRead` /
+  // `onInbound`: the action revalidates the route, so letting its identity into effect deps turns
+  // one call into an infinite mark-read → refresh → re-render → mark-read loop (the "Maximum update
+  // depth exceeded" on /mail/chats).
+  const markReadRef = useRef(markRead);
+  useEffect(() => {
+    markReadRef.current = markRead;
+  }, [markRead]);
+
+  // Latest committed counts, readable synchronously by markActiveRead's idempotence gate.
+  const countsRef = useRef({ unread: initial.unread, mentions: initial.mentions });
+  useEffect(() => {
+    countsRef.current = { unread, mentions };
+  }, [unread, mentions]);
+
   /** Zero a conversation's unread + mention counters locally (immutably drops the key when present). */
   const clearLocal = useCallback((conversationId: string) => {
     setUnread((prev) => {
@@ -156,10 +177,18 @@ export function useUnread({
 
   const markActiveRead = useCallback(
     (conversationId: string) => {
+      // Idempotence gate: persist the cursor only when something is actually tracked as unread. The
+      // server already marks the active conversation read while rendering the page, so the plain
+      // load/navigation path has nothing to do here — and because `markRead` revalidates the route,
+      // an unconditional call would schedule a fresh server render on every mount.
+      const had =
+        (countsRef.current.unread[conversationId] ?? 0) > 0 ||
+        (countsRef.current.mentions[conversationId] ?? 0) > 0;
+      if (!had) return;
       clearLocal(conversationId);
-      void markRead(conversationId);
+      void markReadRef.current(conversationId);
     },
-    [clearLocal, markRead],
+    [clearLocal],
   );
 
   /**
@@ -171,8 +200,13 @@ export function useUnread({
       const conversationId = message.conversationId;
       // My own message never raises a badge for me.
       if (message.senderEmail.toLowerCase() === me) return;
-      // The active conversation is being read right now — it stays at zero.
-      if (conversationId === activeIdRef.current) return;
+      // The active conversation is being read right now — it stays at zero. The message still moves
+      // the server-side cursor forward: without this, the cursor set at page load goes stale and the
+      // next server render resurrects an unread badge for messages the user already watched arrive.
+      if (conversationId === activeIdRef.current) {
+        void markReadRef.current(conversationId);
+        return;
+      }
       const muted = mutedRef.current.get(conversationId) ?? false;
       const mentionsMe = messageMentionsMe(message.mentions, me);
 

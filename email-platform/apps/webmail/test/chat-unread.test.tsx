@@ -243,6 +243,46 @@ describe('sidebar unread / mention badges', () => {
     expect(screen.queryByLabelText(/unread/)).toBeNull();
   });
 
+  it('advances the read cursor for an inbound message in the ACTIVE conversation', async () => {
+    renderChats();
+    expect(markReadAction).not.toHaveBeenCalled();
+    act(() => {
+      MockEventSource.last?.emit(
+        messageEnvelope({
+          id: 'm3b',
+          conversationId: 'channel:general', // active — being read right now
+          senderEmail: 'avery@acme.com',
+          body: 'read live',
+        }),
+      );
+    });
+    await waitFor(() => expect(markReadAction).toHaveBeenCalledWith('channel:general'));
+    expect(markReadAction).toHaveBeenCalledTimes(1);
+  });
+
+  // Regression: markReadAction revalidates the route, so calling it on an idle load re-renders the
+  // page, which used to re-run the mark-read effect (its `markRead` prop was a fresh closure every
+  // render) — an infinite action/refresh loop ("Maximum update depth exceeded" on /mail/chats).
+  it('does NOT call markReadAction on an idle load, even across prop-identity refreshes', async () => {
+    const { rerender } = renderChats();
+    // Simulate the RSC refreshes an idle page receives: same values, all-new object identities.
+    for (let i = 0; i < 2; i += 1) {
+      rerender(
+        <TooltipProvider>
+          <ChatsView
+            me={{ ...me }}
+            conversations={[channel('channel:general', 'general'), channel('channel:team', 'team')]}
+            activeId="channel:general"
+            messages={[]}
+            orgUsers={orgUsers.map((u) => ({ ...u }))}
+          />
+        </TooltipProvider>,
+      );
+    }
+    await act(async () => {});
+    expect(markReadAction).not.toHaveBeenCalled();
+  });
+
   it('clears the badge and calls markReadAction when the conversation becomes active', async () => {
     const { rerender } = renderChats();
     act(() => {
