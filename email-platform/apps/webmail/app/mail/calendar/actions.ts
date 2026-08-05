@@ -24,6 +24,8 @@ export async function createEvent(input: {
   allDay?: boolean;
   location?: string;
   description?: string;
+  /** A join URL attached to the event (e.g. a /meet/<code> meeting link). */
+  conferencing?: string;
   rrule?: string;
   attendees?: string[];
 }): Promise<{ ok: boolean; id?: string; message?: string }> {
@@ -38,6 +40,7 @@ export async function createEvent(input: {
       allDay: input.allDay,
       location: input.location,
       description: input.description,
+      conferencing: input.conferencing,
       rrule: input.rrule,
       attendees: input.attendees,
     });

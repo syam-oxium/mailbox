@@ -49,8 +49,13 @@ export interface MeetingView {
   shareUrl: string;
 }
 
-function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Something went wrong.';
+/**
+ * Log the real failure server-side and hand the client a FRIENDLY line. Raw error text (fs paths,
+ * EACCES, …) must never reach the browser — it leaks deployment internals and reads like a crash.
+ */
+function failureMessage(context: string, error: unknown, friendly: string): string {
+  console.error(`[meet] ${context}:`, error instanceof Error ? error.message : error);
+  return friendly;
 }
 
 /** The absolute guest-capable share link for a meeting code (works for members too). */
@@ -106,51 +111,9 @@ export async function createMeeting(input?: {
     revalidatePath(MEET_PATH);
     return { ok: true, meeting: toView(meeting) };
   } catch (error: unknown) {
-    return { ok: false, message: getErrorMessage(error) };
-  }
-}
-
-/**
- * Schedule a meeting: create the meeting AND a calendar event on the organizer's calendar carrying
- * the share link as the event's conferencing URL (attendees get the normal invite flow). The
- * meeting works even if the calendar write fails — the link is the source of truth.
- */
-export async function scheduleMeeting(input: {
-  title: string;
-  start: string;
-  end: string;
-  attendees?: string[];
-}): Promise<{ ok: boolean; meeting?: MeetingView; eventId?: string; message?: string }> {
-  const actor = getActor();
-  if (!actor) return { ok: false, message: 'Please sign in.' };
-  const title = input.title.trim();
-  if (!title) return { ok: false, message: 'Give the meeting a title.' };
-  const start = new Date(input.start);
-  const end = new Date(input.end);
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
-    return { ok: false, message: 'Pick a valid start and end time.' };
-  }
-  const created = await createMeeting({ title, scheduledFor: start.toISOString() });
-  if (!created.ok || !created.meeting) return created;
-  try {
-    const event = await platform.calendar.createEvent({
-      calendarId: platform.calendarId,
-      organizer: platform.owner,
-      summary: title,
-      start,
-      end,
-      conferencing: created.meeting.shareUrl,
-      description: `Join the meeting: ${created.meeting.shareUrl}`,
-      attendees: input.attendees,
-    });
-    revalidatePath('/mail/calendar');
-    return { ok: true, meeting: created.meeting, eventId: event.id };
-  } catch (error: unknown) {
-    // The meeting itself exists and is joinable; surface the calendar failure without undoing it.
     return {
-      ok: true,
-      meeting: created.meeting,
-      message: `Meeting created, but the calendar event failed: ${getErrorMessage(error)}`,
+      ok: false,
+      message: failureMessage('createMeeting', error, 'Could not create the meeting — try again.'),
     };
   }
 }
@@ -171,7 +134,10 @@ export async function resolveMeeting(
     if (!meeting) return { ok: false, message: 'No meeting found for that code.' };
     return { ok: true, meeting: toView(meeting) };
   } catch (error: unknown) {
-    return { ok: false, message: getErrorMessage(error) };
+    return {
+      ok: false,
+      message: failureMessage('resolveMeeting', error, 'Could not look up that meeting.'),
+    };
   }
 }
 

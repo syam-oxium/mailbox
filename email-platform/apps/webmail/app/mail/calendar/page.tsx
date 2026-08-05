@@ -1,10 +1,13 @@
+import { headers } from 'next/headers';
 import { platform, ensureSeeded } from '@app/lib/platform';
+import { externalOriginFromHeaders } from '@app/lib/request-origin';
+import { normalizeMeetingCode } from '@email-platform/huddle';
 import type {
   CalendarConnection,
   ExternalCalendarEvent,
   Occurrence,
 } from '@email-platform/calendar';
-import { CalendarView } from './calendar-view';
+import { CalendarView, type MeetPrefill } from './calendar-view';
 import type {
   CalendarConnectionVM,
   CalendarNoticeVM,
@@ -22,6 +25,25 @@ interface CalendarSearchParams {
   calendarConnected?: string;
   calendarError?: string;
   provider?: string;
+  /** A meeting code handed off by Meet's "Schedule on the calendar" — arms slot-click prefill. */
+  meet?: string;
+}
+
+/**
+ * Resolve the `?meet=<code>` hand-off from the Meet home into a slot-click prefill: the meeting
+ * must actually exist (a stale/garbage param is silently ignored) and the prefill carries the
+ * guest-capable share URL so the created event's conferencing link works for outside attendees.
+ */
+async function toMeetPrefill(sp?: CalendarSearchParams): Promise<MeetPrefill | null> {
+  const code = sp?.meet ? normalizeMeetingCode(sp.meet) : null;
+  if (!code) return null;
+  const meeting = await platform.meetings.getByCode(code);
+  if (!meeting) return null;
+  return {
+    code,
+    title: meeting.title,
+    url: `${externalOriginFromHeaders(headers())}/meet/${code}`,
+  };
 }
 
 const PROVIDER_LABEL: Record<string, string> = {
@@ -162,6 +184,7 @@ export default async function CalendarPage({
       connections={connections.map(toConnectionVM)}
       providers={providers}
       notice={toNotice(searchParams)}
+      meetPrefill={await toMeetPrefill(searchParams)}
     />
   );
 }

@@ -13,7 +13,7 @@ const TICKET_SECRET = 'test-meet-ticket-secret';
 
 // vi.mock factories are hoisted above module consts — vi.hoisted keeps these visible to them. The
 // meetings repo is a tiny inline in-memory MeetingRepo (same contract as InMemoryMeetingRepo).
-const { actor, meetings, createEventFn } = vi.hoisted(() => {
+const { actor, meetings } = vi.hoisted(() => {
   const store = new Map<string, { code: string; createdBy: string; createdAt: string }>();
   return {
     actor: vi.fn(),
@@ -28,7 +28,6 @@ const { actor, meetings, createEventFn } = vi.hoisted(() => {
         return [...store.values()];
       },
     },
-    createEventFn: vi.fn(),
   };
 });
 
@@ -48,24 +47,10 @@ vi.mock('@app/lib/platform', () => ({
   ensureSeeded: async () => undefined,
   platform: {
     meetings,
-    calendar: {
-      createEvent: (...args: unknown[]) => createEventFn(...args),
-    },
-    get calendarId() {
-      return 'cal:me@acme.com';
-    },
-    get owner() {
-      return 'me@acme.com';
-    },
   },
 }));
 
-import {
-  createMeeting,
-  resolveMeeting,
-  mintMeetingTicket,
-  scheduleMeeting,
-} from '@app/app/mail/meet/actions';
+import { createMeeting, resolveMeeting, mintMeetingTicket } from '@app/app/mail/meet/actions';
 import { POST as guestTicketPost } from '@app/app/api/meet/ticket/route';
 
 const MEMBER = 'me@acme.com';
@@ -86,7 +71,6 @@ function guestRequest(body: unknown): Request {
 
 beforeEach(() => {
   actor.mockReset();
-  createEventFn.mockReset();
   process.env.HUDDLE_TICKET_SECRET = TICKET_SECRET;
 });
 
@@ -143,23 +127,18 @@ describe('meet server actions', () => {
     expect((await mintMeetingTicket('abc-defg-hij')).ok).toBe(false);
   });
 
-  it('scheduleMeeting creates the calendar event carrying the share link as conferencing', async () => {
+  it('does not leak raw store errors to the client', async () => {
     actor.mockReturnValue(signedIn(MEMBER));
-    createEventFn.mockResolvedValue({ id: 'evt-1' });
-    const result = await scheduleMeeting({
-      title: 'Quarterly review',
-      start: '2026-09-01T09:00:00.000Z',
-      end: '2026-09-01T09:30:00.000Z',
-    });
-    expect(result.ok).toBe(true);
-    expect(result.eventId).toBe('evt-1');
-    expect(result.meeting?.scheduledFor).toBe('2026-09-01T09:00:00.000Z');
-    expect(createEventFn).toHaveBeenCalledWith(
-      expect.objectContaining({
-        summary: 'Quarterly review',
-        conferencing: result.meeting!.shareUrl,
-      }),
-    );
+    const failing = vi
+      .spyOn(meetings, 'save')
+      .mockRejectedValueOnce(
+        new Error("EACCES: permission denied, open '/data/huddle/meetings.json.tmp'"),
+      );
+    const result = await createMeeting();
+    expect(result.ok).toBe(false);
+    expect(result.message).not.toContain('EACCES');
+    expect(result.message).not.toContain('/data');
+    failing.mockRestore();
   });
 });
 

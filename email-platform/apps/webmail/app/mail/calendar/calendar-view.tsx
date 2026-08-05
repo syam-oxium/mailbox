@@ -2,7 +2,7 @@
 
 import { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { CalendarPlus } from 'lucide-react';
+import { CalendarPlus, Video, X } from 'lucide-react';
 import type {
   CalendarConnectionVM,
   CalendarNoticeVM,
@@ -23,6 +23,17 @@ import { createEvent, deleteEvent, sendInvite, updateEvent } from './actions';
 
 export type ViewMode = 'day' | 'week' | 'month';
 
+/**
+ * A meeting link handed off by Meet's "Schedule on the calendar" (`?meet=<code>`, validated
+ * server-side). While armed, clicking an empty slot creates the event WITH the meeting attached
+ * (title, join link in the description, conferencing URL) — the Meet-style scheduling flow.
+ */
+export interface MeetPrefill {
+  code: string;
+  title?: string;
+  url: string;
+}
+
 interface CalendarViewProps {
   /** `YYYY-MM-DD` local start (Sunday) of the visible week, from the server. */
   weekStartIso: string;
@@ -36,6 +47,8 @@ interface CalendarViewProps {
   providers: ProviderStatusVM[];
   /** Optional banner shown after returning from the connect flow. */
   notice?: CalendarNoticeVM | null;
+  /** Optional Meet hand-off: schedule this meeting by clicking a slot. */
+  meetPrefill?: MeetPrefill | null;
 }
 
 /** Default length of an event created by clicking an empty slot. */
@@ -65,6 +78,7 @@ export function CalendarView({
   connections,
   providers,
   notice,
+  meetPrefill,
 }: CalendarViewProps) {
   const router = useRouter();
   const [, startTransition] = useTransition();
@@ -109,16 +123,33 @@ export function CalendarView({
   const removeTimeZone = (zone: string) =>
     setTimeZones((zones) => (zones.length > 1 ? zones.filter((z) => z !== zone) : zones));
 
-  /** Empty-slot click → create a default event, select it, and refetch. */
+  // The Meet hand-off is one-shot: consumed by the first slot click (or dismissed). Local state so
+  // the banner disappears immediately; the URL param is cleared alongside so a refresh stays clean.
+  const [pendingMeet, setPendingMeet] = useState<MeetPrefill | null>(meetPrefill ?? null);
+
+  /** Drop the armed Meet prefill and clean `?meet=` off the URL (keeps the visible week). */
+  const clearMeetPrefill = () => {
+    setPendingMeet(null);
+    startTransition(() => router.replace(`/mail/calendar?week=${weekStartIso}`));
+  };
+
+  /** Empty-slot click → create an event there (a Meet hand-off attaches the meeting), select it. */
   const onCreateAt = (start: Date) => {
     const end = new Date(start.getTime() + DEFAULT_EVENT_MINUTES * 60 * 1000);
+    const meet = pendingMeet;
+    if (meet) setPendingMeet(null);
     startTransition(async () => {
       const result = await createEvent({
-        summary: 'New event',
+        summary: meet ? (meet.title ?? 'Meeting') : 'New event',
         start: start.toISOString(),
         end: end.toISOString(),
+        ...(meet ? { description: `Join the meeting: ${meet.url}`, conferencing: meet.url } : {}),
       });
       if (result.ok && result.id) setSelectedEventId(result.id);
+      if (meet) {
+        // Consume the hand-off: the meeting is scheduled; a second click makes plain events again.
+        router.replace(`/mail/calendar?week=${weekStartIso}`);
+      }
       router.refresh();
     });
   };
@@ -192,6 +223,26 @@ export function CalendarView({
       {/* CENTER: header + week grid (or a soft placeholder for Day/Month). */}
       <div className="relative flex min-w-0 flex-1 flex-col">
         {notice && <CalendarNotice notice={notice} />}
+        {pendingMeet && (
+          <div className="flex items-center gap-2.5 border-b border-border bg-primary/10 px-4 py-2 text-sm">
+            <Video className="size-4 shrink-0 text-primary" aria-hidden="true" />
+            <p className="min-w-0 flex-1 truncate">
+              Scheduling{' '}
+              <span className="font-medium">
+                {pendingMeet.title ?? `meeting ${pendingMeet.code}`}
+              </span>{' '}
+              — click a time slot to add it with the join link attached.
+            </p>
+            <button
+              type="button"
+              aria-label="Cancel scheduling this meeting"
+              onClick={clearMeetPrefill}
+              className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+            >
+              <X className="size-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
         <CalendarHeader
           title={weekTitle(weekStart)}
           view={view}

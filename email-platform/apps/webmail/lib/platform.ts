@@ -435,10 +435,16 @@ function buildShared(): Shared {
     ? new FileHuddleRepo(huddleStoreDir)
     : undefined;
   const hdl = createHuddle(huddleRepo ? { repo: huddleRepo } : {});
-  // Standalone meetings (Meet-style rooms). Webmail is the SOLE writer of meetings.json; it lives in
-  // the same huddle store dir so the one volume carries both files. In-memory in demo/local.
-  const meetings: MeetingRepo = huddleStoreDir
-    ? new FileMeetingRepo(huddleStoreDir)
+  // Standalone meetings (Meet-style rooms). Webmail is the SOLE writer AND reader of meetings.json,
+  // so the store lives in a WEBMAIL-OWNED dir (<identityDir>/meetings, like documents/authoring) —
+  // NOT in HUDDLE_STORE_DIR: that dir is created by the huddle-sfu container (root) on the shared
+  // volume, and the non-root webmail user cannot write there (proven live: EACCES on
+  // /data/huddle/meetings.json.tmp). The gateway never reads meetings — a signed ticket is the join
+  // authorization — so nothing else needs this path. In-memory in demo/local with no identity dir.
+  const meetingsStoreDir =
+    process.env.MEETINGS_STORE_DIR?.trim() || (identityDir ? `${identityDir}/meetings` : undefined);
+  const meetings: MeetingRepo = meetingsStoreDir
+    ? new FileMeetingRepo(meetingsStoreDir)
     : new InMemoryMeetingRepo();
   // Documents (doc control + e-sign, docs/adr/doc-signing-control-plan.md). Explicit
   // DOCUMENTS_STORE_DIR wins; otherwise co-locate with the shared identity data dir

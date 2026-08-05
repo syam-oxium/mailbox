@@ -14,11 +14,9 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   Input,
-  Label,
-  cn,
 } from '@email-platform/ui';
 import { CalendarDays, Check, Copy, Keyboard, Link2, Loader2, Plus, Video } from 'lucide-react';
-import { createMeeting, resolveMeeting, scheduleMeeting, type MeetingView } from './actions';
+import { createMeeting, resolveMeeting, type MeetingView } from './actions';
 
 export interface MeetHomeProps {
   /** The signed-in user's meetings (upcoming scheduled first, then recent links), server-loaded. */
@@ -74,9 +72,8 @@ function CopyButton({ text, label }: { text: string; label: string }) {
  */
 export function MeetHome({ meetings }: MeetHomeProps) {
   const router = useRouter();
-  const [busy, setBusy] = useState<'instant' | 'later' | null>(null);
+  const [busy, setBusy] = useState<'instant' | 'later' | 'schedule' | null>(null);
   const [linkMeeting, setLinkMeeting] = useState<MeetingView | null>(null);
-  const [scheduleOpen, setScheduleOpen] = useState(false);
   const [joinInput, setJoinInput] = useState('');
   const [joinBusy, setJoinBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -104,6 +101,20 @@ export function MeetHome({ meetings }: MeetHomeProps) {
     }
     setLinkMeeting(result.meeting);
   }, []);
+
+  // Meet-style scheduling: create the meeting link, then hand off to the REAL calendar — the
+  // `?meet=<code>` param arms slot-click prefill there (event created with the join link attached).
+  const scheduleOnCalendar = useCallback(async () => {
+    setBusy('schedule');
+    setError(null);
+    const result = await createMeeting();
+    setBusy(null);
+    if (!result.ok || !result.meeting) {
+      setError(result.message ?? 'Could not create the meeting.');
+      return;
+    }
+    router.push(`/mail/calendar?meet=${result.meeting.code}`);
+  }, [router]);
 
   const join = useCallback(async () => {
     const input = joinInput.trim();
@@ -157,7 +168,7 @@ export function MeetHome({ meetings }: MeetHomeProps) {
                 <Plus className="mr-2 size-4" aria-hidden="true" />
                 Start an instant meeting
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setScheduleOpen(true)}>
+              <DropdownMenuItem onSelect={() => void scheduleOnCalendar()}>
                 <CalendarDays className="mr-2 size-4" aria-hidden="true" />
                 Schedule on the calendar
               </DropdownMenuItem>
@@ -249,8 +260,6 @@ export function MeetHome({ meetings }: MeetHomeProps) {
           )}
         </DialogContent>
       </Dialog>
-
-      <ScheduleDialog open={scheduleOpen} onOpenChange={setScheduleOpen} />
     </div>
   );
 }
@@ -276,146 +285,5 @@ function MeetingRow({ meeting }: { meeting: MeetingView }) {
         Join
       </Button>
     </li>
-  );
-}
-
-/** Local datetime-input helpers for the schedule dialog defaults. */
-function toLocalInputValue(date: Date): string {
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function ScheduleDialog({
-  open,
-  onOpenChange,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const [title, setTitle] = useState('');
-  const [start, setStart] = useState('');
-  const [end, setEnd] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [created, setCreated] = useState<MeetingView | null>(null);
-
-  // Seed sensible defaults (next full hour, 30 minutes) each time the dialog opens.
-  const onOpen = useCallback(
-    (next: boolean) => {
-      if (next) {
-        const startAt = new Date();
-        startAt.setMinutes(0, 0, 0);
-        startAt.setHours(startAt.getHours() + 1);
-        const endAt = new Date(startAt.getTime() + 30 * 60 * 1000);
-        setTitle('');
-        setStart(toLocalInputValue(startAt));
-        setEnd(toLocalInputValue(endAt));
-        setError(null);
-        setCreated(null);
-      }
-      onOpenChange(next);
-    },
-    [onOpenChange],
-  );
-
-  const save = useCallback(async () => {
-    if (saving) return;
-    setSaving(true);
-    setError(null);
-    const result = await scheduleMeeting({
-      title,
-      start: start ? new Date(start).toISOString() : '',
-      end: end ? new Date(end).toISOString() : '',
-    });
-    setSaving(false);
-    if (!result.ok || !result.meeting) {
-      setError(result.message ?? 'Could not schedule the meeting.');
-      return;
-    }
-    setCreated(result.meeting);
-    if (result.message) setError(result.message); // partial success (calendar write failed)
-  }, [end, saving, start, title]);
-
-  return (
-    <Dialog open={open} onOpenChange={onOpen}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Schedule a meeting</DialogTitle>
-          <DialogDescription>
-            Creates the meeting link and adds an event to your calendar with the link attached.
-          </DialogDescription>
-        </DialogHeader>
-        {created ? (
-          <div className="space-y-3">
-            <p className="text-sm">
-              <span className="font-medium">{created.title ?? 'Meeting'}</span> is scheduled.
-            </p>
-            <div className="flex items-center gap-2 rounded-lg bg-accent/60 px-3 py-2">
-              <span className="min-w-0 flex-1 truncate text-sm">
-                {created.shareUrl.replace(/^https?:\/\//, '')}
-              </span>
-              <CopyButton text={created.shareUrl} label="Copy joining link" />
-            </div>
-            {error && <p className="text-xs text-muted-foreground">{error}</p>}
-            <Button type="button" className="w-full" onClick={() => onOpen(false)}>
-              Done
-            </Button>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="meet-title">Title</Label>
-              <Input
-                id="meet-title"
-                value={title}
-                autoFocus
-                placeholder="Design sync"
-                onChange={(e) => setTitle(e.target.value)}
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="meet-start">Starts</Label>
-                <Input
-                  id="meet-start"
-                  type="datetime-local"
-                  value={start}
-                  onChange={(e) => setStart(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="meet-end">Ends</Label>
-                <Input
-                  id="meet-end"
-                  type="datetime-local"
-                  value={end}
-                  onChange={(e) => setEnd(e.target.value)}
-                />
-              </div>
-            </div>
-            {error && (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            )}
-            <Button
-              type="button"
-              className={cn('w-full', saving && 'opacity-80')}
-              disabled={saving || title.trim().length === 0}
-              onClick={() => void save()}
-            >
-              {saving ? (
-                <>
-                  <Loader2 className="mr-2 size-4 animate-spin" aria-hidden="true" />
-                  Scheduling…
-                </>
-              ) : (
-                'Schedule meeting'
-              )}
-            </Button>
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
   );
 }
