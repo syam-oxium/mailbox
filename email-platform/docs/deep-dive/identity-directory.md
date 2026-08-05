@@ -356,7 +356,7 @@ Records saved before the welcome fields existed lack them on disk — `withOrgan
   {
     "domain": "oxiumenergy.com",
     "orgId": "org-default",
-    "token": "kX9v2mQ7pL4nR8sT",
+    "token": "example-verification-token",
     "status": "verified",
     "verifiedAt": "2026-07-10T12:34:56.000Z",
     "dkim": {
