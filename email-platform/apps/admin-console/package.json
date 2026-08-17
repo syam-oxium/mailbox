@@ -25,6 +25,7 @@
     "@email-platform/identity-directory": "workspace:*",
     "@email-platform/mailbox": "workspace:*",
     "@email-platform/admin-control-plane": "workspace:*",
+    "@email-platform/drive": "workspace:*",
     "@email-platform/security-access": "workspace:*",
     "@email-platform/inbound-security": "workspace:*",
     "@email-platform/compliance-archival": "workspace:*",

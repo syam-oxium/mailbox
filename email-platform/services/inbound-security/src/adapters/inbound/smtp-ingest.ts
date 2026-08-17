@@ -48,6 +48,19 @@ export interface DeliverableMessage {
 
 export type Deliver = (msg: DeliverableMessage) => Promise<void>;
 
+/**
+ * A quarantined message forwarded for durable retention: the full deliverable envelope plus the
+ * pipeline's non-deliver stage reasons. Without this hand-off the daemon's quarantine is a
+ * metadata-only record in process-local memory — the content is gone and a later "release" can
+ * never re-deliver anything.
+ */
+export interface QuarantinedMessage extends DeliverableMessage {
+  disposition: 'quarantine';
+  reasons: string[];
+}
+
+export type ForwardQuarantined = (msg: QuarantinedMessage) => Promise<void>;
+
 export interface AuthContext {
   remoteAddress?: string;
   mailFrom?: string;
@@ -61,10 +74,16 @@ export interface AuthContext {
 
 /**
  * Resolves SPF/DKIM/DMARC/ARC for a received message. The default is conservative — every result is
- * `none` (i.e. unauthenticated) so the pipeline treats unauthenticated senders as suspicious. A
- * production deployment injects a real resolver (e.g. `mailauth`) that validates the raw message.
+ * `none` (i.e. unauthenticated) so the pipeline treats unauthenticated senders as suspicious. The
+ * production daemon injects `createVerifierAuthenticate` (real SPF/DKIM/DMARC over live DNS).
+ * `parsed` is the already-parsed MIME when the caller has it (ingestRaw always does), so the hook
+ * need not parse the raw bytes a second time.
  */
-export type Authenticate = (raw: Buffer, ctx: AuthContext) => Promise<AuthResults>;
+export type Authenticate = (
+  raw: Buffer,
+  ctx: AuthContext,
+  parsed?: ParsedMail,
+) => Promise<AuthResults>;
 
 const UNAUTHENTICATED: AuthResults = { spf: 'none', dkim: 'none', dmarc: 'none', arc: 'none' };
 
@@ -76,11 +95,19 @@ export interface IngestDeps {
   deliver: Deliver;
   ids: IdGenerator;
   authenticate?: Authenticate;
+  /**
+   * Receives quarantined messages (envelope + content + reasons) for durable retention and later
+   * reviewer release. Optional: without it quarantined mail is withheld and its content dropped
+   * (the pre-retention behavior). Rejected mail is NEVER forwarded — a reject is final.
+   */
+  forwardQuarantined?: ForwardQuarantined;
 }
 
 export interface IngestResult {
   disposition: Disposition;
   delivered: boolean;
+  /** True when a quarantined message's content was handed to `forwardQuarantined`. */
+  forwarded: boolean;
   from: string;
   /** The recipients delivery targeted: envelope RCPT TO when present, else the To-header addresses. */
   recipients: string[];
@@ -189,7 +216,7 @@ export async function ingestRaw(
   ctx: AuthContext,
 ): Promise<IngestResult> {
   const parsed = await simpleParser(raw);
-  const auth = deps.authenticate ? await deps.authenticate(raw, ctx) : UNAUTHENTICATED;
+  const auth = deps.authenticate ? await deps.authenticate(raw, ctx, parsed) : UNAUTHENTICATED;
   const id = deps.ids.next('inb');
   const msg = toInboundMessage(id, parsed, auth);
   const result = await deps.inbound.process(msg);
@@ -200,20 +227,31 @@ export async function ingestRaw(
   const envelopeRcpts = (ctx.rcptTo ?? []).map((r) => r.trim()).filter(Boolean);
   const recipients = dedupeAddresses(envelopeRcpts.length > 0 ? envelopeRcpts : msg.to);
   const messageId = parsed.messageId ? stripMsgId(parsed.messageId) : `${id}@ingest`;
+  const envelope: DeliverableMessage = {
+    from: msg.from,
+    to: recipients,
+    subject: msg.subject,
+    body: msg.body,
+    messageIdHeader: messageId,
+    references: threadingReferences(parsed),
+    attachments: toDeliverableAttachments(parsed),
+  };
+  let forwarded = false;
   if (delivered) {
-    await deps.deliver({
-      from: msg.from,
-      to: recipients,
-      subject: msg.subject,
-      body: msg.body,
-      messageIdHeader: messageId,
-      references: threadingReferences(parsed),
-      attachments: toDeliverableAttachments(parsed),
-    });
+    await deps.deliver(envelope);
+  } else if (result.disposition === 'quarantine' && deps.forwardQuarantined) {
+    // Retain the held message: same envelope the mailbox would have filed, plus the pipeline's
+    // reasons — so a reviewer sees WHY it was held and a release re-delivers exactly what arrived.
+    const reasons = result.pipeline.stages
+      .filter((s) => s.disposition !== 'deliver')
+      .map((s) => `${s.stage}:${s.reason}`);
+    await deps.forwardQuarantined({ ...envelope, disposition: 'quarantine', reasons });
+    forwarded = true;
   }
   return {
     disposition: result.disposition,
     delivered,
+    forwarded,
     from: msg.from,
     recipients,
     messageId,

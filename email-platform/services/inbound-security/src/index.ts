@@ -15,16 +15,20 @@ export type {
 export {
   SystemClock,
   SequentialIds,
+  RandomIds,
   InMemoryInboundStore,
   CapturingJournal,
   CapturingAudit,
 } from './adapters/outbound/in-memory';
+export { FileInboundStore } from './adapters/outbound/file-store';
 export {
   createSmtpIngestServer,
   ingestRaw,
   toInboundMessage,
   toDeliverableAttachments,
   type Deliver,
+  type ForwardQuarantined,
+  type QuarantinedMessage,
   type Authenticate,
   type AuthContext,
   type DeliverableMessage,
@@ -33,6 +37,14 @@ export {
   type IngestResult,
   type SmtpIngestServer,
 } from './adapters/inbound/smtp-ingest';
+export {
+  createVerifierAuthenticate,
+  verdictToAuthResults,
+  normalizeSenderIp,
+  UNVERIFIED,
+  DEFAULT_VERIFY_TIMEOUT_MS,
+  type VerifierAuthenticateOptions,
+} from './adapters/inbound/verifier-auth';
 
 import { InboundSecurityService, type InboundDeps } from './application/inbound-service';
 import { DEFAULT_PIPELINE_CONFIG } from './domain/pipeline';

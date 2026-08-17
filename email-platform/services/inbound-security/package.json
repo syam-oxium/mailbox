@@ -15,6 +15,7 @@
     "build": "node -e \"\""
   },
   "dependencies": {
+    "@email-platform/auth-email": "workspace:*",
     "@email-platform/contracts": "workspace:*",
     "@email-platform/domain-core": "workspace:*",
     "@email-platform/testkit": "workspace:*",

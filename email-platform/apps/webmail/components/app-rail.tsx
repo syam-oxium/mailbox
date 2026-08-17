@@ -11,6 +11,7 @@ import {
   MessageSquare,
   ListTodo,
   FileSignature,
+  HardDrive,
   Settings,
   LifeBuoy,
   Video,
@@ -42,6 +43,7 @@ const TOP: readonly RailModule[] = [
   { href: '/mail/meet', label: 'Meet', icon: Video },
   { href: '/mail/tasks', label: 'Tasks', icon: ListTodo },
   { href: '/mail/documents', label: 'Documents', icon: FileSignature },
+  { href: '/mail/drive', label: 'Drive', icon: HardDrive },
 ] as const;
 
 const BOTTOM: readonly RailModule[] = [

@@ -157,8 +157,9 @@ services:
       <<: *app-env
       PORT: '3000'
       OTEL_SERVICE_NAME: admin-console
-      # Welcome emails on user creation are delivered through webmail's internal inbound endpoint
-      # (webmail is the sole mailbox writer); INBOUND_SECRET already arrives via *app-env.
+      # Webmail's internal base URL for admin→webmail calls: welcome emails on user creation
+      # (POST /api/inbound) and quarantine review (GET/POST /api/quarantine — webmail owns the
+      # durable quarantine store; release re-delivers there). INBOUND_SECRET arrives via *app-env.
       WEBMAIL_INBOUND_URL: http://webmail:3000/api/inbound
     volumes:
       - appdata:/data

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type {
   Clock,
   IdGenerator,
@@ -21,6 +22,17 @@ export class SequentialIds implements IdGenerator {
     const n = (this.counters.get(prefix) ?? 0) + 1;
     this.counters.set(prefix, n);
     return `${prefix}-${n}`;
+  }
+}
+
+/**
+ * Collision-resistant ids for DURABLE deployments. SequentialIds restarts its counter at 1 on
+ * every process start, so over a persisted FileInboundStore a new entry would collide with — and
+ * silently overwrite — an existing one (same rule as the mailbox/chat/calendar/work compositions).
+ */
+export class RandomIds implements IdGenerator {
+  next(prefix: string): string {
+    return `${prefix}-${randomUUID()}`;
   }
 }
 
@@ -57,6 +69,10 @@ export class InMemoryInboundStore implements InboundStore {
 
   async listQuarantine(): Promise<QuarantineEntry[]> {
     return [...this.quarantine.values()];
+  }
+
+  async removeQuarantine(id: string): Promise<void> {
+    this.quarantine.delete(id);
   }
 }
 

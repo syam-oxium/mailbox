@@ -31,6 +31,10 @@ co-locate under `<IDENTITY_STORE_DIR>/<name>` → in-memory fallback*):
 ├── mailboxes/
 │   └── <safeName(email)>.json        # ONE file per user mailbox (messages/drafts/outbox/labels/rules/settings)
 ├── attachments/<att_...>             # content-addressable attachment blobs (mail + chat + admin signature images)
+├── quarantine/                       # ✅ NEW (2026-08-04) webmail-owned durable inbound quarantine (§2.14)
+│   ├── quarantine.json               # QuarantineEntry rows (state machine + from/to/subject/contentRef)
+│   ├── disposition-log.json          # disposition-log half of the FileInboundStore schema
+│   └── content/<att_...>             # retained quarantined-message envelopes (verbatim JSON blobs)
 ├── calendar/
 │   ├── calendar-events.json          # calendar events (events ONLY — see §2.5)
 │   └── calendar-connections.json     # external Google/Outlook connections (OAuth tokens)              ⚠ tokens
@@ -59,9 +63,13 @@ co-locate under `<IDENTITY_STORE_DIR>/<name>` → in-memory fallback*):
 ├── doc-authoring/
 │   ├── templates.json                # block-editor templates
 │   └── authored-documents.json       # authored block documents
-└── e-stamping/
-    ├── stamps.json                   # e-stamp records
-    └── blobs/<stampblob_...>         # stamp certificates / uploaded stamped paper (PDF)
+├── e-stamping/
+│   ├── stamps.json                   # e-stamp records
+│   └── blobs/<stampblob_...>         # stamp certificates / uploaded stamped paper (PDF)
+└── drive/                            # ✅ NEW: Drive files + org storage quotas (§2.15)
+    ├── drive-nodes.json              # every Drive folder/file node, live + trashed (webmail writes)
+    ├── quota-overrides.json          # admin-pinned per-org storage quotas     (ADMIN writes)
+    └── blobs/<driveblob_...>         # Drive file bytes + .json contentType/filename sidecars
 ```
 
 Files marked ⚠ hold secrets; every JSON store is written with mode `0600` (see §3).
@@ -343,22 +351,69 @@ one-click-DNS requests (Phase 2 sync flow).
 `platform.sessions = new SessionStore()` (webmail `platform.ts:497`, admin equivalent) is the
 **in-memory** store from `packages/authn` — sessions die on restart and are per-process. The
 same is true of presence/typing (`InMemoryPresenceStore`, `platform.ts:396`), shared-mailbox
-state, contacts, quarantine entries, MTA queue/DSNs, and the admin audit hash-chain — all
-in-memory adapters despite persistence-implying semantics (the durability asymmetry is a known
-gap, not an accident of this doc).
+state, contacts, MTA queue/DSNs, and the admin audit hash-chain — all in-memory adapters
+despite persistence-implying semantics (the durability asymmetry is a known gap, not an
+accident of this doc). ✅ FIXED (2026-08-04): quarantine entries are no longer on this list —
+see §2.14.
+
+### 2.14 Inbound quarantine — ✅ NEW (2026-08-04), webmail-owned, durable
+
+`/data/quarantine/` — `FileInboundStore`
+(`services/inbound-security/src/adapters/outbound/file-store.ts`), wired in webmail's
+composition (`apps/webmail/lib/platform.ts` — `<IDENTITY_STORE_DIR>/quarantine`, in-memory
+fallback without the env; always `RandomIds`). Two keyed JSON files with the shared §3
+semantics (atomic temp+rename 0600, serialized writes, mtime-aware cross-process reload,
+ENOENT = empty, **fail-loud** on any other read error — a silently-empty quarantine store
+would drop held mail):
+
+| File | Contents | Keyed by |
+| --- | --- | --- |
+| `quarantine.json` | `QuarantineEntry` — `{ id, messageId, reason, state: 'pending_review'\|'released'\|'denied', quarantinedAt, reviewedBy?, reviewedAt?, reviewNote?, from?, to?, subject?, contentRef? }` (Dates as ISO) | `entry.id` (`q-<uuid>`) |
+| `disposition-log.json` | `DispositionLogEntry` rows (the store schema's log half) | `entry.id` |
+| `content/<att_…>` | retained quarantined-message envelopes — the daemon's JSON payload stored **verbatim** (attachments still base64) via a `FileAttachmentBlobStore` at `<quarantineDir>/content`, referenced by `entry.contentRef` | blob id |
+
+Write path: the MX daemon forwards a quarantined envelope to webmail `/api/inbound`
+(`disposition:'quarantine'`) → blob put + `recordQuarantine`. Review path: admin console →
+webmail `/api/quarantine` (secret-gated); release loads the blob and re-files it through
+`apps/webmail/lib/inbound-filing.ts`, reverting the entry to pending on re-delivery failure.
+Expiry: webmail's 60 s pump purges entries older than `QUARANTINE_DAYS` (default 30) and
+deletes their blobs. Webmail is the **sole writer**; the admin console reaches this data only
+over HTTP, never the files.
+
+### 2.15 Drive — ✅ NEW: per-user files + org storage quotas (split writers)
+
+`/data/drive/` — env `DRIVE_STORE_DIR` → else `<IDENTITY_STORE_DIR>/drive` (webmail
+`lib/platform.ts:603-604`, admin `lib/platform.ts:122-123` — **both apps resolve the same
+directory**, like `credentials.json`); in-memory fallback with neither set. Pool sizing via
+`STORAGE_POOL_BYTES` (default 50 GB) + `STORAGE_DISK_RESERVE_BYTES` (default 2 GB) — compose
+sets neither, so prod runs the defaults. Full service doc: [drive.md](drive.md).
+
+| File | Adapter | Contents | Keyed by |
+| --- | --- | --- | --- |
+| `drive-nodes.json` | `FileDriveRepo` (`services/drive/src/adapters/outbound/file-store.ts:76`) | `DriveNode` — `{ id, orgId, ownerEmail, parentId, kind: 'folder'\|'file', name, contentType?, sizeBytes, blobId?, createdAt, updatedAt, trashedAt }`; live **and** trashed (only trash ROOTS carry `trashedAt`; trashed bytes keep counting against the org quota) | `node.id` (`drv-<uuid>`) |
+| `quota-overrides.json` | `FileQuotaOverrideStore` (`file-store.ts:105`) | `{ orgId, quotaBytes }` rows — admin-pinned per-org shares of the pool; orgs without a row take the equal split | `orgId` |
+| `blobs/<driveblob_…>.bin` + `.json` | `FileDriveBlobStore` (`file-blob-store.ts`) | file bytes + `{contentType, filename}` sidecar; strict `driveblob_` id gate before any filesystem access | blob id |
+
+**Unlike every other subtree, the writers split by file**: webmail writes `drive-nodes.json` +
+`blobs/` (uploads, renames, trash — `/mail/drive`), the **admin console writes only
+`quota-overrides.json`** (`/storage` quota pins); each reads the other's file via the §3
+mtime reload (that's how a pin changes a user's webmail meter with no restart). Uploads pass
+three admission gates — real statfs free space above the reserve, the 50 GB pool, the org's
+share (`services/drive/src/application/drive-service.ts:350-373`).
 
 ---
 
 ## 3. `JsonKeyedStore` write/read semantics
 
-The keyed JSON store is the platform's storage engine. **It is copy-pasted, not shared** — eight
-near-identical private copies:
+The keyed JSON store is the platform's storage engine. **It is copy-pasted, not shared** — ten
+near-identical private copies (the ninth added 2026-08-04 with the quarantine store, the tenth
+with drive — that copy adds `remove`, which trash emptying needs):
 
 `services/{identity-directory:27, tasks:12, calendar:20, chat:34, huddle:16, documents:18,
-doc-authoring:12, e-stamping:11}/src/adapters/outbound/file-store.ts`
+doc-authoring:12, e-stamping:11, inbound-security:15, drive:12}/src/adapters/outbound/file-store.ts`
 
 (line = `class JsonKeyedStore` in each). Extraction into a shared package is a standing
-refactor candidate; until then a semantics fix must be applied 8×. Reference implementation:
+refactor candidate; until then a semantics fix must be applied 10×. Reference implementation:
 identity-directory `file-store.ts:27-89`.
 
 | Property | Semantics | Where (identity copy) |
@@ -402,6 +457,8 @@ lock server.
 | `mailboxes/*.json` | **webmail only** — `POST /api/inbound` is the sole write entry; admin's welcome mail arrives by POSTing that endpoint (`docker-compose.yml:155-157`), never by writing files | webmail | sole-writer by design (avoids cross-process mailbox races) |
 | `attachments/` | webmail (mail/chat uploads, inbound) + admin (org signature images) | webmail serves; admin `api/images` serves | content-addressable blobs are write-once — no update races |
 | `calendar/`, `external-mail/`, `tasks/`, `chat/`, `documents/`, `doc-authoring/`, `e-stamping/` | **webmail only** | webmail | single process, single writer |
+| `quarantine/` (✅ 2026-08-04) | **webmail only** — the MX daemon submits held mail via `POST /api/inbound` (`disposition:'quarantine'`), the admin console reviews via `POST /api/quarantine`; neither touches the files | webmail | sole-writer by design; cross-process access is HTTP, not the volume (§2.14) |
+| `drive/` (✅ NEW) | **split by file**: webmail writes `drive-nodes.json` + `blobs/` (uploads/trash), **admin** writes `quota-overrides.json` (quota pins) | both — admin's `/storage` reads the nodes ledger for per-org usage; webmail's quota gates and meter read the admin's pins | per-file single writer + mtime reload (§2.15); a pin changes a user's webmail meter with no restart |
 | `huddle/huddles.json` | **huddle-sfu gateway** — the sole writer (`services/huddle-sfu/src/gateway.ts:691-694`, `HUDDLE_STORE_DIR=/data/huddle`, compose `:226`) | webmail (same dir via `resolveHuddleStoreDir` + compose `:115`; mtime reload) | alignment landed in-tree; finalization in progress (§6) |
 
 The `admin → webmail` direction is the load-bearing one: *provision a user in the admin console,
@@ -489,10 +546,11 @@ still fall back to the divergent `<chat>/huddle` path on the webmail side.
   three credential-grade items — losing them breaks seal verification / Domain Connect /
   outbound DKIM respectively, in ways re-generation cannot repair.
 - **Restart-safe:** mailboxes, chat history + read cursors, huddle records, calendar events,
-  connected accounts, tasks/work, documents/authoring/stamps, identity/credentials/domains.
+  connected accounts, tasks/work, documents/authoring/stamps, identity/credentials/domains,
+  and (✅ 2026-08-04) the inbound quarantine queue + retained content (§2.14).
 - **Restart-lost (by design):** sessions (all users logged out), presence/typing, calendar
-  reminders that became due during downtime, quarantine queue, MTA retry state, admin audit
-  chain, shared-mailbox assignment state, contacts.
+  reminders that became due during downtime, MTA retry state, admin audit chain,
+  shared-mailbox assignment state, contacts.
 - The prod compose (`docker-compose.prod.yml`) currently ships the lean five-service topology
   (caddy/webmail/admin/inbound/postfix); the full reference topology including huddle-sfu +
   coturn and the attachment/chat-secret env lives in `docker-compose.yml` — keep the two in

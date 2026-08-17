@@ -8,7 +8,7 @@ All paths below are relative to `services/inbound-security/` unless absolute.
 
 ## 1. Source map
 
-Ten source files + five test files. Domain is pure (no I/O); the application service orchestrates over outbound ports; two adapters exist — the in-memory outbound fakes and a **real** inbound SMTP adapter; `daemon.ts` is the deployed composition root.
+Ten source files + five test files at the time of the original audit. Domain is pure (no I/O); the application service orchestrates over outbound ports; `daemon.ts` is the deployed composition root. ✅ FIXED (2026-08-04): three source files + three test files were added — `src/adapters/outbound/file-store.ts` (durable `FileInboundStore`), `src/adapters/inbound/verifier-auth.ts` (real SPF/DKIM/DMARC bridge for the daemon), and `RandomIds` in `in-memory.ts`; `smtp-ingest.ts` gained quarantine forwarding — see §1.13.
 
 ### 1.1 `src/domain/disposition.ts` (23 lines)
 
@@ -45,7 +45,7 @@ The four-stage filter pipeline (SYS-INB-001/002/003/007), fully deterministic an
 
 Key property: stages don't short-circuit — all four always run, so the `stages` trace is complete even for a `reject`, and a later stage cannot *lower* the verdict (the fold is monotone non-decreasing in severity).
 
-### 1.3 `src/domain/quarantine.ts` (61 lines)
+### 1.3 `src/domain/quarantine.ts` (71 lines)
 
 Release/deny review workflow with named reviewers (SYS-INB-004).
 
@@ -53,7 +53,7 @@ Release/deny review workflow with named reviewers (SYS-INB-004).
 | --- | --- |
 | 1–5 | Header + imports of `ValidationError`, `PermissionDeniedError` from `@email-platform/domain-core`. |
 | 7 | `QuarantineState = 'pending_review' \| 'released' \| 'denied'`. |
-| 9–18 | `QuarantineEntry` — `id`, `messageId`, `reason`, `state`, `quarantinedAt`, optional `reviewedBy`/`reviewedAt`/`reviewNote`. |
+| 9–28 | `QuarantineEntry` — `id`, `messageId`, `reason`, `state`, `quarantinedAt`, optional `reviewedBy`/`reviewedAt`/`reviewNote`. ✅ FIXED (2026-08-04): extended with optional envelope metadata `from`/`to`/`subject` (reviewer display; `to` is what a release re-delivers to) and **`contentRef`** — the retained-content blob id in the composing app's blob store; "without it a release is a state transition only — the mail cannot be re-delivered". Legacy entries lack all four. |
 | 20–23 | `ReviewerRoster { reviewers: string[] }` — user IDs permitted to release/deny. |
 | 25–33 | `canReview` (roster membership) and `assertReviewer` — throws **`PermissionDeniedError`** for anyone not on the roster (:29–33). |
 | 35–47 | `release(entry, roster, reviewer, at, note?)` — asserts reviewer (:42), throws `ValidationError` unless `state === 'pending_review'` (:43–45), returns a **new** entry `{ ...entry, state: 'released', reviewedBy, reviewedAt, reviewNote }` (:46). |
@@ -92,9 +92,9 @@ Scanning SLAs: sandbox latency budget + staged OU rollout (SYS-NFR-015), threat-
 
 Like BEC, this module is exported and tested but **not called from `process()`** (§8).
 
-### 1.6 `src/application/inbound-service.ts` (126 lines)
+### 1.6 `src/application/inbound-service.ts` (126 lines at audit time; since extended)
 
-The use-case orchestrator.
+The use-case orchestrator. ✅ FIXED (2026-08-04): two methods were added for the webmail-owned durable quarantine — `recordQuarantine(input)` (records a quarantine decided ELSEWHERE, i.e. by the MX daemon's pipeline, carrying `from`/`to`/`subject`/`contentRef` so a later release is an actual re-delivery; validates non-blank `messageId`/`reason`) and `purgeExpiredQuarantine(olderThanDays)` (drops entries older than the retention window and **returns** the removed entries so the caller can delete their content blobs — the store never sees blob bytes; throws `ValidationError` on a non-positive window). `InboundDeps` also carries the optional `rosterProvider` (dynamic roster consulted instead of the static `roster`; see §6.1).
 
 | Lines | Content |
 | --- | --- |
@@ -115,7 +115,7 @@ The use-case orchestrator.
 | --- | --- |
 | 4–10 | `Clock { now(): Date }`, `IdGenerator { next(prefix): string }`. |
 | 12–22 | `DispositionLogEntry` — `id`, `messageId`, `from`, `to[]`, `subject`, `disposition`, `reasons[]`, `at` ("a searchable record of every inbound disposition", SYS-INB-006). |
-| 24–31 | `InboundStore` — `appendLog`, `searchLog({ text?, disposition? })`, `putQuarantine`, `getQuarantine`, `listQuarantine`. |
+| 24–33 | `InboundStore` — `appendLog`, `searchLog({ text?, disposition? })`, `putQuarantine`, `getQuarantine`, `listQuarantine`. ✅ FIXED (2026-08-04): plus `removeQuarantine(id)` (retention expiry; missing ids are a no-op). |
 | 33–36 | `JournalPort { journal(messageId, disposition) }` — SYS-INB-005 hand-off to archival. |
 | 38–41 | `AuditPort { recordAccess(userId, messageId, justification, at) }` — SYS-INB-009. |
 
@@ -124,14 +124,16 @@ The use-case orchestrator.
 | Lines | Content |
 | --- | --- |
 | 12–16 | `SystemClock` — `new Date()`. |
-| 18–25 | `SequentialIds` — per-prefix counter map producing `prefix-1`, `prefix-2`, … (resets on restart; see §8). |
+| 18–25 | `SequentialIds` — per-prefix counter map producing `prefix-1`, `prefix-2`, … (resets on restart; see §8). ✅ FIXED (2026-08-04): a `RandomIds` (UUID-suffixed) class was added for durable deployments — over a persisted `FileInboundStore` a restarted sequential counter would collide with and overwrite existing entries. `InMemoryInboundStore` also gained `removeQuarantine`. |
 | 27–61 | `InMemoryInboundStore` — `log: DispositionLogEntry[]` (:28) + `quarantine: Map<string, QuarantineEntry>` (:29). `searchLog` filters by exact disposition and case-insensitive substring over `from + to + subject + messageId` (:39–48). `putQuarantine` is an upsert by id (:50–52); `listQuarantine` returns insertion order (:58–60). |
 | 63–68 | `CapturingJournal` — appends `{ messageId, disposition }` to a public array (test spy + default wiring). |
 | 70–80 | `CapturingAudit` — appends `{ userId, messageId, justification, at }`. |
 
-### 1.9 `src/adapters/inbound/smtp-ingest.ts` (291 lines) — the real SMTP adapter
+### 1.9 `src/adapters/inbound/smtp-ingest.ts` (291 lines at audit time; now 329) — the real SMTP adapter
 
 The one network-facing adapter in these three services. Uses `smtp-server` and `mailparser`.
+
+✅ FIXED (2026-08-04): quarantine forwarding was added. `QuarantinedMessage extends DeliverableMessage` with `disposition: 'quarantine'` + `reasons[]`; `IngestDeps` gained an optional `forwardQuarantined: ForwardQuarantined` hook, and `ingestRaw` now, on a `quarantine` verdict, hands the **full deliverable envelope** (content + attachments) plus the pipeline's non-deliver `stage:reason` strings to it — so a reviewer sees why the mail was held and a release re-delivers exactly what arrived. `IngestResult` gained `forwarded: boolean`. Rejected mail is NEVER forwarded — a reject is final. The `Authenticate` hook now also receives the already-parsed `ParsedMail` as a third argument (avoids a second parse), and its doc points at `createVerifierAuthenticate` as the production injection.
 
 | Lines | Content |
 | --- | --- |
@@ -152,25 +154,27 @@ The one network-facing adapter in these three services. Uses `smtp-server` and `
 | 224–228 | `SmtpIngestServer { listen(port, host?), close(), server }`. |
 | 230–291 | **`createSmtpIngestServer(deps, opts)`** — wraps `new SMTPServer({ authOptional: true, banner, onData })` (:246–248). `onData` buffers the stream (:250–253), pulls envelope `mailFrom`/`rcptTo` off `session.envelope` (:254–257), calls `ingestRaw` with the session context (:258–262). Success → `opts.onProcessed?.(result)` then `callback()` (250 accepted) (:263–266). **Failure → `opts.onError?.(err)` then `callback(new Error('451 temporary failure, please retry'))`** (:267–270) — the sending MTA retries, so a transient pipeline/delivery error never destroys mail. Stream errors likewise 451 (:272–275). `listen` resolves/rejects via a one-shot error listener (:281–288); `close` wraps `server.close` (:289). The header doc (:230–237) calls `onProcessed` "the one place a deployment can log what happened to each message… without it, accepted-then-withheld mail vanishes with no operational trace." |
 
-### 1.10 `src/daemon.ts` (77 lines) — the deployed composition root
+### 1.10 `src/daemon.ts` (92 lines) — the deployed composition root
+
+✅ FIXED (2026-08-04): the v1 all-pass auth stance is GONE — the daemon now wires **real SPF/DKIM/DMARC over live DNS** and **forwards quarantined mail to webmail for durable retention**.
 
 | Lines | Content |
 | --- | --- |
-| 1–3 | Imports: `randomUUID`, `createInboundSecurity` + `createSmtpIngestServer` from the package index, `AuthResults`. |
-| 5–13 | Header: standalone daemon (run under pm2 / container); accepts mail on `INBOUND_PORT` ("an unprivileged port; an iptables rule redirects public :25 → here" in the pm2 profile — the Docker profile binds :25 directly, §6.2); POSTs deliverable envelopes to webmail `/api/inbound` ("the sole mailbox writer"). **"v1 auth stance: messages are marked authenticated so legitimate mail is delivered rather than held. Real SPF/DKIM/DMARC validation (e.g. via `mailauth`) is the next hardening step — wire it into the `authenticate` hook below."** |
-| 15–17 | Env config: `INBOUND_PORT` (default **2525**), `WEBMAIL_INBOUND_URL` (default `http://127.0.0.1:3000/api/inbound`), `SECRET = process.env.INBOUND_SECRET ?? ''`. |
-| 19 | **`AUTHENTICATED: AuthResults = { spf:'pass', dkim:'pass', dmarc:'pass', arc:'none' }`** — the hardcoded all-pass v1 stance (§8, risk #1). |
-| 21–23 | `clean()` — strips control characters from header-derived values "so one message = one log line, always" (log-injection defence; the `no-control-regex` eslint suppression is deliberate). |
-| 25 | `const inbound = createInboundSecurity().service` — default wiring: in-memory store, capturing journal/audit, **empty reviewer roster**, default pipeline config. |
-| 27–69 | `createSmtpIngestServer` wiring: UUID-suffixed ids (:30) so ids survive restarts without collision; `authenticate: async () => AUTHENTICATED` (:31); **`deliver`** POSTs the JSON envelope to `WEBMAIL_URL` with headers `content-type: application/json` and **`x-inbound-secret: SECRET`** (:32–37); non-OK responses **throw** (:38–41), which propagates up `ingestRaw` → the SMTP session answers **451** and the sending MTA retries — webmail being down never destroys mail. On 200, the daemon parses `{ delivered, dropped }` and **warns when `delivered === 0` or `dropped` is non-empty** (:43–55) — "accepted on the wire but destroyed (no provisioned active mailbox matched) — historically the most confusing silent-loss path." Banner `threadmail inbound` (:59); `onError` logs ingest errors (:60); `onProcessed` logs one greppable line per message: `disposition=`, `delivered=`, `msgid=`, `from=`, `to=` — all header-derived fields passed through `clean()` (:63–67). |
-| 71–77 | Bind `0.0.0.0:PORT`; success logs the listen line, bind failure logs and `process.exit(1)`. |
+| 1–3 | Imports: `randomUUID`; **`AuthVerifier, NodeDns` from `@email-platform/auth-email`** (public-barrel import — the same cross-service composition pattern huddle-sfu uses for `@email-platform/huddle`, allowed by no-cross-service-internals); `createInboundSecurity`, `createSmtpIngestServer`, `createVerifierAuthenticate` from the package index. |
+| 5–18 | Header: standalone daemon (run under pm2 / container); accepts mail on `INBOUND_PORT` (an unprivileged port; an iptables rule redirects public :25 → here in the pm2 profile — the Docker profile binds :25 directly, §6.2); POSTs the envelope to webmail `/api/inbound` ("the sole mailbox writer") — deliver/banner mail for filing, **quarantined mail (disposition + reasons attached) for durable retention and reviewer release**; rejected mail is final and never forwarded. Auth stance: "REAL SPF/DKIM/DMARC over live DNS via @email-platform/auth-email's AuthVerifier … Verification failure/timeout degrades to all-`none` (delivered with a banner) — infrastructure trouble never fabricates a pass (spoof slips through) or a fail (legit mail held)." Known v1 limits: SPF is the IPv4 subset (a/mx/ptr skipped) and DKIM canonicalization is simplified, so DMARC quarantine effectively gates on SPF alignment — exactly the forged-From case. |
+| 20–22 | Env config: `INBOUND_PORT` (default **2525**), `WEBMAIL_INBOUND_URL` (default `http://127.0.0.1:3000/api/inbound`), `SECRET = process.env.INBOUND_SECRET ?? ''`. |
+| 24–35 | `postToWebmail(payload)` — shared POST helper (`content-type: application/json` + **`x-inbound-secret: SECRET`**); non-2xx **throws**, which propagates up `ingestRaw` → the SMTP session answers **451** and the sending MTA retries — webmail being down never destroys mail. |
+| 37–39 | `clean()` — strips control characters from header-derived values "so one message = one log line, always" (log-injection defence; the `no-control-regex` eslint suppression is deliberate). |
+| 41 | `const inbound = createInboundSecurity().service` — default wiring: in-memory store, capturing journal/audit, empty roster, default pipeline config. The daemon-local store/roster no longer matter for review: quarantine review lives webmail-side (§6.3). |
+| 43–84 | `createSmtpIngestServer` wiring: UUID-suffixed ids (:46); **`authenticate: createVerifierAuthenticate(new AuthVerifier(new NodeDns()), { onDegraded })`** (:47–49) — degradations log a `[inbound] auth degraded to none:` warning; **`forwardQuarantined`** POSTs the quarantined envelope to the same webmail endpoint with the same secret (:52–54); **`deliver`** POSTs and then parses `{ delivered, dropped }`, **warning when `delivered === 0` or `dropped` is non-empty** (:55–70) — "accepted on the wire but destroyed (no provisioned active mailbox matched) — historically the most confusing silent-loss path." Banner `threadmail inbound` (:73); `onError` logs ingest errors (:74); `onProcessed` logs one greppable line per message: `disposition=`, `delivered=`, **`forwarded=`**, `msgid=`, `from=`, `to=` — all header-derived fields passed through `clean()` (:77–82). |
+| 86–92 | Bind `0.0.0.0:PORT`; success logs the listen line, bind failure logs and `process.exit(1)`. |
 
-### 1.11 `src/index.ts` (67 lines)
+### 1.11 `src/index.ts` (67 lines at audit time; since extended)
 
 | Lines | Content |
 | --- | --- |
-| 1–35 | Barrel exports: all domain modules, application service, port types, in-memory adapters, and the full smtp-ingest surface (`createSmtpIngestServer`, `ingestRaw`, `toInboundMessage`, `toDeliverableAttachments`, and every envelope type). |
-| 47–67 | **`createInboundSecurity(overrides = {})`** factory — builds `InMemoryInboundStore` / `CapturingJournal` / `CapturingAudit` unless overridden, `SystemClock`, `SequentialIds`, `DEFAULT_PIPELINE_CONFIG`, **`roster: { reviewers: [] }`** (deny-all by default), `retainInbound: true`. Returns `{ service, store, journal, audit }` so callers/tests can reach the fakes. |
+| 1–48 | Barrel exports: all domain modules, application service, port types, in-memory adapters, and the full smtp-ingest surface (`createSmtpIngestServer`, `ingestRaw`, `toInboundMessage`, `toDeliverableAttachments`, and every envelope type). ✅ FIXED (2026-08-04): now also exports `RandomIds`, `FileInboundStore`, `ForwardQuarantined`/`QuarantinedMessage`, and the verifier-auth surface (`createVerifierAuthenticate`, `verdictToAuthResults`, `normalizeSenderIp`, `UNVERIFIED`, `DEFAULT_VERIFY_TIMEOUT_MS`, `VerifierAuthenticateOptions`). |
+| — | **`createInboundSecurity(overrides = {})`** factory — builds `InMemoryInboundStore` / `CapturingJournal` / `CapturingAudit` unless overridden, `SystemClock`, `SequentialIds`, `DEFAULT_PIPELINE_CONFIG`, **`roster: { reviewers: [] }`** (deny-all by default), `retainInbound: true`. Returns `{ service, store, journal, audit }` so callers/tests can reach the fakes. |
 
 ### 1.12 Tests
 
@@ -181,6 +185,17 @@ The one network-facing adapter in these three services. Uses `smtp-server` and `
 | `tests/unit/sla.test.ts` | 57 | Latency budget boundary, OU rollout, efficacy bar (both failure directions). |
 | `tests/unit/smtp-ingest.test.ts` | 167 | MIME mapping, attachment hashing/bytes, envelope-over-header, threading references, quarantine withholding. |
 | `tests/unit/smtp-ingest-session.test.ts` | 121 | Full SMTP session over a real socket: EHLO/MAIL/RCPT/DATA/QUIT, duplicate RCPT dedupe, `onProcessed`. |
+| `tests/unit/verifier-auth.test.ts` | new (2026-08-04) | Verdict mapping (`neutral`/`temperror`/`permerror` → `none`), IPv6-mapped-IPv4 normalization, degrade-to-`UNVERIFIED` on throwing/hung verifier and missing From domain, and end-to-end runs of the real `AuthVerifier` over an in-memory zone (aligned pass; spoofed From → dmarc fail — the quarantine gate). |
+| `tests/unit/quarantine-store.test.ts` | new (2026-08-04) | `recordQuarantine` (envelope metadata + contentRef; blank messageId/reason rejected), `purgeExpiredQuarantine` (drops + returns expired; non-positive window rejected), and `FileInboundStore` durability: Date round-trip across instances (restart survival), mtime cross-process reload, durable `removeQuarantine`, corrupt-file THROWS instead of reading empty. |
+| `tests/unit/ingest-forwarding.test.ts` | new (2026-08-04) | `forwardQuarantined` receives content + recipients + pipeline reasons on quarantine; deliverable mail never forwarded; a reject is final (neither delivered nor forwarded); without the dep, quarantine still withholds (legacy behavior). |
+
+### 1.13 New source files — quarantine retention + real daemon auth (✅ FIXED 2026-08-04)
+
+| File | What it is |
+| --- | --- |
+| `src/adapters/inbound/verifier-auth.ts` (133 lines) | Bridges auth-email's `AuthVerifier` into the ingest `Authenticate` hook. `createVerifierAuthenticate(verifier, { timeoutMs?, onDegraded? })`: parses (or reuses) the MIME, extracts the From domain and **raw** header values from mailparser's `headerLines` (DKIM's `b=`/`bh=` must reach the verifier byte-intact), normalizes `::ffff:` IPv6-mapped peer IPs, calls `verifier.verify` under a wall-clock budget (`DEFAULT_VERIFY_TIMEOUT_MS = 5000`), and maps the contract `AuthVerdict` onto the pipeline's `AuthResults` via `verdictToAuthResults` — `neutral`/`temperror`/`permerror` collapse to `none` (neutral IS no-assertion; temperror is infrastructure noise; permerror must not spam-flag a sender for a syntax mistake); ARC always `none`. **Any failure degrades to `UNVERIFIED` (all-`none`)** — never a fabricated pass or fail. SPF evaluates the MAIL FROM domain per RFC 7208, falling back to the From domain when no envelope exists. |
+| `src/adapters/outbound/file-store.ts` (174 lines) | `FileInboundStore` — durable `InboundStore` (SYS-INB-004/006): disposition log + quarantine entries as JSON files under a directory, via a private `JsonKeyedStore` copy (identity-directory semantics: atomic temp+rename 0600, serialized writes, mtime-aware cross-process reload, ENOENT = empty, **any other read error / corrupt JSON THROWS** — a silently-empty quarantine store would drop held mail). Date fields round-trip as ISO strings. Holds **metadata only**; retained message content lives in the composing app's blob store via `entry.contentRef`. Pair with `RandomIds`. |
+| (auth-email) `services/auth-email/src/adapters/outbound/node-dns.ts` | The live-DNS adapter the daemon composes — see the auth-email deep-dive. |
 
 ---
 
@@ -207,7 +222,7 @@ The one network-facing adapter in these three services. Uses `smtp-server` and `
 | `id` | `string` | Minted by the adapter (`inb` prefix; UUID-suffixed in the daemon, daemon.ts:30). |
 | `from` / `to` | `string` / `string[]` | Header-derived; envelope recipients live on `AuthContext.rcptTo`, not here. |
 | `subject` / `body` | `string` | Body is HTML when present, else text (smtp-ingest.ts:100–102). |
-| `auth` | `AuthResults` | spf/dkim/dmarc/arc verdicts; the daemon currently hardcodes all-pass (daemon.ts:19). |
+| `auth` | `AuthResults` | spf/dkim/dmarc/arc verdicts. ✅ FIXED (2026-08-04): the daemon no longer hardcodes all-pass — it injects `createVerifierAuthenticate(new AuthVerifier(new NodeDns()))` (real SPF/DKIM/DMARC over live DNS; failure degrades to all-`none`, §1.13). |
 | `attachments` | `{ filename, sha256, sizeBytes }[]` | Metadata only — purity invariant; bytes are on `DeliverableAttachment.contentBase64`. |
 
 ### 2.3 PipelineConfig defaults
@@ -230,7 +245,7 @@ Invariants (all domain-enforced):
 - Only roster members transition entries — `assertReviewer` throws `PermissionDeniedError` (quarantine.ts:29–33).
 - Only `pending_review` entries can be released/denied — `ValidationError` otherwise (quarantine.ts:43–45, 57–59).
 - Transitions are immutable copies stamped with `reviewedBy`/`reviewedAt`/`reviewNote` (quarantine.ts:46, 60).
-- The default roster is **empty** (index.ts:63), i.e. deny-all until a deployment names reviewers (the admin console names `admin@acme.com`, §6.1).
+- The default roster is **empty**, i.e. deny-all until a deployment names reviewers. The operational composition (webmail, which owns the durable quarantine — §5) supplies a dynamic `rosterProvider`: the live directory's ACTIVE `super_admin`/`delegated_admin` users, keyed by **email** (`apps/webmail/lib/platform.ts`).
 
 ### 2.5 BecSignals / BecVerdict
 
@@ -312,16 +327,17 @@ Note what `process()` does **not** do: it never delivers mail (delivery is the a
 
 ## 5. Persistence ("DB") schema
 
-**This service has no database.** Every store is an in-process, `Map`/array-backed structure; nothing is durable on disk today. A daemon restart loses all of it.
+**This service has no database.** ✅ FIXED (2026-08-04) for the quarantine: a durable `FileInboundStore` now exists (§1.13) and the **webmail composition owns the operational quarantine** — entries + disposition log persist as JSON under `<IDENTITY_STORE_DIR>/quarantine` (`/data/quarantine` in prod) with retained message content as blobs under `/data/quarantine/content` (see data-stores.md). The daemon's own default profile remains in-memory, but it now *forwards* quarantined mail (content + reasons) to webmail, so nothing review-relevant depends on daemon-local memory anymore.
 
 | Store | Structure | Contents | Durability |
 | --- | --- | --- | --- |
-| `InMemoryInboundStore.log` | `DispositionLogEntry[]` (in-memory.ts:28) | One append-only row per processed message: id `disp-N`, messageId, from/to/subject, disposition, `stage:reason[]`, timestamp | **None** — process memory |
-| `InMemoryInboundStore.quarantine` | `Map<string, QuarantineEntry>` (in-memory.ts:29) | Keyed by `quar-N` id; state machine per §2.4 | **None** |
-| `CapturingJournal.journaled` | `{ messageId, disposition }[]` (in-memory.ts:64) | The SYS-INB-005 retention hand-off — in production this should reach compliance-archival; today it's a captured array | **None** |
-| `CapturingAudit.accesses` | `{ userId, messageId, justification, at }[]` (in-memory.ts:71) | SYS-INB-009 access log | **None** |
+| `FileInboundStore` (webmail-owned quarantine) | `quarantine.json` + `disposition-log.json` under `/data/quarantine` (file-store.ts) | `QuarantineEntry` incl. `from`/`to`/`subject`/`contentRef`; content blobs in `/data/quarantine/content` | **Durable** — atomic 0600 writes, mtime reload, fail-loud on corruption |
+| `InMemoryInboundStore.log` | `DispositionLogEntry[]` (in-memory.ts) | One append-only row per processed message: messageId, from/to/subject, disposition, `stage:reason[]`, timestamp | **None** — process memory (daemon default) |
+| `InMemoryInboundStore.quarantine` | `Map<string, QuarantineEntry>` (in-memory.ts) | State machine per §2.4 | **None** (daemon default; operationally superseded by the forward-to-webmail path) |
+| `CapturingJournal.journaled` | `{ messageId, disposition }[]` (in-memory.ts) | The SYS-INB-005 retention hand-off — in production this should reach compliance-archival; today it's a captured array | **None** |
+| `CapturingAudit.accesses` | `{ userId, messageId, justification, at }[]` (in-memory.ts) | SYS-INB-009 access log | **None** |
 
-Consequences worth stating plainly: the deployed daemon (daemon.ts:25) builds this in-memory profile, so **quarantined messages, disposition history, and audit records vanish on container restart** — and since only the deliverable envelope is POSTed to webmail, a quarantined message's *content* is only ever held in memory (the pipeline message is not persisted at all; the store holds metadata + reasons). Release in the admin console therefore cannot re-deliver original daemon-quarantined content (and the admin console's quarantine store is a *different* in-memory instance anyway — see §6.3).
+Consequences, updated: the daemon's **disposition history, journal capture, and audit records** still vanish on container restart (only its log lines persist). ✅ FIXED (2026-08-04): quarantined mail no longer does — `ingestRaw` forwards the full envelope + reasons to webmail `/api/inbound` (`disposition: 'quarantine'`), webmail records a durable entry with a `contentRef` blob, and a reviewer release **re-delivers the retained content** through webmail's shared filing path (`apps/webmail/lib/inbound-filing.ts`). Expired entries are purged by webmail's 60 s pump (`QUARANTINE_DAYS`, default 30), deleting their content blobs.
 
 ---
 
@@ -331,10 +347,10 @@ Consequences worth stating plainly: the deployed daemon (daemon.ts:25) builds th
 
 All paths under `apps/admin-console/`:
 
-- **Composition** — `lib/platform.ts:94–97` builds `createInboundSecurity({ config: DEFAULT_PIPELINE_CONFIG, roster: { reviewers: ['admin@acme.com'] } }).service`, held on `globalThis.__adminPlatform` to survive dev HMR (:54, 112–113). `ensureSecuritySeeded()` (:116–136) seeds two quarantined messages so the queue is populated: `seed-spoof` (all-auth-fail + spammy wording → the auth stage's `quarantine` wins) and `seed-malware` (clean auth, `invoice.exe` → sandbox `quarantine`).
-- **Page** — `app/(admin)/quarantine/page.tsx` (server component, `force-dynamic` :14): seeds, calls `platform.inbound.listQuarantine()` (:27), badges the pending count (:28, 35), renders a table of messageId / reason / status badge (`STATE_LABEL`, :16–23) / per-row `<QuarantineActions id state />` (:110).
-- **Actions client** — `components/quarantine-actions.tsx`: for non-pending entries renders "Reviewed" with no buttons (:26–28); for `pending_review`, Release + Deny buttons in a `useTransition` (:14–24) calling the server actions, then announcing the outcome in a **polite `role="status"` live region** (:53–55) and `router.refresh()`.
-- **Server actions** — `lib/security-actions.ts`: `releaseQuarantine`/`denyQuarantine` resolve the actor from the session (`getActor()`, silently no-op when absent — see §8 #9), call `platform.inbound.releaseQuarantine(id, actor.email, 'released via admin console')` (:13) / `denyQuarantine(...)` (:20), then `revalidatePath('/quarantine')`. ✅ FIXED (2026-08-04): the actions used to pass `actor.userId` against an email-keyed roster, so `assertReviewer` threw `PermissionDeniedError` for every real admin — `InboundDeps` gained an optional `rosterProvider` (dynamic roster wins over the static one, `application/inbound-service.ts:34,110`; tests "dynamic reviewer roster"), the console derives reviewers from ACTIVE `super_admin`/`delegated_admin` emails (`lib/platform.ts:95-112`), and the actions now pass `actor.email`.
+- **Composition** — `lib/platform.ts` builds `createInboundSecurity({ config: DEFAULT_PIPELINE_CONFIG, roster: { reviewers: [] }, rosterProvider })` — the static roster is a fallback only; the `rosterProvider` derives reviewers from ACTIVE `super_admin`/`delegated_admin` emails via `identity.service.listUsers()` — held on `globalThis.__adminPlatform` to survive dev HMR. This in-process instance is now the **local-dev fallback only** (§6.3). `ensureSecuritySeeded()` seeds two quarantined messages so the fallback queue is populated: `seed-spoof` (all-auth-fail + spammy wording → the auth stage's `quarantine` wins) and `seed-malware` (clean auth, `invoice.exe` → sandbox `quarantine`); ✅ FIXED (2026-08-04): it runs only when `quarantineSource() === 'local'`.
+- **Page** — `app/(admin)/quarantine/page.tsx` (server component, `force-dynamic`). ✅ FIXED (2026-08-04): the page no longer reads the console's in-process store directly — it calls `listQuarantineEntries()` from `lib/quarantine-client.ts`, which reviews the **webmail-owned durable quarantine over its secret-gated `/api/quarantine` API** (base derived from `WEBMAIL_INTERNAL_URL` or `WEBMAIL_INBOUND_URL`, auth `INBOUND_SECRET`). With no URL/secret configured (local dev), it falls back to the in-process demo store (`ensureSecuritySeeded()` runs only then). Rows now show subject / from / to alongside messageId, and the description states whether release re-delivers (webmail source) or is state-only (local demo).
+- **Actions client** — `components/quarantine-actions.tsx`: for non-pending entries renders "Reviewed" with no buttons; for `pending_review`, Release + Deny buttons in a `useTransition` calling the server actions, announcing the outcome in a `role="status"` live region (now **visible** on outcome, destructive-styled on failure) and `router.refresh()`. Release messaging reflects actual re-delivery: "delivered to N recipient(s)" vs "no retained content to re-deliver" (legacy entries).
+- **Server actions** — `lib/security-actions.ts`: `releaseQuarantine`/`denyQuarantine` resolve the actor from the session (`getActor()`; a missing actor now returns `{ok:false, error:'not signed in'}` rather than a silent no-op), call `reviewQuarantineEntry('release'|'deny', id, actor.email, note)` from `quarantine-client.ts` and return its `ReviewResult` to the UI, then `revalidatePath('/quarantine')`. Authorization is enforced by the owning service's roster (webmail-side), not here. ✅ FIXED (2026-08-04): the actions used to pass `actor.userId` against an email-keyed roster, so `assertReviewer` threw `PermissionDeniedError` for every real admin — `InboundDeps` gained an optional `rosterProvider` (dynamic roster wins over the static one; tests "dynamic reviewer roster"), reviewers are derived from ACTIVE `super_admin`/`delegated_admin` emails, and the actions pass `actor.email`.
 - **Sandboxed preview** — `components/quarantine-preview.tsx` (UI-RISK-13): read-only preview through `sanitizeEmailHtml` (:31), lock-icon caption "Links and scripts are disabled" (:46–49), and **separately-confirmed** Release vs Deny via a `role="alertdialog"` confirmation step (:67–96) so Deny can never be mistaken for Release. (Currently exercised by tests; the quarantine page table does not yet embed it.)
 - **Nav** — `components/admin-nav.tsx:26` (`/quarantine`, ShieldAlert icon).
 
@@ -343,29 +359,38 @@ All paths under `apps/admin-console/`:
 ```
 Internet MTA ──:25──▶ inbound container (deploy/docker/Dockerfile.daemon)
                         └─ tsx services/inbound-security/src/daemon.ts
-                             SMTP accept → mailparser → authenticate = AUTHENTICATED (v1)
-                             → InboundSecurityService.process()  [in-memory profile]
+                             SMTP accept → mailparser
+                             → authenticate = createVerifierAuthenticate(AuthVerifier(NodeDns))
+                               (real SPF/DKIM/DMARC over live DNS; 5 s budget;
+                                failure/timeout degrades to all-'none' → banner)
+                             → InboundSecurityService.process()
                              → disposition ∈ {deliver, banner}?
                                   yes → POST http://webmail:3000/api/inbound
                                         headers: x-inbound-secret: $INBOUND_SECRET
-                                  no  → withhold (log line only; store is in-memory)
+                             → disposition = quarantine?
+                                  forwardQuarantined → POST same endpoint with
+                                  disposition:'quarantine' + reasons (durable retention)
+                             → spam/reject → withhold (log line only; reject is final)
                              any error → SMTP 451 → sender retries
 webmail /api/inbound (apps/webmail/app/api/inbound/route.ts)
-  • 401 unless x-inbound-secret === process.env.INBOUND_SECRET (:76–79)
-  • validate payload, decode base64 attachments, 30 MiB cap → 413/400 (:6–7, 42–65, 93–98)
-  • recipients filtered to provisioned ACTIVE users (identity directory) (:100–103)
-  • per recipient: mailboxFor(rcpt).service.receive({...})  (:112–123)
+  • 401 unless x-inbound-secret === process.env.INBOUND_SECRET
+  • validate payload, decode base64 attachments, 30 MiB cap → 413/400 (BOTH paths)
+  • disposition:'quarantine' → retain envelope VERBATIM as a blob under
+    /data/quarantine/content + recordQuarantine entry (from/to/subject/contentRef);
+    NOT filed into any mailbox now — review via /api/quarantine
+  • else: recipients filtered to provisioned ACTIVE users (identity directory)
+  • per recipient: mailboxFor(rcpt).service.receive({...}) via lib/inbound-filing.ts
     — MailboxService.receive at services/mailbox/src/application/mailbox-service.ts:105
-  • returns { delivered, dropped }; drops are logged as mail destruction (:126–138)
-    and the daemon re-logs them container-side (daemon.ts:50–55)
+  • returns { delivered, dropped }; drops are logged as mail destruction
+    and the daemon re-logs them container-side
 ```
 
 - **Image** — `deploy/docker/Dockerfile.daemon`: node 20-alpine, `pnpm install --frozen-lockfile`, `ENV INBOUND_PORT=25`, `EXPOSE 25`, `CMD pnpm exec tsx services/inbound-security/src/daemon.ts` (:17–20). Binds :25 as root in-container ("no host setcap needed", :3–4). `MEDIASOUP_WORKER_BIN=/bin/true` skips the unrelated huddle-sfu native build on musl (:13).
 - **Compose** — `deploy/compose/docker-compose.prod.yml:88–100`: service `inbound`, image `mailbox-inbound`, `INBOUND_PORT=25`, `INBOUND_SECRET` required from `.env` (:95), `WEBMAIL_INBOUND_URL=http://webmail:3000/api/inbound` (:96), host port mapping `'25:25'` (:98), `depends_on: webmail`. The same `INBOUND_SECRET` reaches webmail/admin via the `x-app-env` anchor (:26), and the admin container reuses `WEBMAIL_INBOUND_URL` to deliver welcome emails (:80–82) — webmail stays the sole mailbox writer.
 
-### 6.3 Two disjoint service instances — read this before debugging
+### 6.3 Two disjoint service instances — ✅ FIXED (2026-08-04)
 
-The **daemon's** `InboundSecurityService` (daemon.ts:25) and the **admin console's** (platform.ts:94–97) are separate processes with separate in-memory stores. Mail quarantined by the deployed daemon is *not* what the admin console's quarantine page lists (that page shows its own seeded/in-process entries). Until stores are made durable and shared, the admin quarantine UI is a working demonstration of the review workflow, not an operational window onto the daemon.
+Historically the **daemon's** `InboundSecurityService` and the **admin console's** were separate processes with separate in-memory stores — mail quarantined by the deployed daemon was *not* what the admin console's quarantine page listed. This is resolved by moving the operational quarantine to a third place both can reach: **webmail owns the durable store** (it is the sole mailbox writer, so a release can genuinely re-deliver). The daemon forwards held mail to webmail's `/api/inbound` (`disposition:'quarantine'`); the admin console reviews **over HTTP** via webmail's secret-gated `/api/quarantine` (`apps/admin-console/lib/quarantine-client.ts`). The daemon-local and console-local in-memory stores still exist but are now demo/fallback surfaces only — the console's is used only when no webmail URL/secret is configured (local dev).
 
 ---
 
@@ -420,19 +445,19 @@ The **daemon's** `InboundSecurityService` (daemon.ts:25) and the **admin console
 | `onProcessed` fires with disposition/from/messageId/recipients | :112–119 |
 
 ### Admin-console side
-`apps/admin-console/test/quarantine-actions.test.tsx` (51 lines): reviewed entries show no buttons (:24–28); pending entries expose Release/Deny with a polite live region (:30–36); release calls the server action with the id and announces the outcome (:38–45); axe-clean (:47–50). `test/admin-surfaces.test.tsx` exercises `QuarantinePreview` (import at :4).
+`apps/admin-console/test/quarantine-actions.test.tsx`: reviewed entries show no buttons; pending entries expose Release/Deny with a polite live region; release announces the **actual delivery outcome** ("delivered to N recipient(s)"); a refusal renders as a visible error instead of claiming success; axe-clean. `test/admin-surfaces.test.tsx` exercises `QuarantinePreview`. ✅ FIXED (2026-08-04): new suites covering the end-to-end retention flow — `apps/admin-console/test/quarantine-client.test.ts` (source resolution webmail-vs-local, base derived from `WEBMAIL_INBOUND_URL`, list/review over HTTP, plain-text 403 and JSON 502 error surfacing, local fallback) and `apps/webmail/test/quarantine-route.test.ts` (`/api/inbound` retains entry + content blob and files nothing; malformed base64 still rejected; `/api/quarantine` secret gate, ISO listing without `contentRef`, **release by a rostered admin re-delivers**, non-rostered 403 leaves the entry pending, deny delivers nothing, **failed re-delivery reverts to pending**, 404/409 mapping).
 
 ---
 
 ## 8. Risks / gaps
 
-1. **Daemon hardcodes all-pass authentication (the big one).** `daemon.ts:19` marks every message `spf/dkim/dmarc: 'pass'`, so the auth stage (pipeline.ts:75–87) can never fire in production — no DMARC quarantine, no spoof spam-marking, no unauthenticated banner. Documented v1 stance with a TODO to wire `mailauth` into the `authenticate` hook (daemon.ts:10–12, smtp-ingest.ts:63–66). Until then the deployed filter is effectively spam-terms + sandbox + content rules only.
+1. **Daemon hardcodes all-pass authentication (the big one).** ✅ FIXED (2026-08-04): `daemon.ts` now injects `createVerifierAuthenticate(new AuthVerifier(new NodeDns()))` — real SPF/DKIM/DMARC over live DNS from `@email-platform/auth-email` (public-barrel import; new `NodeDns` adapter). The bridge (`src/adapters/inbound/verifier-auth.ts`) maps `neutral`/`temperror`/`permerror` → `none`, runs under a 5 s timeout, and **any failure degrades to all-`none`** (delivered with a banner) — never a fabricated pass or fail. The auth stage's DMARC quarantine / spoof spam-marking / unauthenticated banner now fire in production. Residual v1 limits (inherited from auth-email, see its §8): SPF is the IPv4 subset (a/mx/ptr skipped) and DKIM canonicalization is simplified, so DMARC quarantine effectively gates on SPF alignment — which is exactly the forged-From case.
 2. **BEC engine not wired into `process()`.** `evaluateBec` (bec.ts:52) is tested and complete but nothing outside tests calls it; `InboundMessage` doesn't even carry display name/reply-to, so integration requires adapter-level scoring. SYS-INB-008's *engine* exists; its *enforcement* does not.
 3. **SLA/efficacy modules not wired either.** `withinLatencyBudget`, `sandboxEnabledForOu` (per-OU rollout), and `evaluateEfficacy` (sla.ts) have no production caller — no measurement pipeline feeds `ThreatSample`s, and `PipelineConfig.sandboxEnabled` is global, ignoring the OU-staged rollout the SLA module models.
 4. **`spamScore` string round-trip.** `runPipeline` re-derives the numeric score by parsing `stages[1].reason.split('=')[1]` (pipeline.ts:144) — brittle coupling to the reason format at :97 and to spam being index 1. A stage reorder or reason rewording silently yields `NaN`/0.
-5. **Nothing durable.** Quarantine entries, disposition log, journal capture, and audit log all live in process memory (§5) — a restart erases the review queue and the SYS-INB-005/006/009 evidence trail. The capturing journal also never actually reaches compliance-archival in any composition today.
-6. **Quarantine holds metadata only.** Neither the daemon nor the store persists the raw message for quarantined mail, so "release" cannot re-deliver original content (and the admin console's release operates on a *different* in-memory instance than the daemon's — §6.3). Release currently flips state; it does not deliver.
-7. **Daemon roster is empty.** `createInboundSecurity()` defaults `reviewers: []` (index.ts:63) and daemon.ts doesn't override it, so no principal could ever release daemon-held mail even if the stores were shared.
+5. **Nothing durable.** ✅ PARTLY FIXED (2026-08-04): the review queue is now durable — quarantine entries + disposition log persist in webmail's `FileInboundStore` under `/data/quarantine` (with content blobs), surviving restarts (§5). Still open: the **daemon's own** disposition log, journal capture, and audit log remain in process memory, and the capturing journal never actually reaches compliance-archival in any composition today.
+6. **Quarantine holds metadata only.** ✅ FIXED (2026-08-04): `ingestRaw` forwards the full envelope (content + attachments + reasons) via `forwardQuarantined` → webmail retains it verbatim as a blob (`contentRef`) → release re-delivers through the same `fileInboundMessage` path live delivery uses, and a failed re-delivery **reverts the entry to pending** so it can be retried. Legacy metadata-only entries (pre-retention) still release as a state transition only. Rejects remain final and are never retained.
+7. **Daemon roster is empty.** ✅ FIXED (2026-08-04) — by making it irrelevant: review no longer happens against the daemon's service instance. The webmail-owned quarantine's roster is a `rosterProvider` over the live directory (ACTIVE `super_admin`/`delegated_admin` emails), enforced by webmail's `/api/quarantine`.
 8. **Naive spam/content matching.** Substring matching over subject+body means `SPAM_TERMS`/`contentRules` hit inside HTML markup, quoted text, and URLs; raw-IP regex misses IPv6 and obfuscated forms. Fine for the current profile, not an efficacy-bar engine (SYS-NFR-017 is aspirational until #3 closes).
-9. **Silent no-op on missing actor.** `security-actions.ts:9,15` return silently when `getActor()` is null — the UI shows a success-shaped refresh with nothing changed. Low-severity UX trap.
+9. **Silent no-op on missing actor.** ✅ FIXED (2026-08-04): `security-actions.ts` now returns `{ok:false, error:'not signed in'}` when `getActor()` is null, and `quarantine-actions.tsx` renders failures as a visible destructive-styled status instead of a success-shaped refresh.
 10. **`viewForInvestigation` audits but does not gate.** It records the justification (SYS-INB-009) yet returns nothing and protects nothing — any content-view code path could skip calling it; there's no enforcement that viewing goes through the audit.

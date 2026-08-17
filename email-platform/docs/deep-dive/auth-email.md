@@ -21,8 +21,9 @@ services/auth-email/
 │   ├── ports/outbound/
 │   │   └── dns.ts              (4 lines)  DnsPort interface
 │   ├── adapters/outbound/
-│   │   └── in-memory-dns.ts   (15 lines)  InMemoryDns fake zone
-│   └── index.ts               (17 lines)  barrel + createAuthEmail factory
+│   │   ├── in-memory-dns.ts   (15 lines)  InMemoryDns fake zone
+│   │   └── node-dns.ts        (21 lines)  NodeDns — real TXT resolver ✅ FIXED (2026-08-04)
+│   └── index.ts               (18 lines)  barrel + createAuthEmail factory
 └── tests/unit/
     ├── spf-dmarc.test.ts      (66 lines)
     ├── dkim-verify.test.ts    (79 lines)
@@ -95,13 +96,17 @@ Header comment (`dkim.ts:3-7`): "Relaxed-ish canonicalization over a chosen head
 
 `DnsPort` (`dns.ts:2-4`): a single method `txt(name): Promise<string[] | undefined>`. The comment (`dns.ts:1`) notes it is "stubbed in dev; a real resolver is an adapter swap — Doc-1 §11.1".
 
-### `src/adapters/outbound/in-memory-dns.ts` — the only adapter
+### `src/adapters/outbound/in-memory-dns.ts` — the fake-zone adapter
 
 `InMemoryDns` (`in-memory-dns.ts:4-15`): a `Map<string, string[]>` zone; `set(name, txts)` lowercases the name and returns `this` for chaining (`:7-10`); `txt(name)` lowercases and looks up (`:12-14`). Used by tests and the default factory.
 
+### `src/adapters/outbound/node-dns.ts` — the real resolver ✅ FIXED (2026-08-04)
+
+`NodeDns` (`node-dns.ts:11-21`): the production `DnsPort` adapter ("the adapter swap Doc-1 §11.1 anticipated") over `node:dns/promises` `resolveTxt`. TXT records arrive chunked (255-byte strings); each record's chunks are joined so SPF/DKIM/DMARC values parse whole. **Every failure — NXDOMAIN, no data, timeout, servfail — resolves to `undefined` ("no record")**, which the evaluators treat as `none`: inbound auth fails OPEN to unauthenticated (banner) rather than inventing a pass or a fail from an infrastructure error. Composed by the inbound-security daemon (see §6).
+
 ### `src/index.ts` — barrel + factory
 
-Re-exports all four domain modules, the verifier, `DnsPort`, and `InMemoryDns` (`index.ts:1-7`). `createAuthEmail(dns = new InMemoryDns())` (`index.ts:12-17`) returns `{ verifier: new AuthVerifier(dns), dns }` — the returned `dns` handle is how tests seed the zone.
+Re-exports all four domain modules, the verifier, `DnsPort`, `InMemoryDns`, and (✅ FIXED 2026-08-04) `NodeDns`. `createAuthEmail(dns = new InMemoryDns())` returns `{ verifier: new AuthVerifier(dns), dns }` — the returned `dns` handle is how tests seed the zone.
 
 ---
 
@@ -216,8 +221,8 @@ The interesting part of this class is the **async-DNS → sync-TxtLookup bridge*
 
 auth-email is the **only** service of the three with a formal hexagon:
 
-- **Outbound port**: `DnsPort` — `src/ports/outbound/dns.ts:2-4`, one method `txt(name): Promise<string[] | undefined>`. It is the service's single I/O seam; a production resolver (e.g. the `NodeDnsVerifier` pattern used by identity-directory in `apps/admin-console/lib/platform.ts:74`) would be "an adapter swap" per the port comment.
-- **Adapter**: `InMemoryDns` — `src/adapters/outbound/in-memory-dns.ts:4-15`, a lowercased-name `Map` zone with chainable `set`. This is the only adapter that exists; there is **no production DNS adapter in this service today**.
+- **Outbound port**: `DnsPort` — `src/ports/outbound/dns.ts:2-4`, one method `txt(name): Promise<string[] | undefined>`. It is the service's single I/O seam.
+- **Adapters**: `InMemoryDns` — `src/adapters/outbound/in-memory-dns.ts:4-15`, a lowercased-name `Map` zone with chainable `set` (tests + default factory). ✅ FIXED (2026-08-04): the anticipated production adapter now exists — `NodeDns` (`src/adapters/outbound/node-dns.ts`), a real TXT resolver over `node:dns/promises` that maps every resolver failure to `undefined` ("no record" → `none`; fail-open, never a fabricated verdict). The inbound daemon composes it (§6).
 - **Domain purity**: everything in `src/domain/` is synchronous and I/O-free; `spf.ts` takes DNS as a function argument, `dkim.ts` takes the public key as a string argument, `dmarc.ts`/`policy-records.ts` are pure parsers/calculators. The application layer (`AuthVerifier`) is the only class that touches the port.
 - **Factory**: `createAuthEmail(dns = new InMemoryDns())` (`src/index.ts:12-17`) wires the default.
 
@@ -234,7 +239,7 @@ Contrast (per the platform convention): deliverability declares its `Clock`/`Blo
 - The only durable-looking state is `InMemoryDns.zone` (`in-memory-dns.ts:5`) — a dev/test fixture, not persistence.
 
 **What a durable/production deployment would need:**
-1. A real `DnsPort` adapter (system resolver with timeouts → mapping resolver failures to `temperror`, which the current code never emits).
+1. A real `DnsPort` adapter. ✅ FIXED (2026-08-04): `NodeDns` exists (`src/adapters/outbound/node-dns.ts`) — though it deliberately maps resolver failures to `undefined`/"no record" (→ `none`, fail-open) rather than to `temperror`, which the codebase still never emits; the timeout budget lives in the consuming daemon's `createVerifierAuthenticate` (5 s), not here.
 2. A DKIM **key store** — `buildDkimSignature` takes `privateKeyPem` as an argument; today keys live in identity-directory's domain registrations (webmail's outbound signer resolves them from `reg.dkim.privateKey`, `apps/webmail/lib/platform.ts:285-291`) — auth-email itself stores none.
 3. A **rua ingestion store** if aggregate reports should accumulate: `summarizeAggregateReport` is a pure function over a report you already have; nothing fetches, parses XML, or persists summaries.
 4. An **MTA-STS state record** (`mode`, `testingSince`, policy `id`) so `canEnforceMtaSts` has a real `testingSince` to check — currently the caller must supply it.
@@ -243,14 +248,14 @@ Contrast (per the platform convention): deliverability declares its `Clock`/`Blo
 
 ## 6. UI flow
 
-**The striking finding: `AuthVerifier` is wired into nothing.** A repo-wide search for `@email-platform/auth-email` finds exactly two references: the service's own `package.json` and a **declared-but-unused** dependency in `tests/e2e/package.json:21` (`tests/e2e/src/flows.test.ts` never imports it — it hard-codes verdicts, see below).
+**The original striking finding — "`AuthVerifier` is wired into nothing" — is no longer true.** ✅ FIXED (2026-08-04): the inbound-security **MX daemon** now composes it: `services/inbound-security/src/daemon.ts` wires `authenticate: createVerifierAuthenticate(new AuthVerifier(new NodeDns()))` (public-barrel import of `@email-platform/auth-email` — the huddle-sfu composition precedent), so every message arriving on :25 gets a real SPF/DKIM/DMARC verdict over live DNS. The bridge (`services/inbound-security/src/adapters/inbound/verifier-auth.ts`) maps the contract `AuthVerdict` onto the pipeline's `AuthResults` (`neutral`/`temperror`/`permerror` → `none`; ARC always `none`), enforces a 5 s wall-clock budget, and degrades to all-`none` on any failure — never a fabricated pass/fail.
 
-- **Inbound path**: inbound-security consumes a *pre-computed* auth verdict. Its pipeline reads `const { dmarc, spf, dkim } = msg.auth` and quarantines on `dmarc === 'fail'`, marks spam on `spf-fail-no-dkim` (`services/inbound-security/src/domain/pipeline.ts:76-81`), and scores `dkim === 'fail'` (`pipeline.ts:95`) — but the `auth` field arrives as literal data. The admin-console seed supplies it by hand: `auth: { spf: 'fail', dkim: 'fail', dmarc: 'fail', arc: 'none' }` (`apps/admin-console/lib/platform.ts:125,134`), and the e2e flow does the same (`tests/e2e/src/flows.test.ts:103`). No production code path calls `AuthVerifier.verify` to produce that verdict.
+- **Inbound path**: the pipeline still consumes a caller-supplied verdict (`const { dmarc, spf, dkim } = msg.auth` — quarantine on `dmarc === 'fail'`, spam on `spf-fail-no-dkim`, `services/inbound-security/src/domain/pipeline.ts:76-81`, dkim-fail scoring at `:95`) — but in the deployed daemon that verdict is now **produced by `AuthVerifier.verify`**, not hardcoded. Still supplying literal verdicts by hand: the admin-console demo seed (`apps/admin-console/lib/platform.ts` — spoof/malware fixtures) and the e2e flow (`tests/e2e/src/flows.test.ts:103`); those are test/demo surfaces, not production paths.
 - **Outbound DKIM signing** does **not** use this service either: webmail's SMTP relay signs via its own `DkimSignConfig` in the mailbox service (`services/mailbox/src/adapters/outbound/smtp-relay.ts:6,53-59,94-97`), resolved per-From-domain from identity-directory registrations (`apps/webmail/lib/platform.ts:285-291`, wired at `:477`).
 - **Admin console**: the Domains page speaks about SPF/DKIM/DMARC ("we verify deliverability (MX, SPF, DKIM, DMARC)", `apps/admin-console/app/(admin)/domains/page.tsx:96`) but that verification is identity-directory's `NodeDnsVerifier` record grading (`apps/admin-console/lib/platform.ts:74`), not this service. The dashboard shows a "DMARC reject enforced" stat from admin-control-plane policy (`apps/admin-console/app/(admin)/dashboard/page.tsx:36-39`), and the Policy page toggles `dmarcRejectEnforced` (`apps/admin-console/app/(admin)/policy/page.tsx:28`) — again a policy flag, not an evaluation by auth-email.
 - **Webmail**: zero references.
 
-So auth-email is currently a **complete but unplugged capability**: contract-compatible with the pipeline that would consume it (`AuthVerdict` from `packages/contracts/src/events.ts:19-25` is exactly the shape `msg.auth` needs, minus `arc`), exercised only by its own unit tests.
+So auth-email is now **plugged in on the inbound path** (the one its verdict shape was built for). Surfaces that remain un-wired to this service, deliberately or not: outbound DKIM signing (mailbox's own `SmtpRelayOutbound` signer), the admin console's domain record grading (identity-directory's `NodeDnsVerifier`), webmail (zero references), and the e2e suite's declared-but-unused dependency (`tests/e2e/package.json:21` — it still hard-codes verdicts). Policy-records helpers (rua/MTA-STS/TLS-RPT/BIMI) also still have no production caller.
 
 ---
 
@@ -300,7 +305,7 @@ So auth-email is currently a **complete but unplugged capability**: contract-com
 2. **Naive `orgDomain`** (`dmarc.ts:38-42`): last-two-labels breaks on multi-label public suffixes — `orgDomain('acme.co.uk') === 'co.uk'`, so *any* `.co.uk` sender relaxed-aligns with any other `.co.uk` domain. That converts relaxed alignment into a spoofing hole for ccTLD-registered domains. A public-suffix list is the fix.
 3. **IPv4-only SPF subset** (`spf.ts:18-39,62-71`): no `ip6:`, and `a`/`mx`/`exists`/`ptr` are skipped silently. Mail from IPv6 senders or from domains whose SPF relies on `a`/`mx` will evaluate `neutral` even when it should pass — and, worse, a legitimate sender authorized via `mx` followed by `-all` evaluates **fail**. Include results other than pass are swallowed rather than propagating permerror (`spf.ts:66-70`).
 4. **`temperror` unreachable**: the result type declares it but no code path emits it; a production DNS adapter timing out would surface as an exception from `dns.txt`, not a graceful `temperror` verdict — `AuthVerifier.verify` has no try/catch.
-5. **AuthVerifier unwired** (§6): the platform's inbound pipeline trusts caller-supplied `auth` verdicts (`services/inbound-security/src/domain/pipeline.ts:76`); until an MTA edge calls `AuthVerifier.verify`, DMARC enforcement is a simulation. The `tests/e2e/package.json:21` dependency on auth-email is dead weight.
+5. **AuthVerifier unwired** (§6). ✅ FIXED (2026-08-04): the MTA edge now calls it — the inbound daemon injects `createVerifierAuthenticate(new AuthVerifier(new NodeDns()))`, so DMARC enforcement runs for real on port-25 mail (with the fail-open degradation posture described in §6). Note the enforcement quality is bounded by risks #1–#3 above: with the IPv4-subset SPF and simplified DKIM, DMARC quarantine in practice gates on SPF alignment. The `tests/e2e/package.json:21` dependency remains dead weight.
 6. **DKIM subset**: fixed header canon (no `simple`), no body canonicalization step distinct from the caller's input, no `l=`/`t=`/`x=` tags, verifier's `b=`-stripping regex (`dkim.ts:73`) assumes well-formed single-`b=` values, and `AuthVerifier` re-implements tag parsing inline (`auth-verifier.ts:44-51`) instead of reusing `parseDkimSignature` — a drift risk between the two parsers.
 7. **Gates are advisory**: `buildMtaStsPolicy` and `buildBimiRecord` do not internally enforce `canEnforceMtaSts` / `canPublishBimi`; a careless caller can render an enforce policy on day 1 or a BIMI record at `p=none`.
 8. **rua summarization is not alignment-aware** (`policy-records.ts:52`): a row passing raw SPF from a non-aligned domain counts as "passing", overstating DMARC health relative to what receivers actually enforced; and `passRate = 1` for an empty report (`:64`) can read as "healthy" when it means "no data".

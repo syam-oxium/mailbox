@@ -7,7 +7,8 @@ import {
   CardTitle,
 } from '@email-platform/ui';
 import { ShieldAlert, Mail } from 'lucide-react';
-import { platform, ensureSecuritySeeded } from '@app/lib/platform';
+import { ensureSecuritySeeded } from '@app/lib/platform';
+import { listQuarantineEntries, quarantineSource } from '@app/lib/quarantine-client';
 import { PageShell } from '@app/components/page-shell';
 import { QuarantineActions } from '@app/components/quarantine-actions';
 
@@ -23,14 +24,21 @@ const STATE_LABEL: Record<
 };
 
 export default async function QuarantinePage() {
-  await ensureSecuritySeeded();
-  const entries = await platform.inbound.listQuarantine();
+  // The durable quarantine lives in WEBMAIL (sole store + mailbox writer); this page reviews it
+  // over the secret-gated internal API. The in-process demo store (seeded below) is only the
+  // fallback when no webmail URL/secret is configured (local dev).
+  if (quarantineSource() === 'local') await ensureSecuritySeeded();
+  const { source, entries } = await listQuarantineEntries();
   const pending = entries.filter((e) => e.state === 'pending_review').length;
 
   return (
     <PageShell
       title="Quarantine"
-      description="Review messages held by inbound security."
+      description={
+        source === 'webmail'
+          ? 'Review messages held by inbound security. Releasing re-delivers the retained message.'
+          : 'Review messages held by inbound security (local demo store — no retained content).'
+      }
       width="wide"
       actions={<Badge variant={pending > 0 ? 'destructive' : 'secondary'}>{pending} pending</Badge>}
     >
@@ -99,7 +107,26 @@ export default async function QuarantinePage() {
                             >
                               <Mail className="size-4" />
                             </span>
-                            <span className="font-medium break-all">{e.messageId}</span>
+                            <div className="min-w-0">
+                              {e.subject ? (
+                                <div className="font-medium break-words">{e.subject}</div>
+                              ) : null}
+                              {e.from ? (
+                                <div className="text-xs text-muted-foreground break-all">
+                                  From {e.from}
+                                  {e.to?.length ? ` · to ${e.to.join(', ')}` : ''}
+                                </div>
+                              ) : null}
+                              <div
+                                className={
+                                  e.subject || e.from
+                                    ? 'text-xs text-muted-foreground/70 break-all'
+                                    : 'font-medium break-all'
+                                }
+                              >
+                                {e.messageId}
+                              </div>
+                            </div>
                           </div>
                         </td>
                         <td className="px-4 py-3 text-muted-foreground">{e.reason}</td>

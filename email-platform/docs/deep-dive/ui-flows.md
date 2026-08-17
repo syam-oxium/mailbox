@@ -93,17 +93,22 @@ sequenceDiagram
    spamStage (term/raw-IP-link/DKIM-fail scoring, threshold 5) → sandboxStage (malicious
    sha256→reject; dangerous extensions exe/scr/js/vbs/bat/cmd/jar→quarantine) → contentStage.
    Dispositions escalate `deliver<banner<spam<quarantine<reject`; only `{deliver, banner}` are
-   DELIVERABLE. ⚠ v1: the daemon **hardcodes an all-pass auth verdict** (`daemon.ts:19` —
-   real SPF/DKIM/DMARC wiring is a documented TODO), and quarantined mail stays in the
-   daemon's **in-memory** store (see flow 17).
+   DELIVERABLE. ✅ FIXED (2026-08-04): the daemon no longer hardcodes an all-pass auth verdict —
+   it wires `createVerifierAuthenticate(new AuthVerifier(new NodeDns()))` (real SPF/DKIM/DMARC
+   over live DNS from `@email-platform/auth-email`; 5 s budget; any failure degrades to
+   all-`none` → banner, never a fabricated pass/fail), and quarantined mail is **forwarded to
+   webmail for durable retention** instead of dying in daemon memory (see flow 17).
 3. Deliverable envelopes are POSTed to **`POST /api/inbound`** on webmail
-   (`WEBMAIL_INBOUND_URL`, `x-inbound-secret: INBOUND_SECRET`).
-4. `wm:app/api/inbound/route.ts` (force-dynamic `:4`): verifies the secret; decodes
-   attachments with a **base64 round-trip check** and a **30 MB total cap**
-   (`:7`, `decodeAttachments :41-66`, rejecting 400/413); then for each recipient that is an
-   **ACTIVE provisioned user**, calls `mailboxFor(rcpt).service.receive(...)` — unknown
-   recipients are **dropped and logged** ("mail destruction" is deliberate and silent to the
-   sender; the route reports a `delivered` count). Webmail is the **sole mailbox writer**.
+   (`WEBMAIL_INBOUND_URL`, `x-inbound-secret: INBOUND_SECRET`); quarantined envelopes go to
+   the **same endpoint** with `disposition:'quarantine'` + reasons (flow 17).
+4. `wm:app/api/inbound/route.ts` (force-dynamic): verifies the secret; decodes attachments
+   with a **base64 round-trip check** and a **30 MB total cap** (shared
+   `wm:lib/inbound-filing.ts` `decodeAttachments`, rejecting 400/413 — both paths); a
+   quarantine payload is retained durably (flow 17) and filed into no mailbox; otherwise for
+   each recipient that is an **ACTIVE provisioned user**, `fileInboundMessage` calls
+   `mailboxFor(rcpt).service.receive(...)` — unknown recipients are **dropped and logged**
+   ("mail destruction" is deliberate and silent to the sender; the route reports a
+   `delivered` count). Webmail is the **sole mailbox writer**.
 5. `MailboxService.receive` (`services/mailbox/src/application/mailbox-service.ts`): threads
    via `resolveThreadId` (References → normalized-subject **scoped to correspondent overlap** —
    the wrong-thread fix), persists attachment bytes to the blob store, applies `applyRules`
@@ -131,8 +136,11 @@ sequenceDiagram
     W->>W: verify secret, 30MB cap, base64 round-trip
     W->>M: receive() per ACTIVE recipient (unknown → drop+log)
     M->>F: thread + rules + vacation → StoredMessage (atomic write)
-  else quarantine/reject
-    I->>I: hold in daemon-local in-memory quarantine (flow 17)
+  else quarantine
+    I->>W: POST envelope + disposition:'quarantine' + reasons (same secret)
+    W->>W: retain verbatim: content blob + durable entry (flow 17)
+  else spam/reject
+    I->>I: withhold (log line only; reject is final, never forwarded)
   end
   U->>F: next request re-reads file (manual refresh — no push)
 ```
@@ -678,55 +686,62 @@ sequenceDiagram
 
 ## 17. Quarantine — release / deny
 
-**The UI chain:**
-1. `/quarantine` (`adm:app/(admin)/quarantine/page.tsx`, force-dynamic) — `ensureSecuritySeeded()`
-   then `platform.inbound.listQuarantine()` renders the held-message table with per-row
-   `QuarantineActions` (`adm:components/quarantine-actions.tsx`).
-2. Release/Deny → `releaseQuarantine(id)` / `denyQuarantine(id)`
-   (`adm:lib/security-actions.ts`) pass **`actor.email`** as the reviewer identity
-   (`:13,:20`) → `InboundSecurityService.releaseQuarantine / denyQuarantine`
-   (`services/inbound-security/src/application/inbound-service.ts:85,92`) → domain
-   `release`/`deny` (`domain/quarantine.ts:35-56`), which require state `pending_review` and
-   gate on `assertReviewer(roster, reviewer)` (`:29-33`) → `revalidatePath('/quarantine')`
-   and a polite live-region announcement.
-3. **Reviewer roster (fixed in the current tree):** the actions historically passed
+✅ FIXED (2026-08-04): the three defects previously documented here — two disconnected
+in-memory stores, no content retention (release could never re-deliver), and the daemon's
+empty roster — are closed by making **webmail the owner of one durable quarantine** and
+turning the admin console into its HTTP client.
+
+**The end-to-end chain:**
+1. **Hold + forward** — the MX daemon's pipeline decides `quarantine` (real auth verdicts now
+   feed it, flow 3); `ingestRaw`'s `forwardQuarantined` POSTs the **full deliverable envelope**
+   (content + base64 attachments) plus the pipeline's `stage:reason` list to webmail
+   `/api/inbound` with `disposition:'quarantine'` (same `x-inbound-secret` channel). Rejects
+   are final and never forwarded.
+2. **Retain durably** — `wm:app/api/inbound/route.ts` validates attachments (same 400/413 gates
+   as live delivery), stores the envelope **verbatim** as a blob under
+   `/data/quarantine/content`, and records a `pending_review` entry
+   (`recordQuarantine`: from/to/subject/`contentRef`) in the durable `FileInboundStore` at
+   `/data/quarantine` (data-stores §2.14). Restart-safe.
+3. **Review over HTTP** — `/quarantine` (`adm:app/(admin)/quarantine/page.tsx`) lists via
+   `listQuarantineEntries()` (`adm:lib/quarantine-client.ts`) → webmail's secret-gated
+   **`GET /api/quarantine`** (base from `WEBMAIL_INTERNAL_URL` or derived from
+   `WEBMAIL_INBOUND_URL`; local in-process demo store only as unconfigured fallback).
+4. **Release re-delivers** — `releaseQuarantine(id)` (`adm:lib/security-actions.ts`) →
+   `reviewQuarantineEntry('release', id, actor.email, note)` → webmail
+   **`POST /api/quarantine`**: the roster (live-directory ACTIVE
+   `super_admin`/`delegated_admin` emails via `rosterProvider`) authorizes; domain
+   `release()` transitions the entry; the retained blob is decoded and re-filed through the
+   **shared** `wm:lib/inbound-filing.ts` (`fileInboundMessage` — the exact path live delivery
+   uses). The UI announces the real outcome ("delivered to N recipient(s)"). A failed
+   re-delivery **reverts the entry to pending** (502, visible error, retryable). Deny marks
+   the entry without delivering. Legacy metadata-only entries release as state-only.
+5. **Expiry** — webmail's 60 s pump purges entries older than `QUARANTINE_DAYS` (default 30)
+   and deletes their content blobs.
+6. **Reviewer roster (earlier fix, still current):** the actions historically passed
    `actor.userId` (a UUID) against a static email roster (`['admin@acme.com']`), so every
-   click threw `PermissionDeniedError` and the row never transitioned. The fix is two-sided:
-   `InboundDeps` gained an optional **`rosterProvider`** consulted instead of the static
-   roster (`inbound-service.ts:34`, used at `:110`; "dynamic reviewer roster" tests in
-   `inbound-security.test.ts`), and the admin platform supplies one that derives reviewers
-   from the **live directory** — the emails of active `super_admin`/`delegated_admin` users
-   (`adm:lib/platform.ts:100-103`) — while the actions pass `actor.email`. Any active admin
-   can now release/deny, and the roster tracks provisioning changes with no rebuild.
-
-**Still open (document-of-record):**
-
-- **Two disconnected in-memory quarantine stores.** Real quarantined mail is held by the
-  **inbound daemon's** process-local store inside the `inbound` container (flow 3 — its
-  pipeline decides `quarantine` and simply never POSTs `/api/inbound`); the admin console's
-  `platform.inbound` is a **separate** in-memory instance populated only by
-  `ensureSecuritySeeded()`'s demo entries (spoof + `invoice.exe`, `adm:lib/platform.ts:115`).
-  The admin UI therefore reviews its own instance's entries, and a release cannot re-deliver
-  a daemon-held message anyway: quarantined message **content is not retained** anywhere
-  durable, and no bridge exists to POST a held envelope to `/api/inbound` on release. Both
-  stores also evaporate on restart (no durable quarantine file — data-stores §2.13). The
-  daemon side additionally ships an **empty reviewer roster** and the v1 **all-pass auth
-  verdict** stance (flow 3).
+   click threw `PermissionDeniedError`. `InboundDeps` gained an optional **`rosterProvider`**
+   consulted instead of the static roster; the operational one now lives in **webmail's**
+   composition (the store owner) and the actions pass `actor.email`. Any active admin can
+   release/deny, and the roster tracks provisioning changes with no rebuild.
 
 ```mermaid
 sequenceDiagram
-  participant I as inbound daemon (real quarantine, in-memory)
-  participant Q as /quarantine page (admin)
-  participant P as admin platform.inbound (separate in-memory store)
-  participant A as releaseQuarantine(id)
-  participant D as domain release()
-  Note over I,P: TWO stores — never connected (still open)
-  Q->>P: listQuarantine()
-  Q->>A: click Release
-  A->>D: release(id, actor.email, note)
-  D->>D: assertReviewer(rosterProvider() → active admin emails) ✓
-  D-->>A: state → released; revalidatePath
-  Note over I: daemon-held mail is untouched — content not retained,<br/>no re-delivery bridge to /api/inbound yet
+  participant I as inbound daemon (MX)
+  participant W as webmail /api/inbound
+  participant S as /data/quarantine (durable store + content blobs)
+  participant Q as /quarantine page (admin console)
+  participant R as webmail /api/quarantine
+  I->>W: POST envelope + disposition:'quarantine' + reasons (x-inbound-secret)
+  W->>S: blob put (verbatim envelope) + recordQuarantine(from/to/subject/contentRef)
+  Q->>R: GET list (quarantine-client, same secret)
+  Q->>R: POST release (id, reviewer = actor.email)
+  R->>R: rosterProvider() → active admin emails; assertReviewer ✓
+  R->>S: read contentRef blob
+  R->>R: fileInboundMessage() — same in-process filing path as live delivery
+  alt re-delivery fails
+    R->>S: revert entry → pending (retryable)
+  end
+  Note over S: 60 s pump purges entries older than QUARANTINE_DAYS (30)<br/>and deletes their blobs
 ```
 
 ---
@@ -750,9 +765,12 @@ sequenceDiagram
   never enter effect dependency arrays by identity.
 - **Recently fixed (current tree)**: outbox release via the 60-s pump (flow 6); quarantine
   reviewer roster via `rosterProvider` + `actor.email` (flow 17); tasks/calendar `RandomIds`
-  over durable repos and `FileMailboxRepo` fail-loud (data-stores §3/§6).
-- **Known open gaps (verified)**: quarantine dual stores with no content retention or
-  re-delivery bridge, daemon empty roster + all-pass auth stance (flows 3, 17); huddle store
-  dir alignment being finalized (flow 10); calendar Day/Month views "Coming soon";
-  `sendInvite`'s .ics captured by the iMIP port in demo composition; BEC engine evaluated but
-  not wired into `runPipeline`.
+  over durable repos and `FileMailboxRepo` fail-loud (data-stores §3/§6); ✅ 2026-08-04:
+  real daemon SPF/DKIM/DMARC via `createVerifierAuthenticate(AuthVerifier(NodeDns))` with
+  degrade-to-none posture (flow 3), and the durable webmail-owned quarantine with content
+  retention, HTTP review, release-re-delivers (+ revert-on-failure), and `QUARANTINE_DAYS`
+  expiry (flow 17, data-stores §2.14).
+- **Known open gaps (verified)**: huddle store dir alignment being finalized (flow 10);
+  calendar Day/Month views "Coming soon"; `sendInvite`'s .ics captured by the iMIP port in
+  demo composition; BEC engine evaluated but not wired into `runPipeline`; the daemon's own
+  disposition log / journal / audit capture remain in-memory (inbound-security §8 #5).

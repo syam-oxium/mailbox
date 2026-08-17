@@ -31,6 +31,15 @@ import {
   type CredentialStore,
 } from '@email-platform/authn';
 import { FileAttachmentBlobStore, type AttachmentBlobStore } from '@email-platform/mailbox';
+import {
+  createDrive,
+  DriveService,
+  FileDriveBlobStore,
+  FileDriveRepo,
+  FileQuotaOverrideStore,
+  StatfsDiskMonitor,
+  type OrgDirectory as DriveOrgDirectory,
+} from '@email-platform/drive';
 
 /**
  * In-process composition root for the admin console (the in-memory deployment profile). Held on
@@ -48,6 +57,7 @@ interface Platform {
   sessions: SessionStore;
   credentials: CredentialStore;
   blobs: AttachmentBlobStore;
+  drive: DriveService;
   seeded: boolean;
 }
 
@@ -88,6 +98,40 @@ function build(): Platform {
         }
       : {}),
   });
+  // Drive storage management (same stores webmail writes): the admin console reads per-org usage
+  // of the shared server pool (STORAGE_POOL_BYTES, default 50 GB divided between organisations)
+  // and pins per-org quotas. Explicit DRIVE_STORE_DIR wins; otherwise co-locate with the shared
+  // identity data dir — BOTH apps must resolve the same directory, like credentials.json.
+  const driveOrgs: DriveOrgDirectory = {
+    async orgIdForEmail(email) {
+      try {
+        return (await identity.service.organizationForDomain(email.split('@')[1] ?? '')).id;
+      } catch {
+        return 'org-default';
+      }
+    },
+    async listOrgs() {
+      try {
+        const orgs = await identity.service.listOrganizations();
+        return orgs.map((o) => ({ id: o.id, name: o.name.trim() || o.id }));
+      } catch {
+        return [{ id: 'org-default', name: 'Organisation' }];
+      }
+    },
+  };
+  const driveStoreDir =
+    process.env.DRIVE_STORE_DIR?.trim() || (identityDir ? `${identityDir}/drive` : undefined);
+  const drive = createDrive({
+    orgs: driveOrgs,
+    ...(driveStoreDir
+      ? {
+          repo: new FileDriveRepo(driveStoreDir),
+          blobs: new FileDriveBlobStore(`${driveStoreDir}/blobs`),
+          overrides: new FileQuotaOverrideStore(driveStoreDir),
+          disk: new StatfsDiskMonitor(driveStoreDir),
+        }
+      : {}),
+  });
   return {
     identity,
     admin: createAdminControlPlane(),
@@ -120,6 +164,7 @@ function build(): Platform {
       ? new FileCredentialStore(`${identityDir}/credentials.json`)
       : new InMemoryCredentialStore(),
     blobs: new FileAttachmentBlobStore(attachmentDir),
+    drive: drive.service,
     seeded: false,
   };
 }

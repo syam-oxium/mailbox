@@ -9,17 +9,25 @@ import { releaseQuarantine, denyQuarantine } from '@app/lib/security-actions';
 export function QuarantineActions({ id, state }: { id: string; state: string }) {
   const [pending, startTransition] = useTransition();
   const [status, setStatus] = useState('');
+  const [failed, setFailed] = useState(false);
   const router = useRouter();
 
   const act = (verb: 'release' | 'deny') =>
     startTransition(async () => {
-      if (verb === 'release') await releaseQuarantine(id);
-      else await denyQuarantine(id);
-      setStatus(
-        verb === 'release'
-          ? 'Message released to recipients.'
-          : 'Message kept in quarantine (denied).',
-      );
+      const result = verb === 'release' ? await releaseQuarantine(id) : await denyQuarantine(id);
+      setFailed(!result.ok);
+      if (!result.ok) {
+        setStatus(`Review failed: ${result.error ?? 'unknown error'}`);
+      } else if (verb === 'release') {
+        // delivered reflects the actual re-delivery — 0 means a legacy entry with no retained content.
+        setStatus(
+          result.delivered && result.delivered > 0
+            ? `Released — delivered to ${result.delivered} recipient(s).`
+            : 'Released (no retained content to re-deliver).',
+        );
+      } else {
+        setStatus('Message kept in quarantine (denied).');
+      }
       router.refresh();
     });
 
@@ -49,8 +57,18 @@ export function QuarantineActions({ id, state }: { id: string; state: string }) 
         <X className="size-4" aria-hidden="true" />
         Deny
       </Button>
-      {/* UI-NOTIF: polite live region announcing the review outcome. */}
-      <span role="status" aria-live="polite" className="sr-only">
+      {/* UI-NOTIF: polite live region announcing the review outcome — visible when it matters. */}
+      <span
+        role="status"
+        aria-live="polite"
+        className={
+          status
+            ? failed
+              ? 'text-xs text-destructive'
+              : 'text-xs text-muted-foreground'
+            : 'sr-only'
+        }
+      >
         {status}
       </span>
     </div>

@@ -89,6 +89,53 @@ export class InboundSecurityService {
     return this.deps.store.listQuarantine();
   }
 
+  /**
+   * Record a quarantine decided ELSEWHERE (the MX daemon runs the pipeline in its own process and
+   * forwards held mail here for durable retention). Carries the envelope metadata reviewers need
+   * and the retained-content reference that makes a later release an actual re-delivery.
+   */
+  async recordQuarantine(input: {
+    messageId: string;
+    reason: string;
+    from?: string;
+    to?: string[];
+    subject?: string;
+    contentRef?: string;
+  }): Promise<QuarantineEntry> {
+    if (!input.messageId.trim()) throw new ValidationError('messageId is required');
+    if (!input.reason.trim()) throw new ValidationError('a quarantine reason is required');
+    const entry: QuarantineEntry = {
+      id: this.deps.ids.next('q'),
+      messageId: input.messageId,
+      reason: input.reason,
+      state: 'pending_review',
+      quarantinedAt: this.deps.clock.now(),
+      ...(input.from ? { from: input.from } : {}),
+      ...(input.to?.length ? { to: input.to } : {}),
+      ...(input.subject !== undefined ? { subject: input.subject } : {}),
+      ...(input.contentRef ? { contentRef: input.contentRef } : {}),
+    };
+    await this.deps.store.putQuarantine(entry);
+    return entry;
+  }
+
+  /**
+   * Drop quarantine entries older than the retention window (config `quarantineDays`, UI-QUAR's
+   * 30-day expiry). Returns the removed entries so the caller can delete their retained content
+   * blobs — the store never sees blob bytes.
+   */
+  async purgeExpiredQuarantine(olderThanDays: number): Promise<QuarantineEntry[]> {
+    if (!Number.isFinite(olderThanDays) || olderThanDays <= 0) {
+      throw new ValidationError('olderThanDays must be a positive number');
+    }
+    const cutoff = this.deps.clock.now().getTime() - olderThanDays * 24 * 60 * 60 * 1000;
+    const expired = (await this.deps.store.listQuarantine()).filter(
+      (e) => e.quarantinedAt.getTime() < cutoff,
+    );
+    for (const entry of expired) await this.deps.store.removeQuarantine(entry.id);
+    return expired;
+  }
+
   async releaseQuarantine(id: string, reviewer: string, note?: string): Promise<QuarantineEntry> {
     const entry = await this.requireEntry(id);
     const roster = await this.resolveRoster();

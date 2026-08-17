@@ -36,6 +36,7 @@ Every service doc follows one template:
 **Chat & huddles:** [chat.md](chat.md) · [huddle.md](huddle.md) · [huddle-sfu.md](huddle-sfu.md)
 **Calendar & tasks:** [calendar.md](calendar.md) · [tasks.md](tasks.md)
 **Documents suite:** [documents.md](documents.md) · [doc-authoring.md](doc-authoring.md) · [e-stamping.md](e-stamping.md)
+**Files & storage:** [drive.md](drive.md)
 
 ## Fixes landed from this audit (2026-08-04)
 

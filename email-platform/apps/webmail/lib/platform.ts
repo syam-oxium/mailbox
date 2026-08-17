@@ -17,6 +17,7 @@ import {
   createOutbound,
   MailboxService,
   InMemoryMailboxRepo,
+  InMemoryAttachmentBlobStore,
   FileAttachmentBlobStore,
   FileMailboxRepo,
   RandomIds,
@@ -26,6 +27,13 @@ import {
   type OutboundPort,
   type DkimSignConfig,
 } from '@email-platform/mailbox';
+import {
+  createInboundSecurity,
+  FileInboundStore,
+  RandomIds as InboundRandomIds,
+  InboundSecurityService,
+  type InboundStore,
+} from '@email-platform/inbound-security';
 import {
   createSharedMailbox,
   SharedMailboxService,
@@ -107,6 +115,15 @@ import {
   FileStampRepo,
   FileStampBlobStore,
 } from '@email-platform/e-stamping';
+import {
+  createDrive,
+  DriveService,
+  FileDriveBlobStore,
+  FileDriveRepo,
+  FileQuotaOverrideStore,
+  StatfsDiskMonitor,
+  type OrgDirectory as DriveOrgDirectory,
+} from '@email-platform/drive';
 import { S3AttachmentBlobStore } from './s3-blob-store';
 
 /**
@@ -146,10 +163,23 @@ interface Shared {
   documents: DocumentsService;
   authoring: AuthoringService;
   estamping: EStampingService;
+  drive: DriveService;
+  quarantine: QuarantineOwnership;
   mailboxes: Map<string, { service: MailboxService; repo: MailboxRepo }>;
   mailboxStoreDir: string | undefined;
   sharedMailboxId: string;
   seeded: boolean;
+}
+
+/**
+ * The webmail-owned durable quarantine (SYS-INB-004): entries + disposition log in the store,
+ * retained message content in the blob store. Webmail is the sole writer; the admin console reviews
+ * over the secret-gated /api/quarantine API and the MX daemon forwards held mail via /api/inbound.
+ */
+interface QuarantineOwnership {
+  service: InboundSecurityService;
+  store: InboundStore;
+  blobs: AttachmentBlobStore;
 }
 
 /** Short HTML body for an outgoing iMIP notification; the machine-readable part is the .ics. */
@@ -301,6 +331,34 @@ function buildShared(): Shared {
     ? new FileCredentialStore(`${identityDir}/credentials.json`)
     : new InMemoryCredentialStore();
 
+  // Webmail-owned durable quarantine (SYS-INB-004). The MX daemon runs the pipeline and forwards
+  // held mail here (/api/inbound); entries + retained content persist under
+  // <IDENTITY_STORE_DIR>/quarantine so a restart never drops held mail. RandomIds ALWAYS (durable
+  // store — sequential ids collide across restarts). Reviewer roster follows the live directory:
+  // every ACTIVE admin, keyed by EMAIL (the /api/quarantine callers pass reviewer emails).
+  const quarantineDir = identityDir ? `${identityDir}/quarantine` : undefined;
+  const quarantineBlobs: AttachmentBlobStore = quarantineDir
+    ? new FileAttachmentBlobStore(`${quarantineDir}/content`)
+    : new InMemoryAttachmentBlobStore();
+  const inboundSec = createInboundSecurity({
+    ...(quarantineDir ? { store: new FileInboundStore(quarantineDir) } : {}),
+    ids: new InboundRandomIds(),
+    rosterProvider: async () => ({
+      reviewers: (await identity.service.listUsers())
+        .filter(
+          (u) =>
+            u.status === 'active' &&
+            u.roles.some((r) => r === 'super_admin' || r === 'delegated_admin'),
+        )
+        .map((u) => u.email),
+    }),
+  });
+  const quarantine: QuarantineOwnership = {
+    service: inboundSec.service,
+    store: inboundSec.store,
+    blobs: quarantineBlobs,
+  };
+
   const smb = createSharedMailbox();
   // Durable calendar. Explicit CALENDAR_STORE_DIR wins; otherwise co-locate with the shared identity
   // data dir (<IDENTITY_STORE_DIR>/calendar). With neither set (demo/local) fall back to the
@@ -328,11 +386,22 @@ function buildShared(): Shared {
   //     Scope note: it covers every mailbox this process has loaded (mailboxFor is lazy); an entry
   //     queued by a user releases while their mailbox stays cached, which holds for the process
   //     lifetime since the map is never evicted.
+  //  3. Quarantine expiry (UI-QUAR's 30-day window, config QUARANTINE_DAYS): expired entries are
+  //     dropped and their retained content blobs deleted.
+  const quarantineDays = Number(process.env.QUARANTINE_DAYS ?? 30);
   const reminderPump = setInterval(() => {
     void cal.service.fireDueReminders(['email']).catch(() => undefined);
     for (const mb of mailboxes.values()) {
       void mb.service.processOutbox().catch(() => undefined);
     }
+    void quarantine.service
+      .purgeExpiredQuarantine(quarantineDays)
+      .then(async (purged) => {
+        for (const entry of purged) {
+          if (entry.contentRef) await quarantine.blobs.delete(entry.contentRef);
+        }
+      })
+      .catch(() => undefined);
   }, 60_000);
   reminderPump.unref?.();
   // The file repo persists EVENTS durably but reminders are transient in-memory scheduling state, so
@@ -507,6 +576,43 @@ function buildShared(): Shared {
         }
       : {}),
   });
+  // Drive (Google Drive-style files): per-user folders/files accounted per organisation against a
+  // fixed pool of server disk (STORAGE_POOL_BYTES, default 50 GB) divided between the
+  // organisations — equal shares unless the admin pins a per-org quota in the admin console.
+  // Uploads also respect a real free-space reserve (STORAGE_DISK_RESERVE_BYTES, default 2 GB) so
+  // Drive can never fill the volume the other stores live on. Explicit DRIVE_STORE_DIR wins;
+  // otherwise co-locate with the shared identity data dir (<IDENTITY_STORE_DIR>/drive); with
+  // neither set (demo/local) fall back to in-memory stores.
+  const driveOrgs: DriveOrgDirectory = {
+    async orgIdForEmail(email) {
+      try {
+        return (await identity.service.organizationForDomain(email.split('@')[1] ?? '')).id;
+      } catch {
+        return 'org-default';
+      }
+    },
+    async listOrgs() {
+      try {
+        const orgs = await identity.service.listOrganizations();
+        return orgs.map((o) => ({ id: o.id, name: o.name.trim() || o.id }));
+      } catch {
+        return [{ id: 'org-default', name: 'Organisation' }];
+      }
+    },
+  };
+  const driveStoreDir =
+    process.env.DRIVE_STORE_DIR?.trim() || (identityDir ? `${identityDir}/drive` : undefined);
+  const drv = createDrive({
+    orgs: driveOrgs,
+    ...(driveStoreDir
+      ? {
+          repo: new FileDriveRepo(driveStoreDir),
+          blobs: new FileDriveBlobStore(`${driveStoreDir}/blobs`),
+          overrides: new FileQuotaOverrideStore(driveStoreDir),
+          disk: new StatfsDiskMonitor(driveStoreDir),
+        }
+      : {}),
+  });
   return {
     identity,
     sessions: new SessionStore(),
@@ -528,7 +634,11 @@ function buildShared(): Shared {
     documents: docs.service,
     authoring: authoring.service,
     estamping: est.service,
-    mailboxes: new Map(),
+    drive: drv.service,
+    quarantine,
+    // The SAME map the background pump iterates — a fresh Map here would silently disconnect the
+    // outbox pump from every mailbox mailboxFor() registers.
+    mailboxes,
     mailboxStoreDir,
     sharedMailboxId: '',
     seeded: false,
@@ -599,6 +709,8 @@ interface Platform {
   documents: DocumentsService;
   authoring: AuthoringService;
   estamping: EStampingService;
+  drive: DriveService;
+  quarantine: QuarantineOwnership;
   /** The signed-in user's mailbox (resolved per request from the session). */
   readonly mailbox: MailboxService;
   readonly repo: MailboxRepo;
@@ -628,6 +740,8 @@ export const platform: Platform = {
   documents: shared.documents,
   authoring: shared.authoring,
   estamping: shared.estamping,
+  drive: shared.drive,
+  quarantine: shared.quarantine,
   get mailbox() {
     return mailboxFor(requireEmail()).service;
   },

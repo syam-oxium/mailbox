@@ -17,7 +17,7 @@ The platform is built once and cached on `globalThis.__adminPlatform` (`lib/plat
 | `identity` | `createIdentityDirectory` with **live adapters**: `NodeDnsVerifier` (real DNS), `HttpDomainConnectSettings(dns)` (Domain Connect discovery over the same resolver), `NodeDkimKeyGenerator`, `readMailDnsConfig()` | `DOMAIN_STORE_PATH` → `FileDomainRepository`; `IDENTITY_STORE_DIR` → `FileUserRepository(users.json)` + `FileOrgUnitRepository(org-units.json)` + `fileOrganizationAdapters` (org profile + company documents) | `platform.ts:74-91`. The DNS verifier is shared by record grading (`checkDnsRecords`) and provider detection; Domain Connect rides the same resolver for its `_domainconnect` TXT probe (`:72-74`). Persisting identity means the genesis super-admin survives restarts instead of resetting to `/genesis` (`:61-64`). |
 | `admin` | `createAdminControlPlane()` | in-memory | `platform.ts:92`. Policy + hash-chained audit trail. |
 | `security` | `createSecurityAccess().service` | in-memory | `platform.ts:93`. Posture read model (7 controls). |
-| `inbound` | `createInboundSecurity({ config: DEFAULT_PIPELINE_CONFIG, roster: { reviewers: ['admin@acme.com'] } })` | in-memory | `platform.ts:94-97`. Quarantine pipeline + reviewer roster (hard-coded demo roster). |
+| `inbound` | `createInboundSecurity({ config: DEFAULT_PIPELINE_CONFIG, roster: { reviewers: [] }, rosterProvider })` — dynamic roster = ACTIVE `super_admin`/`delegated_admin` emails from the live directory | in-memory | `platform.ts:139-156`. ✅ FIXED (2026-08-04): this in-process instance is now only the **local-dev fallback** — the operational quarantine is webmail-owned and durable, and the console reviews it over HTTP via `lib/quarantine-client.ts` (§3.4) whenever `INBOUND_SECRET` + a webmail URL are configured. |
 | `compliance` | `createComplianceArchival().service` | in-memory | `platform.ts:98`. |
 | `deliverability` | `createDeliverability()` | in-memory | `platform.ts:99`. |
 | `reputation` | `createReputation()` | in-memory | `platform.ts:100`. |
@@ -37,7 +37,7 @@ The admin console is the **writer** and webmail the **reader** of one shared dat
 
 ### 1.3 `ensureSecuritySeeded()`
 
-Idempotent demo seeding (`lib/platform.ts:116-161`): two quarantine-worthy inbound messages (a spoof failing SPF/DKIM/DMARC and an `invoice.exe` malware carrier, `:119-136`), deliverability telemetry for `transactional` + `bulk` streams (`:139-158`), and a warming plan + reputation sample (`:159-160`). Called by the pages that render the seeded surfaces (e.g. quarantine `app/(admin)/quarantine/page.tsx:26`) and by the image routes.
+Idempotent demo seeding (`lib/platform.ts:116-161`): two quarantine-worthy inbound messages (a spoof failing SPF/DKIM/DMARC and an `invoice.exe` malware carrier, `:119-136`), deliverability telemetry for `transactional` + `bulk` streams (`:139-158`), and a warming plan + reputation sample (`:159-160`). Called by the pages that render the seeded surfaces and by the image routes. ✅ FIXED (2026-08-04): the quarantine page now seeds **only in local-fallback mode** (`quarantineSource() === 'local'`) — when reviewing the real webmail-owned quarantine over HTTP, no demo entries are injected.
 
 ---
 
@@ -57,7 +57,7 @@ Idempotent demo seeding (`lib/platform.ts:116-161`): two quarantine-worthy inbou
 | `/domains` (`app/(admin)/domains/page.tsx` + `domains-forms.tsx`, `dns-records-table.tsx`, `provider-badge.tsx`, `auto-recheck.tsx`, `copy-button.tsx`, `copy-all-button.tsx`, `clipboard.ts`) | server + client widgets | Start verification (org picker), **live-checks every domain's full record set (MX/SPF/DKIM/DMARC + ownership TXT) against real DNS and detects the DNS provider (NS fleet + Domain Connect) in parallel `Promise.all`, both best-effort** (`page.tsx:60-80`); records table with copy buttons; `AutoRecheck` polls; move-domain form. |
 | `/policy` (`app/(admin)/policy/page.tsx` + `policy-form.tsx`) | server + client form | Mail policy: relay/direct sending, DMARC-reject enforcement, external banner. |
 | `/security` (`app/(admin)/security/page.tsx`) | server, read-only | Security posture: 7 controls derived from `platform.security.posture()` (`:33-…`). |
-| `/quarantine` (`app/(admin)/quarantine/page.tsx` + `components/quarantine-actions.tsx`) | server + client buttons | Review queue from `platform.inbound.listQuarantine()` (`:26-27`); release/deny actions. |
+| `/quarantine` (`app/(admin)/quarantine/page.tsx` + `components/quarantine-actions.tsx`) | server + client buttons | ✅ FIXED (2026-08-04): review queue from `listQuarantineEntries()` (`lib/quarantine-client.ts`) — the **webmail-owned durable quarantine over its secret-gated `/api/quarantine`** (local in-process store only as unconfigured fallback); rows show subject/from/to + messageId; release/deny actions report the actual re-delivery outcome. |
 | `/deliverability` (`app/(admin)/deliverability/page.tsx`) | server, read-only | Stream health from seeded/ingested telemetry + warming plan. |
 | `/compliance` (`app/(admin)/compliance/page.tsx`) | server, read-only | Compliance/archival read model. |
 | `/audit` (`app/(admin)/audit/page.tsx`) | server, read-only | `platform.admin.auditTrail(actor)` → chronological table + **"Chain verified / Tampering detected" badge from the hash-chain `intact` flag** (`:11-22`). |
@@ -99,7 +99,7 @@ All mutating actions start with `getActor()` and return the shared `ActionResult
 | `uploadOrgDocument` | `:405-434` | actor | 10 MB cap (`:242`); bytes + metadata to `addOrgDocument`. |
 | `deleteOrgDocument` | `:437-447` | actor | `removeOrgDocument`. |
 | `updatePolicy` | `:449-463` | actor | `platform.admin.updatePolicy(actor, { sendingMode, dmarcRejectEnforced, externalBannerEnabled })`. |
-| `releaseQuarantine` / `denyQuarantine` | `lib/security-actions.ts:7-19` | actor | `platform.inbound.releaseQuarantine/denyQuarantine(id, actor.userId, reason)`; revalidate `/quarantine`. |
+| `releaseQuarantine` / `denyQuarantine` | `lib/security-actions.ts` | actor | ✅ FIXED (2026-08-04): call `reviewQuarantineEntry('release'\|'deny', id, actor.email, note)` via `lib/quarantine-client.ts` (webmail's `/api/quarantine` when configured, local fallback otherwise) and **return the `ReviewResult`** (`{ok, delivered?, dropped?, error?}`) so the UI can announce real outcomes; a missing actor returns `{ok:false,'not signed in'}` instead of a silent no-op. Authorization is enforced by the owning service's roster, not here. Revalidate `/quarantine`. |
 
 ### 3.3 `lib/welcome-mail.ts` — the admin→webmail delivery bridge
 
@@ -110,6 +110,16 @@ All mutating actions start with `getActor()` and return the shared `ActionResult
 - Rendered per-org via `organizationForDomain(domain)` + `renderWelcomeEmail` (`:29-36`); sender is a display-only `welcome@<domain>` (`:45-46`).
 - `AbortSignal.timeout(5000)` so a wedged webmail can't hold the Create-user action (and its temp password) hostage (`:40-42`).
 - A `delivered: 0` response is coerced to `'failed'` — the inbound route silently drops unknown recipients, and the admin must learn the mail didn't land (`:54-57`).
+
+### 3.4 `lib/quarantine-client.ts` — the admin→webmail quarantine review bridge — ✅ NEW (2026-08-04)
+
+The quarantine analogue of §3.3: webmail owns the durable quarantine store AND the mailboxes, so review runs over its secret-gated **`/api/quarantine`** rather than against a console-local store — a release there genuinely re-delivers the retained message. Design points, all in-file:
+
+- **Config per call, never at module scope** (the chat-upload-token bundle-split lesson): base URL = `WEBMAIL_INTERNAL_URL`, or derived by stripping `/api/inbound` off `WEBMAIL_INBOUND_URL`; auth = the same `INBOUND_SECRET` channel the welcome-mail sender uses. `quarantineSource()` reports `'webmail' | 'local'`.
+- `listQuarantineEntries()` — GET with a 5 s `AbortSignal.timeout`, `cache: 'no-store'`; returns `QuarantineEntryView[]` (ISO dates, `hasContent` flag — `contentRef` never crosses).
+- `reviewQuarantineEntry(action, id, reviewer, note?)` — POST with a 10 s timeout; reads the response **once as text** (webmail answers JSON on success/502 but plain text on 401/403/404/409) and maps everything to a `ReviewResult` `{ok, delivered?, dropped?, error?}`.
+- **Fallback**: with no URL/secret (local dev, tests) reviews run against the in-process demo store so the page keeps working — entries then live only in this process and a release is state-only (no retained content).
+- Tests: `test/quarantine-client.test.ts` (source resolution, URL derivation, list/review over HTTP, 403/502 error surfacing, local fallback).
 
 ---
 
@@ -137,8 +147,8 @@ Fresh store → `/` lands on `/genesis` → form (name, admin email, recovery co
 ### 5.4 Org signature / welcome email
 `/organisation/[id]`: the signature template is rich HTML with `{{name}}/{{designation}}/{{organization}}/{{website}}`-style variables; images upload through `/api/images` into the **shared** blob store. `updateOrg` sanitizes and saves only when the field is present (`lib/actions.ts:338-345`). Webmail then renders the template per signed-in user in its mail layout and offers it as the "Company signature" in the composer. Welcome email settings follow the `''`-sentinel default-following scheme (`:383-391`) and are consumed by `deliverWelcomeMail` at provisioning time.
 
-### 5.5 Quarantine review
-`ensureSecuritySeeded()` populates the queue in demo (`lib/platform.ts:119-136`). `/quarantine` lists `platform.inbound.listQuarantine()`; the release/deny client buttons call `releaseQuarantine`/`denyQuarantine` (`lib/security-actions.ts:7-19`), which record the acting admin's `userId` + reason into the inbound-security service and revalidate. Read-only sibling dashboards: security posture (7 controls), deliverability (stream health + warming), compliance, and the audit page whose "Chain verified / Tampering detected" badge surfaces the hash-chain `intact` verification (`app/(admin)/audit/page.tsx:11-22`).
+### 5.5 Quarantine review — ✅ FIXED (2026-08-04): now an HTTP client of the webmail-owned durable quarantine
+End-to-end: the MX daemon quarantines a message and forwards its full envelope + reasons to webmail `/api/inbound` (`disposition:'quarantine'`) → webmail retains it durably (entry + content blob under `/data/quarantine`) → `/quarantine` here lists it via `listQuarantineEntries()` (`lib/quarantine-client.ts`, webmail's `/api/quarantine`) → Release calls `reviewQuarantineEntry('release', id, actor.email, …)`; webmail's roster (live-directory active admins) authorizes, and the release **re-delivers the retained message** through webmail's shared filing path — the UI announces "delivered to N recipient(s)"; a failed re-delivery reverts the entry to pending (visible error, retryable). Deny marks the entry without delivering. Expired entries (`QUARANTINE_DAYS`, default 30) are purged webmail-side. In unconfigured local dev, `ensureSecuritySeeded()` populates the in-process fallback store instead (release there is state-only). Read-only sibling dashboards: security posture (7 controls), deliverability (stream health + warming), compliance, and the audit page whose "Chain verified / Tampering detected" badge surfaces the hash-chain `intact` verification (`app/(admin)/audit/page.tsx:11-22`).
 
 ---
 
@@ -158,7 +168,7 @@ Fresh store → `/` lands on `/genesis` → form (name, admin email, recovery co
 - **No per-route RBAC in the console.** `(admin)/layout.tsx` checks only authentication (`:11-12`); role checks live in whichever service call takes the actor. Reads that don't (quarantine list, posture, deliverability) are exposed to any signed-in console identity, and there is no UI-level notion of admin tiers.
 - **Genesis 2SV is self-attested.** `phishingResistant2sv` is a checkbox (`app/genesis/genesis-form.tsx:92-98`; `lib/actions.ts:50`), not a verified WebAuthn enrollment — the "phishing-resistant" claim then propagates into session claims (`phishingResistant`) as if proven.
 - **Password minimum is 8 chars** for genesis and change-password (`lib/actions.ts:44-45,174-176`) with no complexity/breach checking; the generated `Mb…9!` temp format is strong but hand-typed initial passwords are only length-checked.
-- **Ephemeral operational state.** admin-control-plane (policy + audit), security-access, inbound-security (quarantine), compliance, deliverability, and reputation are all in-memory (`lib/platform.ts:92-100`) — a restart wipes the audit chain, quarantine queue, and policy back to defaults even when identity/domains persist. Sessions are in-memory too (restart logs every admin out).
+- **Ephemeral operational state.** admin-control-plane (policy + audit), security-access, compliance, deliverability, and reputation are all in-memory — a restart wipes the audit chain and policy back to defaults even when identity/domains persist. Sessions are in-memory too (restart logs every admin out). ✅ FIXED (2026-08-04) for the quarantine queue: the operational quarantine is now webmail's **durable** store (`/data/quarantine`) reviewed over HTTP (§3.4); only the console's local demo fallback remains in-memory.
 - **Hard-coded quarantine reviewer roster** `['admin@acme.com']` — release/deny always threw `PermissionDenied` because the actions passed `actor.userId` against that email roster. ✅ FIXED (2026-08-04): the composition now supplies a dynamic `rosterProvider` deriving reviewers from ACTIVE `super_admin`/`delegated_admin` emails via `identity.service.listUsers()` (`lib/platform.ts:95-112`; dynamic roster wins over the static fallback), and `lib/security-actions.ts` passes `actor.email`.
 - **Orphaned components**: `app-admin-panel`, `billing-panel`, `deliverability-panel`, `quarantine-preview` are built but never mounted — drift risk and confusing signal for readers (candidates for deletion or wiring).
 - **Demo seeding on real deployments**: `ensureSecuritySeeded` has no env kill-switch analogous to `SEED_DEMO_DATA` — the seeded spoof/malware entries and telemetry appear wherever the pages that call it are first rendered (in-memory only, but noisy).

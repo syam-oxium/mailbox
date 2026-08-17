@@ -15,6 +15,16 @@ export interface QuarantineEntry {
   reviewedBy?: string;
   reviewedAt?: Date;
   reviewNote?: string;
+  /** Envelope sender, for reviewer display. Optional — legacy entries lack it. */
+  from?: string;
+  /** Envelope recipients the message targeted (release re-delivers to these). */
+  to?: string[];
+  subject?: string;
+  /**
+   * Reference to the retained message content (an opaque blob id in the composing app's blob
+   * store). Without it a release is a state transition only — the mail cannot be re-delivered.
+   */
+  contentRef?: string;
 }
 
 export interface ReviewerRoster {

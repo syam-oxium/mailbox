@@ -195,6 +195,49 @@
       "port": 3002
     },
     {
+      "name": "webmail-drive",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "SEED_DEMO_DATA=true",
+        "NEXT_DIST_DIR=.next-drive",
+        "GOOGLE_MAIL_CLIENT_SECRET=fake-secret",
+        "GOOGLE_MAIL_CLIENT_ID=fake-client-id.apps.googleusercontent.com",
+        "IDENTITY_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/972d0e7f-12ce-4b0d-a4a7-0c0ac9f1d80f/scratchpad/preview-appdata",
+        "MAILBOX_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/972d0e7f-12ce-4b0d-a4a7-0c0ac9f1d80f/scratchpad/preview-appdata/mailboxes",
+        "DOMAIN_STORE_PATH=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/972d0e7f-12ce-4b0d-a4a7-0c0ac9f1d80f/scratchpad/preview-appdata/domains.json",
+        "ATTACHMENT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/972d0e7f-12ce-4b0d-a4a7-0c0ac9f1d80f/scratchpad/preview-appdata/attachments",
+        "CHAT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/972d0e7f-12ce-4b0d-a4a7-0c0ac9f1d80f/scratchpad/preview-appdata/chat",
+        "CHAT_ATTACHMENT_TOKEN_SECRET=devpreviewsecret0123456789abcdef",
+        "pnpm",
+        "--dir",
+        "email-platform/apps/webmail",
+        "exec",
+        "next",
+        "dev",
+        "-p",
+        "3050"
+      ],
+      "port": 3050
+    },
+    {
+      "name": "admin-drive-storage",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "IDENTITY_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/972d0e7f-12ce-4b0d-a4a7-0c0ac9f1d80f/scratchpad/preview-appdata",
+        "DOMAIN_STORE_PATH=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/972d0e7f-12ce-4b0d-a4a7-0c0ac9f1d80f/scratchpad/preview-appdata/domains.json",
+        "ATTACHMENT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/972d0e7f-12ce-4b0d-a4a7-0c0ac9f1d80f/scratchpad/preview-appdata/attachments",
+        "pnpm",
+        "--dir",
+        "email-platform/apps/admin-console",
+        "exec",
+        "next",
+        "dev",
+        "-p",
+        "3051"
+      ],
+      "port": 3051
+    },
+    {
       "name": "admin-demo-orgs",
       "runtimeExecutable": "env",
       "runtimeArgs": [

@@ -96,6 +96,9 @@ importers:
       '@email-platform/domain-core':
         specifier: workspace:*
         version: link:../../packages/domain-core
+      '@email-platform/drive':
+        specifier: workspace:*
+        version: link:../../services/drive
       '@email-platform/identity-directory':
         specifier: workspace:*
         version: link:../../services/identity-directory
@@ -190,6 +193,9 @@ importers:
       '@email-platform/domain-core':
         specifier: workspace:*
         version: link:../../packages/domain-core
+      '@email-platform/drive':
+        specifier: workspace:*
+        version: link:../../services/drive
       '@email-platform/e-stamping':
         specifier: workspace:*
         version: link:../../services/e-stamping
@@ -202,6 +208,9 @@ importers:
       '@email-platform/identity-directory':
         specifier: workspace:*
         version: link:../../services/identity-directory
+      '@email-platform/inbound-security':
+        specifier: workspace:*
+        version: link:../../services/inbound-security
       '@email-platform/mailbox':
         specifier: workspace:*
         version: link:../../services/mailbox
@@ -607,6 +616,12 @@ importers:
         specifier: ^1.17.1
         version: 1.17.1
 
+  services/drive:
+    dependencies:
+      '@email-platform/domain-core':
+        specifier: workspace:*
+        version: link:../../packages/domain-core
+
   services/e-stamping:
     dependencies:
       '@email-platform/contracts':
@@ -696,6 +711,9 @@ importers:
 
   services/inbound-security:
     dependencies:
+      '@email-platform/auth-email':
+        specifier: workspace:*
+        version: link:../auth-email
       '@email-platform/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts

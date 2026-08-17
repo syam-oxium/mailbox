@@ -28,6 +28,8 @@ export interface InboundStore {
   putQuarantine(entry: QuarantineEntry): Promise<void>;
   getQuarantine(id: string): Promise<QuarantineEntry | null>;
   listQuarantine(): Promise<QuarantineEntry[]>;
+  /** Permanently drop a quarantine entry (retention expiry). Missing ids are a no-op. */
+  removeQuarantine(id: string): Promise<void>;
 }
 
 /** SYS-INB-005 — hand-off to archival/journaling for retained inbound mail. */
