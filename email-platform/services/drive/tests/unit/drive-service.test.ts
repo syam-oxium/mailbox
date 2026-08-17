@@ -181,7 +181,12 @@ describe('the 50GB pool divided between organisations', () => {
     const { service } = harness();
     await uploadFile(service, ALICE, 123);
     const usage = await service.usage(ALICE);
-    expect(usage).toMatchObject({ orgId: 'org-a', usedBytes: 123, quotaBytes: 500, poolBytes: 1000 });
+    expect(usage).toMatchObject({
+      orgId: 'org-a',
+      usedBytes: 123,
+      quotaBytes: 500,
+      poolBytes: 1000,
+    });
   });
 });
 
@@ -267,9 +272,7 @@ describe('review fixes: races, orphaned blobs, folder listing', () => {
       Array.from({ length: 5 }, (_, i) => uploadFile(service, ALICE, 200, null, `p${i}.bin`)),
     );
     const admitted = results.filter((r) => r.status === 'fulfilled');
-    const rejected = results.filter(
-      (r): r is PromiseRejectedResult => r.status === 'rejected',
-    );
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
     expect(admitted.length).toBe(2);
     expect(rejected.length).toBe(3);
     for (const r of rejected) expect(r.reason).toBeInstanceOf(QuotaExceededError);
@@ -287,9 +290,7 @@ describe('review fixes: races, orphaned blobs, folder listing', () => {
       uploadFile(service, BOB, 600),
     ]);
     expect(results.filter((r) => r.status === 'fulfilled').length).toBe(1);
-    const rejection = results.find(
-      (r): r is PromiseRejectedResult => r.status === 'rejected',
-    );
+    const rejection = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
     expect(rejection?.reason).toBeInstanceOf(StoragePoolExhaustedError);
   });
 

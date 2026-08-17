@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  DEFAULT_POOL_BYTES,
-  computeOrgQuotas,
-  formatBytes,
-} from '../../src/domain/quota';
+import { DEFAULT_POOL_BYTES, computeOrgQuotas, formatBytes } from '../../src/domain/quota';
 
 const GB = 1024 ** 3;
 

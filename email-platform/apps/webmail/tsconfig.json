@@ -1,11 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": [
-      "DOM",
-      "DOM.Iterable",
-      "ES2022"
-    ],
+    "lib": ["DOM", "DOM.Iterable", "ES2022"],
     "allowJs": true,
     "skipLibCheck": true,
     "strict": true,
@@ -24,18 +20,10 @@
     ],
     "baseUrl": ".",
     "paths": {
-      "@app/*": [
-        "./*"
-      ],
-      "@email-platform/doc-authoring/*": [
-        "../../services/doc-authoring/src/*"
-      ],
-      "@email-platform/drive/*": [
-        "../../services/drive/src/*"
-      ],
-      "@email-platform/e-stamping/*": [
-        "../../services/e-stamping/src/*"
-      ]
+      "@app/*": ["./*"],
+      "@email-platform/doc-authoring/*": ["../../services/doc-authoring/src/*"],
+      "@email-platform/drive/*": ["../../services/drive/src/*"],
+      "@email-platform/e-stamping/*": ["../../services/e-stamping/src/*"]
     }
   },
   "include": [
@@ -54,7 +42,5 @@
     ".next-drive/types/**/*.ts",
     ".next-build-drive/types/**/*.ts"
   ],
-  "exclude": [
-    "node_modules"
-  ]
+  "exclude": ["node_modules"]
 }

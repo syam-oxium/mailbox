@@ -37,11 +37,7 @@ export { FileDriveBlobStore } from './adapters/outbound/file-blob-store';
 export { StatfsDiskMonitor } from './adapters/outbound/statfs-disk';
 
 import { DriveService, type DriveDeps } from './application/drive-service';
-import {
-  DEFAULT_DISK_RESERVE_BYTES,
-  DEFAULT_POOL_BYTES,
-  type QuotaPolicy,
-} from './domain/quota';
+import { DEFAULT_DISK_RESERVE_BYTES, DEFAULT_POOL_BYTES, type QuotaPolicy } from './domain/quota';
 import {
   FixedDiskMonitor,
   InMemoryDriveBlobStore,

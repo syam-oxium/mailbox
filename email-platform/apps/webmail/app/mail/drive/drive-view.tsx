@@ -284,7 +284,10 @@ export function DriveView({
               {entries.map((entry) => {
                 const Icon = iconFor(entry);
                 return (
-                  <tr key={entry.id} className="border-b border-border/60 last:border-0 hover:bg-accent/40">
+                  <tr
+                    key={entry.id}
+                    className="border-b border-border/60 last:border-0 hover:bg-accent/40"
+                  >
                     <td className="px-4 py-2.5">
                       <div className="flex min-w-0 items-center gap-2.5">
                         <Icon
@@ -318,7 +321,9 @@ export function DriveView({
                       {entry.kind === 'file' ? formatBytes(entry.sizeBytes) : '—'}
                     </td>
                     <td className="hidden px-4 py-2.5 text-muted-foreground md:table-cell">
-                      {formatWhen(mode === 'trash' ? (entry.trashedAt ?? entry.updatedAt) : entry.updatedAt)}
+                      {formatWhen(
+                        mode === 'trash' ? (entry.trashedAt ?? entry.updatedAt) : entry.updatedAt,
+                      )}
                     </td>
                     <td className="px-2 py-2.5 text-right">
                       <DropdownMenu>
@@ -367,7 +372,9 @@ export function DriveView({
                             </>
                           ) : (
                             <>
-                              <DropdownMenuItem onSelect={() => act(() => restoreDriveNode(entry.id))}>
+                              <DropdownMenuItem
+                                onSelect={() => act(() => restoreDriveNode(entry.id))}
+                              >
                                 <RotateCcw className="mr-2 size-4" aria-hidden="true" />
                                 Restore
                               </DropdownMenuItem>
@@ -437,9 +444,7 @@ export function DriveView({
       >
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>
-              Move {dialog.kind === 'move' ? `“${dialog.entry.name}”` : ''}
-            </DialogTitle>
+            <DialogTitle>Move {dialog.kind === 'move' ? `“${dialog.entry.name}”` : ''}</DialogTitle>
           </DialogHeader>
           <div className="max-h-72 space-y-1 overflow-auto">
             <Button

@@ -1,10 +1,5 @@
 import { NotFoundError, ValidationError } from '@email-platform/domain-core/errors';
-import {
-  compareNodes,
-  isLive,
-  normalizeNodeName,
-  type DriveNode,
-} from '../domain/node';
+import { compareNodes, isLive, normalizeNodeName, type DriveNode } from '../domain/node';
 import {
   computeOrgQuotas,
   formatBytes,
@@ -132,11 +127,7 @@ export class DriveService {
 
   // ── Creating ──────────────────────────────────────────────────────────────
 
-  async createFolder(
-    actor: DriveActor,
-    parentId: string | null,
-    name: string,
-  ): Promise<DriveNode> {
+  async createFolder(actor: DriveActor, parentId: string | null, name: string): Promise<DriveNode> {
     const owner = ownerOf(actor);
     if (parentId !== null) await this.ownedLiveFolder(owner, parentId);
     const now = this.deps.clock.now().toISOString();
@@ -156,11 +147,7 @@ export class DriveService {
     return node;
   }
 
-  async upload(
-    actor: DriveActor,
-    parentId: string | null,
-    file: DriveUpload,
-  ): Promise<DriveNode> {
+  async upload(actor: DriveActor, parentId: string | null, file: DriveUpload): Promise<DriveNode> {
     const owner = ownerOf(actor);
     if (parentId !== null) await this.ownedLiveFolder(owner, parentId);
     const name = normalizeNodeName(file.filename);
