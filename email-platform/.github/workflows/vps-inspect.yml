@@ -1,0 +1,53 @@
+name: vps-inspect
+
+# Read-only inspection of the Google Workspace export on the Hostinger VPS via the self-hosted
+# runner. Dispatch-only. Never writes, never touches containers/volumes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      root:
+        description: "export root"
+        required: true
+        default: "/root/oxiumevbackup/20260814T021903Z"
+
+jobs:
+  inspect:
+    runs-on: [self-hosted, hostinger]
+    steps:
+      - name: Per-account inventory + zip structure (read-only)
+        run: |
+          set +e
+          R="${{ inputs.root }}"
+          echo "===== accounts (size, zip count) ====="
+          for d in "$R"/*/; do
+            n=$(basename "$d")
+            sz=$(du -sh "$d" | cut -f1)
+            c=$(ls "$d" | wc -l)
+            printf '%-45s %8s  %3s zips\n' "$n" "$sz" "$c"
+          done
+          echo "===== status report ====="
+          sed -e 's/<[^>]*>/ /g' /root/oxiumevbackup/"Status report.html" | tr -s ' \n' ' \n' | head -60
+          echo "===== zip inner structure: syamraju (first zip) ====="
+          Z=$(ls "$R/syamraju@oxiumev.com"/*.zip | head -1)
+          echo "zip: $Z"
+          unzip -l "$Z" | head -40
+          echo "===== zip inner structure: marketing (first zip) ====="
+          Z2=$(ls "$R/marketing@oxiumev.com"/*.zip | head -1)
+          echo "zip: $Z2"
+          unzip -l "$Z2" | head -40
+          echo "===== all top-level product dirs across a sample of zips ====="
+          for acct in syamraju@oxiumev.com marketing@oxiumev.com akhil@oxiumev.com CustomerOwnedData; do
+            echo "--- $acct"
+            for z in "$R/$acct"/*.zip; do
+              unzip -l "$z" 2>/dev/null | awk '{print $4}' | grep -E '^Takeout/' | cut -d/ -f2 | sort -u
+            done | sort -u
+          done
+          echo "===== mbox files present (name + size) across all accounts ====="
+          for d in "$R"/*/; do
+            n=$(basename "$d")
+            for z in "$d"*.zip; do
+              unzip -l "$z" 2>/dev/null | grep -Ei '\.mbox' | awk -v a="$n" '{print a": "$1" bytes  "$4}'
+            done
+          done | head -60
+          exit 0
