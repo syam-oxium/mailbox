@@ -7,41 +7,56 @@ on:
   workflow_dispatch:
     inputs:
       root:
-        description: 'export root'
+        description: "export root"
         required: true
-        default: '/root/oxiumevbackup/20260814T021903Z'
+        default: "/root/oxiumevbackup/20260814T021903Z"
 
 jobs:
   inspect:
     runs-on: [self-hosted, hostinger]
     steps:
-      - name: Per-account inventory + zip structure (read-only)
+      - name: Zip tooling + inner structure (read-only)
         run: |
           set +e
           R="${{ inputs.root }}"
-          echo "===== accounts (size, zip count) ====="
-          for d in "$R"/*/; do
-            n=$(basename "$d")
-            sz=$(du -sh "$d" | cut -f1)
-            c=$(ls "$d" | wc -l)
-            printf '%-45s %8s  %3s zips\n' "$n" "$sz" "$c"
-          done
-          echo "===== products present per oxiumev.com account ====="
-          for d in "$R"/*@oxiumev.com/; do
-            n=$(basename "$d")
-            echo "--- $n"
-            for z in "$d"*.zip; do
-              unzip -Z1 "$z" 2>/dev/null | grep -E '^Takeout/[^/]+/' | cut -d/ -f2 | sort -u
-            done | sort -u | tr '\n' ' '
-            echo
-          done
-          echo "===== mbox files (account, bytes, name) ====="
-          for d in "$R"/*@oxiumev.com/; do
-            n=$(basename "$d")
-            for z in "$d"*.zip; do
-              unzip -l "$z" 2>/dev/null | grep -Ei '\.mbox' | awk -v a="$n" '{print a"  "$1"  "$4}'
-            done
-          done
-          echo "===== sample listing: syamraju first zip ====="
-          unzip -l "$R/syamraju@oxiumev.com/takeout-20260814T021912Z-001.zip" 2>/dev/null | head -50
+          echo "===== tooling ====="
+          which unzip python3 node; python3 -V; node -v
+          echo "===== a small zip, raw listing via python zipfile ====="
+          python3 - "$R" <<'PY'
+          import sys, zipfile, os, collections
+          root = sys.argv[1]
+          def listing(z, n=25):
+              with zipfile.ZipFile(z) as f:
+                  return f.namelist()[:n], len(f.namelist())
+          for acct in ['abuse@oxiumev.com', 'jojin@oxiumev.com', 'vineeth@oxiumev.com']:
+              d = os.path.join(root, acct)
+              if not os.path.isdir(d): continue
+              print('=== ' + acct)
+              for zn in sorted(os.listdir(d)):
+                  z = os.path.join(d, zn)
+                  try:
+                      names, total = listing(z)
+                  except Exception as e:
+                      print('  !! %s: %s' % (zn, e)); continue
+                  print('  -- %s  (%d entries)' % (zn, total))
+                  for n in names: print('     ' + n)
+          PY
+          echo "===== top-level prefixes across every oxiumev.com zip ====="
+          python3 - "$R" <<'PY'
+          import sys, zipfile, os, collections
+          root = sys.argv[1]
+          pref = collections.Counter()
+          for acct in sorted(os.listdir(root)):
+              if not acct.endswith('@oxiumev.com'): continue
+              d = os.path.join(root, acct)
+              for zn in sorted(os.listdir(d)):
+                  try:
+                      with zipfile.ZipFile(os.path.join(d, zn)) as f:
+                          for n in f.namelist():
+                              parts = n.split('/')
+                              pref['/'.join(parts[:2])] += 1
+                  except Exception as e:
+                      print('!! %s/%s: %s' % (acct, zn, e))
+          for k, v in pref.most_common(60): print('%8d  %s' % (v, k))
+          PY
           exit 0
