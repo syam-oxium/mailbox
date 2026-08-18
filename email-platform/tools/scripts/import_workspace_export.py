@@ -1053,10 +1053,16 @@ def import_account(
     if builder and builder.messages:
         # Merge into whatever the mailbox already holds — these are live accounts; the existing
         # document is preserved verbatim and imported mail is appended.
-        doc = existing_doc or {
+        # Re-read immediately before writing, NOT the copy taken before the (slow) parse: for a
+        # live mailbox that parse can run for an hour, and anything webmail filed meanwhile would
+        # be erased by writing back the stale document. Re-filter against the fresh id set too.
+        doc = read_json(mailbox_path, None) or existing_doc or {
             "messages": [], "drafts": [], "labels": [], "rules": [], "outbox": [], "settings": {}
         }
-        fresh = builder.messages  # already_filed was applied during the scan
+        current_ids = {
+            m.get("messageIdHeader") for m in doc.get("messages", []) if m.get("messageIdHeader")
+        }
+        fresh = [m for m in builder.messages if m["messageIdHeader"] not in current_ids]
         doc["messages"] = doc.get("messages", []) + fresh
         known_labels = {l.get("name", "").lower() for l in doc.get("labels", [])}
         doc["labels"] = doc.get("labels", []) + [
