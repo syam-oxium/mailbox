@@ -27,6 +27,10 @@ on:
         description: "cap on inline body bytes per mailbox"
         required: false
         default: "268435456"
+      storage_pool_bytes:
+        description: "set STORAGE_POOL_BYTES in the box .env (blank = leave unchanged)"
+        required: false
+        default: ""
 
 jobs:
   import:
@@ -56,6 +60,19 @@ jobs:
             --max-mailbox-body-bytes '${{ inputs.max_mailbox_body_bytes }}' \
             --dry-run
 
+      - name: Raise the Drive storage pool in the box .env
+        if: ${{ inputs.mode == 'import' && inputs.storage_pool_bytes != '' }}
+        run: |
+          set -euo pipefail
+          ENV_FILE=/opt/email-platform/deploy/compose/.env
+          VALUE='${{ inputs.storage_pool_bytes }}'
+          if grep -q '^STORAGE_POOL_BYTES=' "$ENV_FILE"; then
+            sed -i "s|^STORAGE_POOL_BYTES=.*|STORAGE_POOL_BYTES=$VALUE|" "$ENV_FILE"
+          else
+            printf '\nSTORAGE_POOL_BYTES=%s\n' "$VALUE" >> "$ENV_FILE"
+          fi
+          grep '^STORAGE_POOL_BYTES=' "$ENV_FILE"
+
       - name: Stop webmail (sole mailbox writer) for the import window
         if: ${{ inputs.mode == 'import' }}
         run: docker compose -f /opt/email-platform/deploy/compose/docker-compose.yml stop webmail
@@ -71,9 +88,13 @@ jobs:
             --max-mailbox-body-bytes '${{ inputs.max_mailbox_body_bytes }}' \
             --report '${{ steps.vol.outputs.data_dir }}/import-report.json'
 
-      - name: Start webmail again (always, even if the import failed)
+      # `up -d` rather than `start`: the container must be RECREATED to pick up the new
+      # STORAGE_POOL_BYTES, and recreating also drops webmail's in-memory mailbox cache so it
+      # re-reads the imported files from disk. Runs even if the import failed.
+      - name: Bring webmail back up (always, even if the import failed)
         if: ${{ always() && inputs.mode == 'import' }}
         run: |
-          docker compose -f /opt/email-platform/deploy/compose/docker-compose.yml start webmail
-          docker compose -f /opt/email-platform/deploy/compose/docker-compose.yml ps
+          cd /opt/email-platform/deploy/compose
+          docker compose up -d webmail admin
+          docker compose ps
           df -h /

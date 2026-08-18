@@ -49,6 +49,12 @@ x-app-env: &app-env
   MAIL_DMARC_RUA: ${MAIL_DMARC_RUA:-}
   # Domain Connect request signing (Phase 2 one-click sync); key generated on the data volume.
   DOMAIN_CONNECT_SIGNING_KEY_PATH: /data/domain-connect-signing.pem
+  # Drive sizing (CAP-DRV). STORAGE_POOL_BYTES is the server disk dedicated to Drive, divided
+  # between the organisations; STORAGE_DISK_RESERVE_BYTES is volume head-room uploads may never eat
+  # into. Both are optional — unset (or invalid) falls back to the service defaults of 50 GB / 2 GB.
+  # Raise the pool when a migration lands more bytes than the default share allows.
+  STORAGE_POOL_BYTES: ${STORAGE_POOL_BYTES:-}
+  STORAGE_DISK_RESERVE_BYTES: ${STORAGE_DISK_RESERVE_BYTES:-}
   # Observability (all no-ops until the vars are set in .env):
   #  - METRICS_ENABLED=true       -> Prometheus scrape endpoint at /api/metrics (keep it off the public proxy)
   #  - SENTRY_DSN=<dsn>           -> server error capture to self-hosted Sentry
