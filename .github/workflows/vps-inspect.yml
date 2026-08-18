@@ -1,0 +1,37 @@
+name: vps-inspect
+
+# Read-only inspection of a path on the Hostinger VPS via the self-hosted runner.
+# Dispatch-only. Never writes, never touches containers/volumes. Used to survey
+# data (e.g. the Google Workspace backup at /root/oxiumevbackup) before an import.
+
+on:
+  workflow_dispatch:
+    inputs:
+      path:
+        description: "absolute path to survey (read-only)"
+        required: true
+        default: "/root/oxiumevbackup"
+
+jobs:
+  inspect:
+    runs-on: [self-hosted, hostinger]
+    steps:
+      - name: Survey the path (read-only)
+        run: |
+          set +e
+          P="${{ inputs.path }}"
+          echo "===== top level ====="
+          ls -la "$P"
+          echo "===== disk ====="
+          df -h /
+          echo "===== total size ====="
+          du -sh "$P"
+          echo "===== per-entry size ====="
+          du -sh "$P"/* 2>/dev/null | sort -rh | head -40
+          echo "===== file count by extension ====="
+          find "$P" -type f | sed 's/.*\.//' | sort | uniq -c | sort -rn | head -30
+          echo "===== tree (first 200 entries, depth 3) ====="
+          find "$P" -maxdepth 3 | head -200
+          echo "===== file types of top-level entries ====="
+          for f in "$P"/*; do echo "--- $f"; file -b "$f"; done
+          exit 0
