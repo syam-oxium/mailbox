@@ -1,66 +1,64 @@
 name: vps-inspect
 
-# Read-only inspection of the Google Workspace export on the Hostinger VPS via the self-hosted
-# runner. Dispatch-only. Never writes, never touches containers/volumes.
+# Read-only inspection on the Hostinger VPS via the self-hosted runner. Dispatch-only. Never
+# writes, never touches containers/volumes. Prints NON-SECRET summaries only — never the contents
+# of credentials.json, DKIM private keys, or .env values (Actions logs are not a secret store).
 
 on:
   workflow_dispatch:
     inputs:
-      root:
-        description: "export root"
-        required: true
-        default: "/root/oxiumevbackup/20260814T021903Z"
+      unused:
+        description: "ignored"
+        required: false
+        default: ""
 
 jobs:
   inspect:
     runs-on: [self-hosted, hostinger]
     steps:
-      - name: Uncompressed bytes per product per account (read-only)
+      - name: Live /data state (non-secret summary)
         run: |
           set +e
-          python3 - "${{ inputs.root }}" <<'PY'
-          import sys, zipfile, os, collections
-          root = sys.argv[1]
-          def human(n):
-              for u in ['B','K','M','G']:
-                  if n < 1024: return '%.1f%s' % (n, u)
-                  n /= 1024
-              return '%.1fT' % n
-          accounts = sorted(a for a in os.listdir(root) if a.endswith('@oxiumev.com'))
-          grand = collections.Counter()
-          print('%-32s %10s %10s %10s %10s %10s' % ('account','MAIL','DRIVE','CALENDAR','CONTACTS','OTHER'))
-          for acct in accounts:
-              d = os.path.join(root, acct)
-              per = collections.Counter()
-              mboxes = []
-              for zn in sorted(os.listdir(d)):
-                  try:
-                      with zipfile.ZipFile(os.path.join(d, zn)) as f:
-                          for i in f.infolist():
-                              parts = i.filename.split('/')
-                              prod = parts[1] if len(parts) > 1 else 'root'
-                              key = prod if prod in ('Mail','Drive','Calendar','Contacts') else 'Other'
-                              per[key] += i.file_size
-                              if i.filename.lower().endswith('.mbox'):
-                                  mboxes.append((i.filename, i.file_size))
-                  except Exception as e:
-                      print('  !! %s/%s: %s' % (acct, zn, e))
-              grand.update(per)
-              print('%-32s %10s %10s %10s %10s %10s' % (acct, human(per['Mail']), human(per['Drive']),
-                    human(per['Calendar']), human(per['Contacts']), human(per['Other'])))
-              for name, sz in mboxes:
-                  print('        mbox: %10s  %s' % (human(sz), name))
-          print()
-          print('TOTALS: ' + '  '.join('%s=%s' % (k, human(v)) for k, v in grand.most_common()))
-          PY
-          echo "===== sample Drive entries (vineeth, full) ====="
-          python3 - "${{ inputs.root }}" <<'PY'
-          import sys, zipfile, os
-          root = sys.argv[1]
-          d = os.path.join(root, 'vineeth@oxiumev.com')
-          for zn in sorted(os.listdir(d)):
-              with zipfile.ZipFile(os.path.join(d, zn)) as f:
-                  for n in f.namelist():
-                      if n.startswith('Takeout/Drive/'): print('  ' + n)
-          PY
+          VOL=$(docker volume inspect appdata --format '{{.Mountpoint}}' 2>/dev/null)
+          echo "appdata mountpoint: $VOL"
+          echo "===== /data tree (depth 2) ====="
+          find "$VOL" -maxdepth 2 -not -path '*/blobs/*' -not -path '*/attachments/*' | head -60
+          echo "===== sizes ====="
+          du -sh "$VOL" 2>/dev/null
+          du -sh "$VOL"/* 2>/dev/null | sort -rh | head -20
+          echo "===== users (email, status, roles) ====="
+          python3 -c "
+          import json,sys
+          u=json.load(open('$VOL/users.json'))
+          print('count:', len(u))
+          for x in u: print(' ', x.get('email'), x.get('status'), x.get('roles'))
+          " 2>&1 | head -40
+          echo "===== domains (name, status, orgId — NO keys) ====="
+          python3 -c "
+          import json
+          d=json.load(open('$VOL/domains.json'))
+          print('count:', len(d))
+          for x in d: print(' ', x.get('domain'), x.get('status'), x.get('orgId'), 'dkim' if x.get('dkim') else 'no-dkim')
+          " 2>&1 | head -30
+          echo "===== organizations (id, name) ====="
+          python3 -c "
+          import json,os
+          p='$VOL/organizations.json'
+          if os.path.exists(p):
+              for x in json.load(open(p)): print(' ', x.get('id'), '|', x.get('name'))
+          else: print('  (no organizations.json)')
+          " 2>&1 | head -20
+          echo "===== mailbox files ====="
+          ls -la "$VOL/mailboxes" 2>/dev/null | head -30
+          echo "===== credential emails (KEYS ONLY, no verifiers) ====="
+          python3 -c "
+          import json
+          print(sorted(json.load(open('$VOL/credentials.json')).keys()))
+          " 2>&1 | head -5
+          echo "===== compose .env KEY NAMES only (no values) ====="
+          grep -oE '^[A-Z_]+=' /opt/email-platform/deploy/compose/.env 2>/dev/null | tr -d '=' | sort
+          echo "===== storage pool value (non-secret sizing knob) ====="
+          grep -E '^(STORAGE_POOL_BYTES|STORAGE_DISK_RESERVE_BYTES)=' /opt/email-platform/deploy/compose/.env 2>/dev/null
+          echo "===== running containers ====="
+          docker compose -f /opt/email-platform/deploy/compose/docker-compose.yml ps 2>/dev/null | head -20
           exit 0
