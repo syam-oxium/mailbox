@@ -15,39 +15,26 @@ jobs:
   inspect:
     runs-on: [self-hosted, hostinger]
     steps:
-      - name: Verify the imported data is readable by the app
+      - name: Public hostnames + imported mailbox load check
         run: |
           set +e
+          echo "===== public hostnames (domain names only, no secrets) ====="
+          grep -E '^(WEBMAIL_DOMAIN|ADMIN_DOMAIN|PLATFORM_DOMAIN)=' /opt/email-platform/deploy/compose/.env
+          echo "===== does the biggest imported mailbox parse? (240 MB JSON) ====="
           D=$(docker volume inspect email-platform_appdata --format '{{.Mountpoint}}')
-          echo "===== container runtime uid:gid ====="
-          docker exec email-platform-webmail-1 id
-          echo "===== ownership of imported stores (must match the container user) ====="
-          stat -c '%u:%g %n' "$D/users.json" "$D/credentials.json" "$D/drive/drive-nodes.json" 2>/dev/null
-          ls -ln "$D/mailboxes" | head -25
-          echo "===== ownership outliers (anything NOT owned by 100:101) ====="
-          find "$D" -not -user 100 -printf '%u:%g %p\n' 2>/dev/null | head -10
-          echo "  (empty above == every file is owned by the app user)"
-          echo "===== can the CONTAINER actually read the imported files? ====="
-          docker exec email-platform-webmail-1 sh -c 'wc -c < /data/mailboxes/syamraju_oxium.org.json && echo READ_OK'
-          docker exec email-platform-webmail-1 sh -c 'ls /data/drive/blobs | wc -l'
-          echo "===== users after import ====="
-          python3 -c "
+          /usr/bin/time -f 'parse took %e s, peak RSS %M KB' python3 -c "
           import json
-          u=json.load(open('$D/users.json'))
-          print('total users:', len(u))
-          for x in u: print(' ', x.get('email'), x.get('status'))
+          d=json.load(open('$D/mailboxes/syamraju_oxium.org.json'))
+          msgs=d['messages']
+          print('messages:', len(msgs))
+          from collections import Counter
+          print('folders:', dict(Counter(m['folder'] for m in msgs)))
+          print('threads:', len({m['threadId'] for m in msgs}))
+          print('with attachments:', sum(1 for m in msgs if m.get('attachments')))
+          print('unread:', sum(1 for m in msgs if not m['read']))
+          print('date range:', min(m['receivedAt'] for m in msgs)[:10], '->', max(m['receivedAt'] for m in msgs)[:10])
+          print('labels:', [l['name'] for l in d['labels']][:12])
+          print('sample subjects:', [m['subject'][:40] for m in msgs[-3:]])
+          print('any oxiumev.com left in from/to:', any('oxiumev.com' in m['from'] or any('oxiumev.com' in t for t in m['to']) for m in msgs))
           "
-          echo "===== mailbox sizes ====="
-          du -sh "$D/mailboxes" "$D/attachments" "$D/drive" 2>/dev/null
-          echo "===== drive node + blob counts ====="
-          python3 -c "
-          import json
-          n=json.load(open('$D/drive/drive-nodes.json'))
-          print('drive nodes:', len(n), 'files:', sum(1 for x in n if x['kind']=='file'))
-          print('total bytes:', sum(x.get('sizeBytes',0) for x in n))
-          "
-          echo "===== webmail HTTP health ====="
-          curl -s -o /dev/null -w 'local webmail -> HTTP %{http_code}\n' --max-time 20 http://127.0.0.1:3000/login
-          echo "===== storage pool in effect ====="
-          docker exec email-platform-webmail-1 sh -c 'echo STORAGE_POOL_BYTES=$STORAGE_POOL_BYTES'
           exit 0
