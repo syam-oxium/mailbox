@@ -1,37 +1,47 @@
 name: vps-inspect
 
-# Read-only inspection of a path on the Hostinger VPS via the self-hosted runner.
-# Dispatch-only. Never writes, never touches containers/volumes. Used to survey
-# data (e.g. the Google Workspace backup at /root/oxiumevbackup) before an import.
+# Read-only inspection of the Google Workspace export on the Hostinger VPS via the self-hosted
+# runner. Dispatch-only. Never writes, never touches containers/volumes.
 
 on:
   workflow_dispatch:
     inputs:
-      path:
-        description: "absolute path to survey (read-only)"
+      root:
+        description: 'export root'
         required: true
-        default: "/root/oxiumevbackup"
+        default: '/root/oxiumevbackup/20260814T021903Z'
 
 jobs:
   inspect:
     runs-on: [self-hosted, hostinger]
     steps:
-      - name: Survey the path (read-only)
+      - name: Per-account inventory + zip structure (read-only)
         run: |
           set +e
-          P="${{ inputs.path }}"
-          echo "===== top level ====="
-          ls -la "$P"
-          echo "===== disk ====="
-          df -h /
-          echo "===== total size ====="
-          du -sh "$P"
-          echo "===== per-entry size ====="
-          du -sh "$P"/* 2>/dev/null | sort -rh | head -40
-          echo "===== file count by extension ====="
-          find "$P" -type f | sed 's/.*\.//' | sort | uniq -c | sort -rn | head -30
-          echo "===== tree (first 200 entries, depth 3) ====="
-          find "$P" -maxdepth 3 | head -200
-          echo "===== file types of top-level entries ====="
-          for f in "$P"/*; do echo "--- $f"; file -b "$f"; done
+          R="${{ inputs.root }}"
+          echo "===== accounts (size, zip count) ====="
+          for d in "$R"/*/; do
+            n=$(basename "$d")
+            sz=$(du -sh "$d" | cut -f1)
+            c=$(ls "$d" | wc -l)
+            printf '%-45s %8s  %3s zips\n' "$n" "$sz" "$c"
+          done
+          echo "===== products present per oxiumev.com account ====="
+          for d in "$R"/*@oxiumev.com/; do
+            n=$(basename "$d")
+            echo "--- $n"
+            for z in "$d"*.zip; do
+              unzip -Z1 "$z" 2>/dev/null | grep -E '^Takeout/[^/]+/' | cut -d/ -f2 | sort -u
+            done | sort -u | tr '\n' ' '
+            echo
+          done
+          echo "===== mbox files (account, bytes, name) ====="
+          for d in "$R"/*@oxiumev.com/; do
+            n=$(basename "$d")
+            for z in "$d"*.zip; do
+              unzip -l "$z" 2>/dev/null | grep -Ei '\.mbox' | awk -v a="$n" '{print a"  "$1"  "$4}'
+            done
+          done
+          echo "===== sample listing: syamraju first zip ====="
+          unzip -l "$R/syamraju@oxiumev.com/takeout-20260814T021912Z-001.zip" 2>/dev/null | head -50
           exit 0
