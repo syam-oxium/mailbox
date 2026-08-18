@@ -1,8 +1,7 @@
 name: vps-inspect
 
-# Read-only inspection on the Hostinger VPS via the self-hosted runner. Dispatch-only. Never
-# writes, never touches containers/volumes. Prints NON-SECRET summaries only — never credential
-# verifiers, DKIM private keys, or .env values (Actions logs are not a secret store).
+# Read-only verification on the Hostinger VPS via the self-hosted runner. Dispatch-only. Never
+# writes. Prints NON-SECRET summaries only (no credential verifiers, DKIM keys, or .env values).
 
 on:
   workflow_dispatch:
@@ -16,55 +15,39 @@ jobs:
   inspect:
     runs-on: [self-hosted, hostinger]
     steps:
-      - name: Locate the data volume and summarise it (non-secret)
+      - name: Verify the imported data is readable by the app
         run: |
           set +e
-          echo "===== docker volumes ====="
-          docker volume ls
-          echo "===== running containers ====="
-          docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
-          echo "===== search every volume mountpoint for users.json ====="
-          for v in $(docker volume ls -q); do
-            mp=$(docker volume inspect "$v" --format '{{.Mountpoint}}')
-            if [ -f "$mp/users.json" ]; then echo "MATCH volume=$v mountpoint=$mp"; fi
-          done
-          echo "===== summary of each matching volume ====="
-          for v in $(docker volume ls -q); do
-            mp=$(docker volume inspect "$v" --format '{{.Mountpoint}}')
-            [ -f "$mp/users.json" ] || continue
-            echo "--- volume $v at $mp"
-            du -sh "$mp" 2>/dev/null
-            find "$mp" -maxdepth 1 | head -40
-            DATA="$mp" python3 <<'PY'
-          import json, os
-          d = os.environ['DATA']
-          def load(name, default):
-              try:
-                  with open(os.path.join(d, name)) as fh: return json.load(fh)
-              except Exception as e:
-                  return default
-          users = load('users.json', [])
-          print('users:', len(users))
-          for u in users: print('  ', u.get('email'), u.get('status'), u.get('roles'))
-          doms = load('domains.json', [])
-          print('domains:', len(doms))
-          for x in doms: print('  ', x.get('domain'), x.get('status'), x.get('orgId'), 'dkim' if x.get('dkim') else 'no-dkim')
-          orgs = load('organizations.json', [])
-          print('organizations:', len(orgs))
-          for o in orgs: print('  ', o.get('id'), '|', o.get('name'))
-          prof = load('org-profile.json', None)
-          if prof: print('legacy org-profile name:', prof.get('name'))
-          creds = load('credentials.json', {})
-          print('credential accounts:', sorted(creds.keys()))
-          mb = os.path.join(d, 'mailboxes')
-          if os.path.isdir(mb):
-              print('mailbox files:')
-              for f in sorted(os.listdir(mb)):
-                  print('   %10d  %s' % (os.path.getsize(os.path.join(mb, f)), f))
-          PY
-          done
-          echo "===== storage sizing knobs ====="
-          grep -E '^(STORAGE_POOL_BYTES|STORAGE_DISK_RESERVE_BYTES|IDENTITY_STORE_DIR|MAILBOX_STORE_DIR|ATTACHMENT_STORE_DIR|DRIVE_STORE_DIR)=' /opt/email-platform/deploy/compose/.env 2>/dev/null
-          echo "===== compose files present ====="
-          ls -la /opt/email-platform/deploy/compose/
+          D=$(docker volume inspect email-platform_appdata --format '{{.Mountpoint}}')
+          echo "===== container runtime uid:gid ====="
+          docker exec email-platform-webmail-1 id
+          echo "===== ownership of imported stores (must match the container user) ====="
+          stat -c '%u:%g %n' "$D/users.json" "$D/credentials.json" "$D/drive/drive-nodes.json" 2>/dev/null
+          ls -ln "$D/mailboxes" | head -25
+          echo "===== ownership outliers (anything NOT owned by 100:101) ====="
+          find "$D" -not -user 100 -printf '%u:%g %p\n' 2>/dev/null | head -10
+          echo "  (empty above == every file is owned by the app user)"
+          echo "===== can the CONTAINER actually read the imported files? ====="
+          docker exec email-platform-webmail-1 sh -c 'wc -c < /data/mailboxes/syamraju_oxium.org.json && echo READ_OK'
+          docker exec email-platform-webmail-1 sh -c 'ls /data/drive/blobs | wc -l'
+          echo "===== users after import ====="
+          python3 -c "
+          import json
+          u=json.load(open('$D/users.json'))
+          print('total users:', len(u))
+          for x in u: print(' ', x.get('email'), x.get('status'))
+          "
+          echo "===== mailbox sizes ====="
+          du -sh "$D/mailboxes" "$D/attachments" "$D/drive" 2>/dev/null
+          echo "===== drive node + blob counts ====="
+          python3 -c "
+          import json
+          n=json.load(open('$D/drive/drive-nodes.json'))
+          print('drive nodes:', len(n), 'files:', sum(1 for x in n if x['kind']=='file'))
+          print('total bytes:', sum(x.get('sizeBytes',0) for x in n))
+          "
+          echo "===== webmail HTTP health ====="
+          curl -s -o /dev/null -w 'local webmail -> HTTP %{http_code}\n' --max-time 20 http://127.0.0.1:3000/login
+          echo "===== storage pool in effect ====="
+          docker exec email-platform-webmail-1 sh -c 'echo STORAGE_POOL_BYTES=$STORAGE_POOL_BYTES'
           exit 0
