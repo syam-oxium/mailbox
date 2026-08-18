@@ -1,8 +1,8 @@
 name: vps-inspect
 
 # Read-only inspection on the Hostinger VPS via the self-hosted runner. Dispatch-only. Never
-# writes, never touches containers/volumes. Prints NON-SECRET summaries only — never the contents
-# of credentials.json, DKIM private keys, or .env values (Actions logs are not a secret store).
+# writes, never touches containers/volumes. Prints NON-SECRET summaries only — never credential
+# verifiers, DKIM private keys, or .env values (Actions logs are not a secret store).
 
 on:
   workflow_dispatch:
@@ -16,49 +16,55 @@ jobs:
   inspect:
     runs-on: [self-hosted, hostinger]
     steps:
-      - name: Live /data state (non-secret summary)
+      - name: Locate the data volume and summarise it (non-secret)
         run: |
           set +e
-          VOL=$(docker volume inspect appdata --format '{{.Mountpoint}}' 2>/dev/null)
-          echo "appdata mountpoint: $VOL"
-          echo "===== /data tree (depth 2) ====="
-          find "$VOL" -maxdepth 2 -not -path '*/blobs/*' -not -path '*/attachments/*' | head -60
-          echo "===== sizes ====="
-          du -sh "$VOL" 2>/dev/null
-          du -sh "$VOL"/* 2>/dev/null | sort -rh | head -20
-          echo "===== users (email, status, roles) ====="
-          python3 -c "
-          import json,sys
-          u=json.load(open('$VOL/users.json'))
-          print('count:', len(u))
-          for x in u: print(' ', x.get('email'), x.get('status'), x.get('roles'))
-          " 2>&1 | head -40
-          echo "===== domains (name, status, orgId — NO keys) ====="
-          python3 -c "
-          import json
-          d=json.load(open('$VOL/domains.json'))
-          print('count:', len(d))
-          for x in d: print(' ', x.get('domain'), x.get('status'), x.get('orgId'), 'dkim' if x.get('dkim') else 'no-dkim')
-          " 2>&1 | head -30
-          echo "===== organizations (id, name) ====="
-          python3 -c "
-          import json,os
-          p='$VOL/organizations.json'
-          if os.path.exists(p):
-              for x in json.load(open(p)): print(' ', x.get('id'), '|', x.get('name'))
-          else: print('  (no organizations.json)')
-          " 2>&1 | head -20
-          echo "===== mailbox files ====="
-          ls -la "$VOL/mailboxes" 2>/dev/null | head -30
-          echo "===== credential emails (KEYS ONLY, no verifiers) ====="
-          python3 -c "
-          import json
-          print(sorted(json.load(open('$VOL/credentials.json')).keys()))
-          " 2>&1 | head -5
-          echo "===== compose .env KEY NAMES only (no values) ====="
-          grep -oE '^[A-Z_]+=' /opt/email-platform/deploy/compose/.env 2>/dev/null | tr -d '=' | sort
-          echo "===== storage pool value (non-secret sizing knob) ====="
-          grep -E '^(STORAGE_POOL_BYTES|STORAGE_DISK_RESERVE_BYTES)=' /opt/email-platform/deploy/compose/.env 2>/dev/null
+          echo "===== docker volumes ====="
+          docker volume ls
           echo "===== running containers ====="
-          docker compose -f /opt/email-platform/deploy/compose/docker-compose.yml ps 2>/dev/null | head -20
+          docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
+          echo "===== search every volume mountpoint for users.json ====="
+          for v in $(docker volume ls -q); do
+            mp=$(docker volume inspect "$v" --format '{{.Mountpoint}}')
+            if [ -f "$mp/users.json" ]; then echo "MATCH volume=$v mountpoint=$mp"; fi
+          done
+          echo "===== summary of each matching volume ====="
+          for v in $(docker volume ls -q); do
+            mp=$(docker volume inspect "$v" --format '{{.Mountpoint}}')
+            [ -f "$mp/users.json" ] || continue
+            echo "--- volume $v at $mp"
+            du -sh "$mp" 2>/dev/null
+            find "$mp" -maxdepth 1 | head -40
+            DATA="$mp" python3 <<'PY'
+          import json, os
+          d = os.environ['DATA']
+          def load(name, default):
+              try:
+                  with open(os.path.join(d, name)) as fh: return json.load(fh)
+              except Exception as e:
+                  return default
+          users = load('users.json', [])
+          print('users:', len(users))
+          for u in users: print('  ', u.get('email'), u.get('status'), u.get('roles'))
+          doms = load('domains.json', [])
+          print('domains:', len(doms))
+          for x in doms: print('  ', x.get('domain'), x.get('status'), x.get('orgId'), 'dkim' if x.get('dkim') else 'no-dkim')
+          orgs = load('organizations.json', [])
+          print('organizations:', len(orgs))
+          for o in orgs: print('  ', o.get('id'), '|', o.get('name'))
+          prof = load('org-profile.json', None)
+          if prof: print('legacy org-profile name:', prof.get('name'))
+          creds = load('credentials.json', {})
+          print('credential accounts:', sorted(creds.keys()))
+          mb = os.path.join(d, 'mailboxes')
+          if os.path.isdir(mb):
+              print('mailbox files:')
+              for f in sorted(os.listdir(mb)):
+                  print('   %10d  %s' % (os.path.getsize(os.path.join(mb, f)), f))
+          PY
+          done
+          echo "===== storage sizing knobs ====="
+          grep -E '^(STORAGE_POOL_BYTES|STORAGE_DISK_RESERVE_BYTES|IDENTITY_STORE_DIR|MAILBOX_STORE_DIR|ATTACHMENT_STORE_DIR|DRIVE_STORE_DIR)=' /opt/email-platform/deploy/compose/.env 2>/dev/null
+          echo "===== compose files present ====="
+          ls -la /opt/email-platform/deploy/compose/
           exit 0
