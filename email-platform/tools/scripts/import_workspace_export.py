@@ -82,19 +82,50 @@ def generate_password(length: int = 16) -> str:
 # atomic writes + one-time backups
 # --------------------------------------------------------------------------------------------
 class Writer:
-    """Atomic file writes (temp + rename, 0600) with a one-time backup of each pre-existing file."""
+    """Atomic file writes (temp + rename, 0600) with a one-time backup of each pre-existing file.
 
-    def __init__(self, backup_dir: str, dry_run: bool = False) -> None:
+    Ownership matters here: the containers run as the non-root `nextjs` user (Dockerfile.next) and
+    /data is chowned to it, but this script runs as root on the host. Anything written root:root
+    0600 would be UNREADABLE to the app — imported mail would simply not appear. So every file and
+    directory created is chowned to whoever owns the data directory.
+    """
+
+    def __init__(self, backup_dir: str, dry_run: bool = False, owner: tuple[int, int] | None = None) -> None:
         self.backup_dir = backup_dir
         self.dry_run = dry_run
+        self.owner = owner
         self._backed_up: set[str] = set()
+
+    def _chown(self, path: str) -> None:
+        if self.owner is None:
+            return
+        try:
+            os.chown(path, self.owner[0], self.owner[1])
+        except PermissionError:
+            pass
+
+    def makedirs(self, path: str) -> None:
+        """mkdir -p, chowning each level this call actually creates."""
+        if self.dry_run or os.path.isdir(path):
+            return
+        missing: list[str] = []
+        cur = path
+        while cur and not os.path.isdir(cur):
+            missing.append(cur)
+            cur = os.path.dirname(cur)
+        os.makedirs(path, exist_ok=True)
+        for d in reversed(missing):
+            os.chmod(d, 0o700)
+            self._chown(d)
 
     def _backup_once(self, path: str) -> None:
         if path in self._backed_up or not os.path.exists(path):
             self._backed_up.add(path)
             return
-        os.makedirs(self.backup_dir, exist_ok=True)
-        shutil.copy2(path, os.path.join(self.backup_dir, os.path.basename(path)))
+        self.makedirs(self.backup_dir)
+        dest = os.path.join(self.backup_dir, os.path.basename(path))
+        shutil.copy2(path, dest)
+        self._chown(dest)
         self._backed_up.add(path)
 
     def write_bytes(self, path: str, data: bytes, backup: bool = False) -> None:
@@ -102,11 +133,12 @@ class Writer:
             return
         if backup:
             self._backup_once(path)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.makedirs(os.path.dirname(path))
         tmp = path + ".tmp"
         with open(tmp, "wb") as fh:
             fh.write(data)
         os.chmod(tmp, 0o600)
+        self._chown(tmp)
         os.replace(tmp, path)
 
     def write_json(self, path: str, obj: object, backup: bool = True) -> None:
@@ -160,7 +192,7 @@ class DriveBlobStore:
         bin_path = os.path.join(self.dir, blob_id + ".bin")
         digest = hashlib.sha256()
         if not self.writer.dry_run:
-            os.makedirs(self.dir, exist_ok=True)
+            self.writer.makedirs(self.dir)
             tmp = bin_path + ".tmp"
             with open(tmp, "wb") as out:
                 while True:
@@ -170,6 +202,7 @@ class DriveBlobStore:
                     digest.update(chunk)
                     out.write(chunk)
             os.chmod(tmp, 0o600)
+            self.writer._chown(tmp)
             os.replace(tmp, bin_path)
         self.writer.write_bytes(
             os.path.join(self.dir, blob_id + ".json"),
@@ -1145,7 +1178,10 @@ def main() -> int:
     log("importing {} account(s) from {} -> {}".format(len(accounts), args.from_domain, args.to_domain))
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     backup_dir = os.path.join(args.data_dir, "import-backup-" + stamp)
-    writer = Writer(backup_dir, dry_run=args.dry_run)
+    data_stat = os.stat(args.data_dir)
+    owner = (data_stat.st_uid, data_stat.st_gid)
+    writer = Writer(backup_dir, dry_run=args.dry_run, owner=owner)
+    log("writing as uid:gid {}:{} (owner of {})".format(owner[0], owner[1], args.data_dir))
     if args.dry_run:
         log("DRY RUN — nothing will be written")
     else:
