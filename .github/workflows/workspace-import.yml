@@ -1,0 +1,79 @@
+name: workspace-import
+
+# Runs tools/scripts/import_workspace_export.py on the Hostinger VPS (via the self-hosted runner,
+# which is root on the box) to load the Google Workspace export at /root/oxiumevbackup into the
+# platform's data volume.
+#
+# mode=dry-run parses and reports but writes NOTHING — always run it first.
+# mode=import writes. It backs up every store it touches into <data>/import-backup-<stamp>/ and is
+# idempotent: re-running skips mail already filed and Drive files already present.
+#
+# HAZARD: webmail is the sole writer of mailbox files and caches each mailbox in memory for the
+# life of the process, so a live write during the import would clobber imported mail. mode=import
+# therefore stops webmail for the duration and starts it again afterwards.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry-run (read-only) or import"
+        required: true
+        default: "dry-run"
+      accounts:
+        description: "comma-separated source local-parts, blank = all"
+        required: false
+        default: ""
+      max_mailbox_body_bytes:
+        description: "cap on inline body bytes per mailbox"
+        required: false
+        default: "268435456"
+
+jobs:
+  import:
+    runs-on: [self-hosted, hostinger]
+    timeout-minutes: 720
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve the data volume
+        id: vol
+        run: |
+          set -euo pipefail
+          MP=$(docker volume inspect email-platform_appdata --format '{{.Mountpoint}}')
+          test -f "$MP/users.json" || { echo "users.json not at $MP — aborting" >&2; exit 1; }
+          echo "data_dir=$MP" >> "$GITHUB_OUTPUT"
+          echo "resolved data dir: $MP"
+          df -h /
+
+      - name: Dry run (writes nothing)
+        if: ${{ inputs.mode == 'dry-run' }}
+        run: |
+          python3 email-platform/tools/scripts/import_workspace_export.py \
+            --export-root /root/oxiumevbackup/20260814T021903Z \
+            --data-dir '${{ steps.vol.outputs.data_dir }}' \
+            --from-domain oxiumev.com --to-domain oxium.org \
+            --accounts '${{ inputs.accounts }}' \
+            --max-mailbox-body-bytes '${{ inputs.max_mailbox_body_bytes }}' \
+            --dry-run
+
+      - name: Stop webmail (sole mailbox writer) for the import window
+        if: ${{ inputs.mode == 'import' }}
+        run: docker compose -f /opt/email-platform/deploy/compose/docker-compose.yml stop webmail
+
+      - name: Import
+        if: ${{ inputs.mode == 'import' }}
+        run: |
+          python3 email-platform/tools/scripts/import_workspace_export.py \
+            --export-root /root/oxiumevbackup/20260814T021903Z \
+            --data-dir '${{ steps.vol.outputs.data_dir }}' \
+            --from-domain oxiumev.com --to-domain oxium.org \
+            --accounts '${{ inputs.accounts }}' \
+            --max-mailbox-body-bytes '${{ inputs.max_mailbox_body_bytes }}' \
+            --report '${{ steps.vol.outputs.data_dir }}/import-report.json'
+
+      - name: Start webmail again (always, even if the import failed)
+        if: ${{ always() && inputs.mode == 'import' }}
+        run: |
+          docker compose -f /opt/email-platform/deploy/compose/docker-compose.yml start webmail
+          docker compose -f /opt/email-platform/deploy/compose/docker-compose.yml ps
+          df -h /
