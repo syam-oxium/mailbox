@@ -563,6 +563,28 @@ def import_mail(
         references = re.findall(r"<[^>]+>", refs_raw)
 
         body, atts = extract_body(msg)
+        # Write attachment bytes to the blob store NOW and keep only the metadata. Holding the
+        # decoded bytes for every message until the end would mean ~1.2 GB resident for the
+        # largest archive here; bodies alone are an order of magnitude smaller.
+        att_meta = []
+        for filename, ctype, data, inline, cid in atts:
+            stored = attachments.put(data, ctype, filename)
+            entry = {
+                "id": "att_" + uuid.uuid4().hex[:16],
+                "blobId": stored["id"],
+                "filename": filename,
+                "contentType": ctype,
+                "size": stored["size"],
+                "inline": bool(inline),
+                "sha256": stored["sha256"],
+            }
+            if cid:
+                entry["contentId"] = cid
+            att_meta.append(entry)
+            stats.attachments += 1
+            stats.attachment_bytes += stored["size"]
+        del atts
+
         parsed.append(
             {
                 "dt": dt,
@@ -573,7 +595,7 @@ def import_mail(
                 "messageIdHeader": message_id,
                 "references": references,
                 "body": body,
-                "atts": atts,
+                "attachments": att_meta,
             }
         )
 
@@ -594,24 +616,7 @@ def import_mail(
     # Oldest-first insertion so thread resolution sees parents before replies.
     kept.sort(key=lambda p: p["dt"])
     for p in kept:
-        att_meta = []
-        for filename, ctype, data, inline, cid in p["atts"]:
-            stored = attachments.put(data, ctype, filename)
-            entry = {
-                "id": "att_" + uuid.uuid4().hex[:16],
-                "blobId": stored["id"],
-                "filename": filename,
-                "contentType": ctype,
-                "size": stored["size"],
-                "inline": bool(inline),
-                "sha256": stored["sha256"],
-            }
-            if cid:
-                entry["contentId"] = cid
-            att_meta.append(entry)
-            stats.attachments += 1
-            stats.attachment_bytes += stored["size"]
-
+        att_meta = p["attachments"]
         thread_id = builder.resolve_thread_id(
             p["messageIdHeader"], p["references"], p["subject"], p["from"], p["to"]
         )
