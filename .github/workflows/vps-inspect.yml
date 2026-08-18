@@ -15,48 +15,52 @@ jobs:
   inspect:
     runs-on: [self-hosted, hostinger]
     steps:
-      - name: Zip tooling + inner structure (read-only)
+      - name: Uncompressed bytes per product per account (read-only)
         run: |
           set +e
-          R="${{ inputs.root }}"
-          echo "===== tooling ====="
-          which unzip python3 node; python3 -V; node -v
-          echo "===== a small zip, raw listing via python zipfile ====="
-          python3 - "$R" <<'PY'
+          python3 - "${{ inputs.root }}" <<'PY'
           import sys, zipfile, os, collections
           root = sys.argv[1]
-          def listing(z, n=25):
-              with zipfile.ZipFile(z) as f:
-                  return f.namelist()[:n], len(f.namelist())
-          for acct in ['abuse@oxiumev.com', 'jojin@oxiumev.com', 'vineeth@oxiumev.com']:
+          def human(n):
+              for u in ['B','K','M','G']:
+                  if n < 1024: return '%.1f%s' % (n, u)
+                  n /= 1024
+              return '%.1fT' % n
+          accounts = sorted(a for a in os.listdir(root) if a.endswith('@oxiumev.com'))
+          grand = collections.Counter()
+          print('%-32s %10s %10s %10s %10s %10s' % ('account','MAIL','DRIVE','CALENDAR','CONTACTS','OTHER'))
+          for acct in accounts:
               d = os.path.join(root, acct)
-              if not os.path.isdir(d): continue
-              print('=== ' + acct)
-              for zn in sorted(os.listdir(d)):
-                  z = os.path.join(d, zn)
-                  try:
-                      names, total = listing(z)
-                  except Exception as e:
-                      print('  !! %s: %s' % (zn, e)); continue
-                  print('  -- %s  (%d entries)' % (zn, total))
-                  for n in names: print('     ' + n)
-          PY
-          echo "===== top-level prefixes across every oxiumev.com zip ====="
-          python3 - "$R" <<'PY'
-          import sys, zipfile, os, collections
-          root = sys.argv[1]
-          pref = collections.Counter()
-          for acct in sorted(os.listdir(root)):
-              if not acct.endswith('@oxiumev.com'): continue
-              d = os.path.join(root, acct)
+              per = collections.Counter()
+              mboxes = []
               for zn in sorted(os.listdir(d)):
                   try:
                       with zipfile.ZipFile(os.path.join(d, zn)) as f:
-                          for n in f.namelist():
-                              parts = n.split('/')
-                              pref['/'.join(parts[:2])] += 1
+                          for i in f.infolist():
+                              parts = i.filename.split('/')
+                              prod = parts[1] if len(parts) > 1 else 'root'
+                              key = prod if prod in ('Mail','Drive','Calendar','Contacts') else 'Other'
+                              per[key] += i.file_size
+                              if i.filename.lower().endswith('.mbox'):
+                                  mboxes.append((i.filename, i.file_size))
                   except Exception as e:
-                      print('!! %s/%s: %s' % (acct, zn, e))
-          for k, v in pref.most_common(60): print('%8d  %s' % (v, k))
+                      print('  !! %s/%s: %s' % (acct, zn, e))
+              grand.update(per)
+              print('%-32s %10s %10s %10s %10s %10s' % (acct, human(per['Mail']), human(per['Drive']),
+                    human(per['Calendar']), human(per['Contacts']), human(per['Other'])))
+              for name, sz in mboxes:
+                  print('        mbox: %10s  %s' % (human(sz), name))
+          print()
+          print('TOTALS: ' + '  '.join('%s=%s' % (k, human(v)) for k, v in grand.most_common()))
+          PY
+          echo "===== sample Drive entries (vineeth, full) ====="
+          python3 - "${{ inputs.root }}" <<'PY'
+          import sys, zipfile, os
+          root = sys.argv[1]
+          d = os.path.join(root, 'vineeth@oxiumev.com')
+          for zn in sorted(os.listdir(d)):
+              with zipfile.ZipFile(os.path.join(d, zn)) as f:
+                  for n in f.namelist():
+                      if n.startswith('Takeout/Drive/'): print('  ' + n)
           PY
           exit 0
