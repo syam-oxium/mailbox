@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, statSync, existsSync } from 'node:fs';
+import { mkdtempSync, statSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeClock } from '@email-platform/testkit';
@@ -101,5 +101,68 @@ describe('bulk mailbox writes are batched', () => {
     await new Promise((r) => setTimeout(r, 12));
     await service.markManyRead(['msg-1', 'msg-2'], true); // already read — nothing to persist
     expect(statSync(file).mtimeMs).toBe(afterFirst);
+  });
+});
+
+describe('bodies are persisted in a sidecar so flag edits stay cheap', () => {
+  const bodiesOf = (file: string) => file.replace(/\.json$/, '') + '.bodies.json';
+
+  it('splits bodies out of the metadata file, and metadata stays small', async () => {
+    const { repo, file } = countingRepo();
+    const big = 'x'.repeat(50_000);
+    await repo.saveMessages([message(1, { body: big }), message(2, { body: big })]);
+
+    const metadata = JSON.parse(readFileSync(file, 'utf8')) as { messages: unknown[] };
+    expect(readFileSync(file, 'utf8')).not.toContain(big); // bodies are NOT in the hot document
+    expect(metadata.messages).toHaveLength(2);
+    expect(readFileSync(bodiesOf(file), 'utf8')).toContain(big);
+  });
+
+  it('a flag-only edit does not rewrite the bodies sidecar', async () => {
+    const { repo, file } = countingRepo();
+    await repo.saveMessages([message(1, { body: 'hello' }), message(2, { body: 'world' })]);
+    const sidecarMtime = statSync(bodiesOf(file)).mtimeMs;
+    await new Promise((r) => setTimeout(r, 12));
+
+    await repo.saveMessage({ ...message(1, { body: 'hello' }), read: true }); // flag only
+    expect(statSync(bodiesOf(file)).mtimeMs).toBe(sidecarMtime); // untouched — the whole point
+  });
+
+  it('a changed body DOES rewrite the sidecar', async () => {
+    const { repo, file } = countingRepo();
+    await repo.saveMessage(message(1, { body: 'before' }));
+    const mtime = statSync(bodiesOf(file)).mtimeMs;
+    await new Promise((r) => setTimeout(r, 12));
+
+    await repo.saveMessage(message(1, { body: 'after' }));
+    expect(statSync(bodiesOf(file)).mtimeMs).not.toBe(mtime);
+    expect((await new FileMailboxRepo(file).getMessage('msg-1'))?.body).toBe('after');
+  });
+
+  it('reads a LEGACY inline-body file and splits it on the next write, losing nothing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mbx-legacy-'));
+    const file = join(dir, 'legacy.json');
+    // Exactly the old on-disk shape: bodies inline, no sidecar.
+    writeFileSync(
+      file,
+      JSON.stringify({
+        messages: [message(1, { body: 'legacy one' }), message(2, { body: 'legacy two' })],
+        drafts: [],
+        labels: [],
+        rules: [],
+        outbox: [],
+        settings: {},
+      }),
+    );
+    const repo = new FileMailboxRepo(file);
+    // Reads correctly BEFORE any migration step.
+    expect((await repo.getMessage('msg-1'))?.body).toBe('legacy one');
+
+    await repo.saveMessage({ ...message(1, { body: 'legacy one' }), read: true });
+    expect(existsSync(bodiesOf(file))).toBe(true); // split happened on first write
+
+    const reopened = new FileMailboxRepo(file);
+    expect((await reopened.getMessage('msg-1'))?.body).toBe('legacy one');
+    expect((await reopened.getMessage('msg-2'))?.body).toBe('legacy two');
   });
 });
