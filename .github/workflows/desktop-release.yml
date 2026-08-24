@@ -7,9 +7,13 @@ name: desktop-release
 # only be produced — and code-signed — on macOS. So each OS builds its own artifacts on its own
 # runner, and the release job collects them.
 #
-# Runs when desktop code lands on main, when a `desktop-v*` tag is pushed, or on demand. The paths
-# filter matters: a full two-platform Electron build is slow and produces ~500 MB of artifacts, so it
-# must not fire for every unrelated commit to main.
+# Runs when desktop code lands on main, when a `desktop-v*` tag is pushed, or on demand.
+#
+# The "should we build" decision is a JOB rather than an `on.paths` filter. A full two-platform
+# Electron build is slow and produces ~500 MB of artifacts, so it must not fire for every unrelated
+# commit to main — but GitHub applies `paths` to tag pushes as well, which would silently skip a
+# release tag placed on a commit that happens not to touch apps/desktop. Deciding in a job keeps
+# both paths working and makes the rule readable.
 
 on:
   workflow_dispatch:
@@ -21,9 +25,6 @@ on:
   push:
     tags: ['desktop-v*']
     branches: [main]
-    paths:
-      - 'email-platform/apps/desktop/**'
-      - '.github/workflows/desktop-release.yml'
 
 permissions:
   contents: write
@@ -33,7 +34,39 @@ defaults:
     working-directory: email-platform
 
 jobs:
+  decide:
+    # Cheap gate in front of the expensive matrix. A tag or a manual dispatch always builds; a push
+    # to main only builds when it actually touched the desktop app.
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Two commits so the push can be diffed against its parent. On a merge commit HEAD^ is
+          # main before the merge, so the diff covers the whole branch that landed.
+          fetch-depth: 2
+
+      - id: check
+        working-directory: .
+        run: |
+          if [ "${{ github.event_name }}" != "push" ] || [ "${{ github.ref_type }}" = "tag" ]; then
+            echo 'building: manual dispatch or release tag'
+            echo 'build=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only HEAD^ HEAD \
+              | grep -qE '^email-platform/apps/desktop/|^\.github/workflows/desktop-release\.yml$'; then
+            echo 'building: this push touched the desktop app'
+            echo 'build=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'skipping: no desktop changes in this push'
+            echo 'build=false' >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: decide
+    if: needs.decide.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
