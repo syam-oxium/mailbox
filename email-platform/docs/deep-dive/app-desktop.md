@@ -196,12 +196,17 @@ Built and run on macOS 15 (arm64), against the live deployment:
 
 ## 9. Risks & gaps
 
-1. **`threadbox.space` does not resolve yet.** Installs currently land on `threadmail.space` via the
-   fallback probe. Once DNS is live, new installs prefer it automatically; existing installs keep
-   their stored server by design and must switch via the offline page's server field or by
-   clearing `settings.json`.
-2. **Unsigned builds.** Gatekeeper and SmartScreen block them on public download. The release
-   workflow signs only when the certificate secrets exist.
+1. **`threadbox.space` does not resolve yet.** It is a confirmed rename of `threadmail.space`
+   pointing at the same deployment, so the probe order stands: installs land on `threadmail.space`
+   today and new installs prefer `threadbox.space` automatically once DNS is live. Existing installs
+   keep their stored server by design and switch via the offline page's server field. The rest of
+   the rename is inventoried in
+   [docs/runbooks/threadbox-rebrand.md](../runbooks/threadbox-rebrand.md) — including the live
+   wordmark, which currently reads "ThreatMail".
+2. **Unsigned builds** — the accepted choice for now. Gatekeeper needs a right-click → Open on
+   first launch and SmartScreen needs "More info" → "Run anyway"; both are documented in
+   [apps/desktop/README.md](../../apps/desktop/README.md#installing-an-unsigned-build). The release
+   workflow signs automatically once the certificate secrets exist.
 3. **No update feed is served yet.** `electron-builder.yml` points at
    `https://threadbox.space/downloads/desktop`; until something is uploaded there, installed apps
    never find an update (silently, by design).

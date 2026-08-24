@@ -7,8 +7,9 @@ name: desktop-release
 # only be produced — and code-signed — on macOS. So each OS builds its own artifacts on its own
 # runner, and the release job collects them.
 #
-# Triggered manually, or by pushing a `desktop-v*` tag. Deliberately NOT on every push to main: a
-# full two-platform Electron build is slow and produces ~500 MB of artifacts.
+# Runs when desktop code lands on main, when a `desktop-v*` tag is pushed, or on demand. The paths
+# filter matters: a full two-platform Electron build is slow and produces ~500 MB of artifacts, so it
+# must not fire for every unrelated commit to main.
 
 on:
   workflow_dispatch:
@@ -19,6 +20,10 @@ on:
         default: false
   push:
     tags: ['desktop-v*']
+    branches: [main]
+    paths:
+      - 'email-platform/apps/desktop/**'
+      - '.github/workflows/desktop-release.yml'
 
 permissions:
   contents: write
