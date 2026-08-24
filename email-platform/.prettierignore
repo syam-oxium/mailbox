@@ -11,3 +11,4 @@ packages/ui/src/components
 packages/ui/src/hooks
 packages/ui/src/styles
 apps/mobile
+apps/desktop/release

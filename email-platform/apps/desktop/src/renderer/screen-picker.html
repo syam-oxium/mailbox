@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!--
+      The screen-share source picker.
+
+      Chromium's own picker does not exist inside Electron, so this stands in for it during a huddle
+      "present". Everything it displays comes from `desktopCapturer` in the main process, injected as
+      one JSON payload; the page itself has no network or Node access.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;"
+    />
+    <title>Choose what to share</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f5f0;
+        --fg: #1a1814;
+        --muted: #6b6459;
+        --line: #ded7ca;
+        --accent: #0080f7;
+        --card: #ffffff;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #1a1814;
+          --fg: #f3efe7;
+          --muted: #a49c8e;
+          --line: #35302a;
+          --card: #221f1a;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          14px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          system-ui,
+          sans-serif;
+      }
+      header {
+        padding: 16px 20px 8px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+      }
+      .tabs {
+        display: flex;
+        gap: 4px;
+        padding: 8px 20px 0;
+      }
+      .tabs button {
+        font: inherit;
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+        padding: 6px 10px;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .tabs button[aria-selected='true'] {
+        background: var(--card);
+        color: var(--fg);
+        font-weight: 600;
+      }
+      main {
+        flex: 1;
+        overflow-y: auto;
+        padding: 12px 20px;
+      }
+      ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 12px;
+        grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+      }
+      li button {
+        width: 100%;
+        padding: 8px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: var(--card);
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+        text-align: left;
+      }
+      li button:hover,
+      li button:focus-visible {
+        border-color: var(--accent);
+        outline: none;
+      }
+      li button[aria-pressed='true'] {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 1px var(--accent);
+      }
+      img {
+        width: 100%;
+        aspect-ratio: 16 / 10;
+        object-fit: cover;
+        border-radius: 6px;
+        background: var(--bg);
+        display: block;
+      }
+      .name {
+        display: block;
+        margin-top: 8px;
+        font-size: 12px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      footer {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 12px 20px;
+        border-top: 1px solid var(--line);
+      }
+      footer button {
+        font: inherit;
+        padding: 8px 16px;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+      }
+      footer button.primary {
+        background: var(--accent);
+        border-color: transparent;
+        color: #fff;
+        font-weight: 500;
+      }
+      footer button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      .empty {
+        color: var(--muted);
+        padding: 24px 0;
+      }
+    </style>
+  </head>
+  <body>
+    <header><h1>Choose what to share</h1></header>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" data-kind="screen" aria-selected="true">
+        Entire screen
+      </button>
+      <button type="button" role="tab" data-kind="window" aria-selected="false">Window</button>
+    </div>
+    <main>
+      <ul id="sources"></ul>
+      <p class="empty" id="empty" hidden>Nothing available to share.</p>
+    </main>
+    <footer>
+      <button type="button" id="cancel">Cancel</button>
+      <button type="button" id="share" class="primary" disabled>Share</button>
+    </footer>
+
+    <script>
+      (function () {
+        var sources = [];
+        var kind = 'screen';
+        var selected = null;
+
+        var list = document.getElementById('sources');
+        var empty = document.getElementById('empty');
+        var shareButton = document.getElementById('share');
+
+        function render() {
+          var visible = sources.filter(function (source) {
+            return source.kind === kind;
+          });
+          list.textContent = '';
+          empty.hidden = visible.length > 0;
+
+          visible.forEach(function (source) {
+            var item = document.createElement('li');
+            var button = document.createElement('button');
+            button.type = 'button';
+            button.setAttribute('aria-pressed', String(selected === source.id));
+
+            if (source.thumbnail) {
+              var image = document.createElement('img');
+              image.src = source.thumbnail;
+              image.alt = '';
+              button.appendChild(image);
+            }
+            var name = document.createElement('span');
+            name.className = 'name';
+            // textContent, never innerHTML: a window title is attacker-influenced text (any app on
+            // the machine can set one) and must never be parsed as markup.
+            name.textContent = source.name;
+            button.appendChild(name);
+
+            button.addEventListener('click', function () {
+              selected = source.id;
+              shareButton.disabled = false;
+              render();
+            });
+            button.addEventListener('dblclick', submit);
+            item.appendChild(button);
+            list.appendChild(item);
+          });
+        }
+
+        function submit() {
+          if (!selected) return;
+          window.screenPicker.choose(selected);
+        }
+
+        Array.prototype.forEach.call(document.querySelectorAll('[role="tab"]'), function (tab) {
+          tab.addEventListener('click', function () {
+            kind = tab.getAttribute('data-kind');
+            selected = null;
+            shareButton.disabled = true;
+            Array.prototype.forEach.call(
+              document.querySelectorAll('[role="tab"]'),
+              function (other) {
+                other.setAttribute('aria-selected', String(other === tab));
+              },
+            );
+            render();
+          });
+        });
+
+        document.getElementById('cancel').addEventListener('click', function () {
+          window.screenPicker.choose(null);
+        });
+        document.getElementById('share').addEventListener('click', submit);
+        document.addEventListener('keydown', function (event) {
+          if (event.key === 'Escape') window.screenPicker.choose(null);
+        });
+
+        window.screenPicker.onSources(function (payload) {
+          sources = payload;
+          render();
+        });
+        window.screenPicker.ready();
+      })();
+    </script>
+  </body>
+</html>

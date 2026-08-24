@@ -23,6 +23,14 @@ coverage/
 **/android/.gradle/
 **/android/local.properties
 
+# ── Desktop app (apps/desktop) ──
+# The blanket `build/` rule above would swallow the desktop packager's resource directory, which is
+# SOURCE, not output: the brand SVGs, the rasterized icon and the macOS entitlements all live there
+# and must be committed for a Windows or CI build to produce a branded, permission-capable app.
+!email-platform/apps/desktop/build/
+# Packaged installers, on the other hand, are output.
+email-platform/apps/desktop/release/
+
 # ── Test artifacts ──
 playwright-report/
 test-results/

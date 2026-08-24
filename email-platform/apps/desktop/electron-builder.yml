@@ -1,0 +1,118 @@
+# Packaging for Threadbox desktop.
+#
+# The two platforms are deliberately asymmetric:
+#  • macOS ships a universal (arm64 + x64) build so one download works on every Mac, hardened and
+#    notarizable, with the microphone/camera/screen-recording usage strings macOS demands before it
+#    will even show the permission prompt for a huddle.
+#  • Windows ships an NSIS per-user installer (no admin rights, which is what gets it past locked-
+#    down corporate machines) plus a portable exe for people who cannot install anything at all.
+#
+# Signing is intentionally NOT configured with credentials here — see README "Signing and
+# notarization". An unsigned build is fine for internal distribution and fails Gatekeeper/SmartScreen
+# for public download.
+
+appId: space.threadbox.desktop
+productName: Threadbox
+copyright: Copyright © Threadbox
+
+directories:
+  output: release
+  buildResources: build
+
+# Everything the packaged app needs at runtime, and nothing else — the TypeScript sources, the
+# builder config and the icon SVGs stay out of the shipped bundle.
+files:
+  - dist/**/*
+  - resources/**/*
+  - package.json
+  - '!**/*.map'
+  - '!**/*.ts'
+
+# Squeeze the two big directories out of the asar so they are not read-mapped at launch.
+asar: true
+
+# Registered on BOTH platforms. `mailto` is what makes the OS offer Threadbox as the default mail
+# client, so clicking an address anywhere opens the composer; `threadbox` is the app's own scheme for
+# "open in app" links. Listing them here rather than only in `mac.extendInfo` matters: electron-
+# builder writes CFBundleURLTypes from this block and would otherwise overwrite a hand-written one.
+protocols:
+  - name: Threadbox
+    schemes:
+      - threadbox
+  - name: Mail
+    role: Editor
+    schemes:
+      - mailto
+
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch: [universal]
+    - target: zip
+      arch: [universal]
+  icon: build/icon.png
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    # Without these strings macOS silently denies the permission instead of prompting, and a huddle
+    # joins with no audio and no video for reasons nothing in the app can report.
+    NSMicrophoneUsageDescription: Threadbox uses your microphone for huddles and calls.
+    NSCameraUsageDescription: Threadbox uses your camera for video in huddles and calls.
+    NSDesktopFolderUsageDescription: Threadbox saves attachments you download.
+    NSDownloadsFolderUsageDescription: Threadbox saves attachments you download.
+    LSMinimumSystemVersion: '11.0'
+
+dmg:
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  contents:
+    - x: 140
+      y: 190
+      type: file
+    - x: 400
+      y: 190
+      type: link
+      path: /Applications
+
+win:
+  target:
+    - target: nsis
+      arch: [x64, arm64]
+    - target: portable
+      arch: [x64]
+  icon: build/icon.png
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Threadbox
+  artifactName: ${productName}-Setup-${version}-${arch}.${ext}
+
+portable:
+  artifactName: ${productName}-${version}-portable.${ext}
+
+linux:
+  target:
+    - AppImage
+  category: Network
+  icon: build/icon.png
+
+# Where `electron-updater` looks for new versions.
+#
+# A GENERIC feed (a directory of release files you host) rather than GitHub Releases, because this
+# repository is private: the GitHub provider would need a token baked into every installed copy, and
+# a token shipped to users is a token that has leaked. Point `url` at wherever CI uploads
+# `release/` — the release workflow publishes the artifacts and the `latest*.yml` manifests
+# electron-updater reads.
+#
+# Until that URL serves a manifest, installed apps simply never find an update; nothing breaks and
+# nothing is logged (see `hasUpdateFeed` / the silenced updater logger).
+publish:
+  - provider: generic
+    url: https://threadbox.space/downloads/desktop
+    channel: latest

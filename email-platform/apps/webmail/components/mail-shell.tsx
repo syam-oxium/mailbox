@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
 import { isSystemFolder } from '@app/lib/system-folders';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@email-platform/ui/sheet';
@@ -10,6 +10,7 @@ import { AppTopbar } from '@app/components/app-topbar';
 import { ComposeWindow } from '@app/components/compose-window';
 import { SearchPalette } from '@app/components/search-palette';
 import { ComposeContext, type ComposeInitial } from '@app/components/compose-context';
+import { DesktopBridge } from '@app/components/desktop-bridge';
 import type { WebmailIdentity } from '@app/lib/identity';
 import type { ExternalAccountVM } from '@app/lib/external-mail-types';
 import type { SignatureView } from '@app/components/signature-manager';
@@ -180,6 +181,14 @@ export function MailShell({
         />
 
         <SearchPalette open={searchOpen} onOpenChange={setSearchOpen} />
+
+        {/*
+          Desktop shell integration: OS unread badge + `mailto:` deep links. Inert in a browser tab.
+          Wrapped in Suspense because it reads the query string, which Next requires a boundary for.
+        */}
+        <Suspense fallback={null}>
+          <DesktopBridge folders={folders} onCompose={openCompose} />
+        </Suspense>
       </div>
     </ComposeContext.Provider>
   );
