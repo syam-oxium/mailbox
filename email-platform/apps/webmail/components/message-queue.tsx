@@ -10,7 +10,7 @@ import {
   trashThread,
   markThreadReadByThread,
 } from '@app/lib/mail-actions';
-import { displayName, formatListTime, stripHtml } from '@app/lib/ui-helpers';
+import { displayName, formatListTime, stripHtml, threadHref } from '@app/lib/ui-helpers';
 import { Highlight } from '@app/components/highlight';
 
 export interface ThreadSummary {
@@ -66,7 +66,7 @@ export function MessageQueue({
     });
 
   const hrefFor = (threadId: string): string => {
-    if (!linkMode) return `/mail/thread/${threadId}`;
+    if (!linkMode) return threadHref(threadId);
     const sp = new URLSearchParams(linkMode.baseParams ?? {});
     sp.set('thread', threadId);
     return `${linkMode.basePath}?${sp.toString()}`;

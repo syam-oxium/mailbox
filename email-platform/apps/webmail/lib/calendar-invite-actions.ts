@@ -7,6 +7,7 @@ import { platform } from './platform';
 import { getActor } from './session';
 import { isCalendarInvite } from './calendar-invite';
 import type { ActionResult } from './action-types';
+import { threadHref } from '@app/lib/ui-helpers';
 
 /** The three user-facing RSVP choices → their iCalendar participation statuses. */
 const RESPONSES: Record<string, PartStat> = {
@@ -49,7 +50,7 @@ export async function respondToInvite(
     return { ok: false, message: e instanceof Error ? e.message : 'Could not respond.' };
   }
 
-  if (message) revalidatePath(`/mail/thread/${message.threadId}`);
+  if (message) revalidatePath(threadHref(message.threadId));
   revalidatePath('/mail/calendar');
   return { ok: true };
 }

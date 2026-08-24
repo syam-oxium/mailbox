@@ -8,10 +8,31 @@ import { invitesForAttachments } from '@app/lib/calendar-invite';
 
 export const dynamic = 'force-dynamic';
 
+/**
+ * Recover the stored threadId from the URL segment.
+ *
+ * A threadId is a bare RFC 5322 Message-ID, so it can contain `/`, `%`, `#`, `?` and `@` — all of
+ * which must be percent-encoded to survive a single path segment (see `threadHref`). This runtime
+ * does NOT decode dynamic route params, so the page decodes them itself; without this, an encoded
+ * id never matches the stored one and the thread 404s (the "tapped the notification, got 404" bug).
+ *
+ * Decoding is defensive on purpose: a legacy unencoded link decodes to itself, and an id holding a
+ * literal `%` that is not a valid escape would throw, so that case falls back to the raw segment
+ * rather than 404ing a thread that does exist.
+ */
+function decodeThreadId(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 export default async function ThreadPage({ params }: { params: { id: string } }) {
+  const threadId = decodeThreadId(params.id);
   let thread;
   try {
-    thread = await platform.mailbox.getThread(params.id);
+    thread = await platform.mailbox.getThread(threadId);
   } catch {
     notFound();
   }

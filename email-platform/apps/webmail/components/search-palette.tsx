@@ -11,7 +11,7 @@ import {
   type ThreadSuggestion,
 } from '@app/lib/mail-actions';
 import { Highlight } from '@app/components/highlight';
-import { initials, avatarClass } from '@app/lib/ui-helpers';
+import { initials, avatarClass, threadHref } from '@app/lib/ui-helpers';
 
 const EMPTY: SearchSuggestions = { contacts: [], threads: [] };
 
@@ -100,7 +100,7 @@ export function SearchPalette({
     if (item.kind === 'view') go(`/mail/Inbox?q=${encodeURIComponent(trimmed)}`);
     else if (item.kind === 'contact')
       go(`/mail/Inbox?q=${encodeURIComponent(`from:${item.contact.email}`)}`);
-    else go(`/mail/thread/${item.thread.threadId}`);
+    else go(threadHref(item.thread.threadId));
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {

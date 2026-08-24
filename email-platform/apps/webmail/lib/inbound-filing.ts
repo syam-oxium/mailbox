@@ -1,6 +1,6 @@
 import { metrics, rootLogger } from '@email-platform/observability';
 import { platform, mailboxFor } from '@app/lib/platform';
-import { displayName } from '@app/lib/ui-helpers';
+import { displayName, threadHref } from '@app/lib/ui-helpers';
 
 /**
  * Shared inbound-mail filing: decode + validate the daemon's JSON envelope and file it into every
@@ -115,7 +115,7 @@ export async function fileInboundMessage(
         recipients: [rcpt],
         title: displayName(payload.from ?? 'New message'),
         body: payload.subject?.trim() || '(no subject)',
-        href: `/mail/thread/${stored.threadId}`,
+        href: threadHref(stored.threadId),
         // Collapse per THREAD: a burst on one conversation updates a single notification.
         tag: `mail:${stored.threadId}`,
       });

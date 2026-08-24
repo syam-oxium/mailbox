@@ -120,3 +120,16 @@ export function formatFullTime(iso: string): string {
     hour12: true,
   });
 }
+
+/**
+ * The URL that opens a mail thread.
+ *
+ * A threadId is a bare RFC 5322 Message-ID (`resolveThreadId` falls back to the header, brackets
+ * already stripped), so it can legally contain `/`, `%`, `#` and `?`. The route is
+ * `/mail/thread/[id]`, which matches a SINGLE path segment (`[^/]+?`) — interpolating such an id
+ * raw yields two segments and a 404, which is exactly what a notification click used to hit.
+ * Percent-encoding keeps it one segment, and Next decodes route params, so it round-trips exactly.
+ */
+export function threadHref(threadId: string): string {
+  return `/mail/thread/${encodeURIComponent(threadId)}`;
+}
