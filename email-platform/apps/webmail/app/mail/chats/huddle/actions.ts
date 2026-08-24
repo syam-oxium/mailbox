@@ -6,6 +6,7 @@ import { canSee } from '@email-platform/chat';
 import { buildClaims, signTicket } from '@email-platform/huddle';
 import { sanitizeEmailHtml } from '@email-platform/ui';
 import { buildRingMessageHtml } from './ring';
+import { announceHuddleInvite } from '@app/lib/huddle-notifications';
 import { TICKET_TTL_MS, iceServers, ticketSecret, wsUrl, type HuddleTicket } from './ticket-env';
 
 /**
@@ -121,6 +122,9 @@ export async function ringToHuddle(
       buildRingMessageHtml(actor.email, conversation.name ?? 'channel', conversationId),
     );
     await platform.chat.sendMessage(dm.id, actor.email, html, { format: 'html' });
+    // Desktop notification for the person being rung (CAP-NTF), on top of the DM itself: a ring is
+    // a live call, so it must reach them even if they are on another screen in the app.
+    void announceHuddleInvite(conversationId, actor.email, target).catch(() => undefined);
     return { ok: true };
   } catch (error: unknown) {
     return {

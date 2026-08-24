@@ -1,5 +1,6 @@
 import { metrics, rootLogger } from '@email-platform/observability';
 import { platform, mailboxFor } from '@app/lib/platform';
+import { displayName } from '@app/lib/ui-helpers';
 
 /**
  * Shared inbound-mail filing: decode + validate the daemon's JSON envelope and file it into every
@@ -92,7 +93,7 @@ export async function fileInboundMessage(
       dropped.push(rcpt);
       continue;
     }
-    await mailboxFor(rcpt).service.receive({
+    const stored = await mailboxFor(rcpt).service.receive({
       from: payload.from ?? '',
       to: [rcpt],
       subject: payload.subject ?? '',
@@ -104,6 +105,23 @@ export async function fileInboundMessage(
       ...(attachments.length ? { attachments } : {}),
     });
     delivered += 1;
+
+    // Browser notification for the recipient (CAP-NTF). Addressed to this recipient only, and
+    // deep-linked to the thread the mail landed in so a click opens the actual conversation.
+    // Best-effort: a notification must never fail a delivery that already succeeded.
+    try {
+      platform.notifications.publish({
+        kind: 'mail.received',
+        recipients: [rcpt],
+        title: displayName(payload.from ?? 'New message'),
+        body: payload.subject?.trim() || '(no subject)',
+        href: `/mail/thread/${stored.threadId}`,
+        // Collapse per THREAD: a burst on one conversation updates a single notification.
+        tag: `mail:${stored.threadId}`,
+      });
+    } catch {
+      // Never let notification fan-out break mail delivery.
+    }
   }
 
   metrics.counter('inbound_delivered_total').inc(delivered);

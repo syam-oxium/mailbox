@@ -9,6 +9,8 @@ export interface Actor {
   email: string;
   roles: Role[];
   phishingResistant: boolean;
+  /** When this session was issued (epoch ms) — i.e. when the user last logged in. */
+  issuedAt: number;
 }
 
 export function getActor(): Actor | null {
@@ -21,6 +23,7 @@ export function getActor(): Actor | null {
     email: claims.email,
     roles: claims.roles,
     phishingResistant: claims.phishingResistant,
+    issuedAt: claims.issuedAt,
   };
 }
 

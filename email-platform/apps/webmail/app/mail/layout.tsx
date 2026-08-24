@@ -9,6 +9,7 @@ import { resolveIdentity } from '@app/lib/identity';
 import { toExternalAccountVM } from '@app/lib/external-mail-vm';
 import { MailShell } from '@app/components/mail-shell';
 import { ToastProvider } from '@app/components/toast';
+import { NotificationRuntime } from '@app/app/mail/notifications/notification-runtime';
 
 export const dynamic = 'force-dynamic';
 
@@ -45,6 +46,14 @@ export default async function MailLayout({ children }: { children: ReactNode }) 
   // from the identity store, so the sidebar shows who they are and the composer can attach org docs.
   const identity = await resolveIdentity(platform.owner);
 
+  // Browser notifications (CAP-NTF): may we show the "turn these on?" prompt this login? False only
+  // once the account has answered "Don't ask again" — the client additionally requires the browser
+  // permission to still be undecided, so an already-granted user is never prompted.
+  const mayPromptNotifications = await platform.notifications.shouldPrompt(
+    actor.email,
+    actor.issuedAt,
+  );
+
   // Render the org-wide signature template for THIS user (name/email/designation/org/website), so the
   // composer can offer it as a per-user "Company signature". Empty when no template is configured.
   const companySignatureHtml = identity.orgSignatureTemplate
@@ -71,6 +80,7 @@ export default async function MailLayout({ children }: { children: ReactNode }) 
         >
           {children}
         </MailShell>
+        <NotificationRuntime mayPrompt={mayPromptNotifications} />
       </ToastProvider>
     </TooltipProvider>
   );

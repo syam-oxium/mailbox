@@ -29,6 +29,7 @@
     "@email-platform/identity-directory": "workspace:*",
     "@email-platform/inbound-security": "workspace:*",
     "@email-platform/mailbox": "workspace:*",
+    "@email-platform/notifications": "workspace:*",
     "@email-platform/observability": "workspace:*",
     "@email-platform/shared-mailbox": "workspace:*",
     "@email-platform/tasks": "workspace:*",

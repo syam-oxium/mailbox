@@ -214,6 +214,9 @@ importers:
       '@email-platform/mailbox':
         specifier: workspace:*
         version: link:../../services/mailbox
+      '@email-platform/notifications':
+        specifier: workspace:*
+        version: link:../../services/notifications
       '@email-platform/observability':
         specifier: workspace:*
         version: link:../../packages/observability
@@ -788,6 +791,8 @@ importers:
       '@email-platform/testkit':
         specifier: workspace:*
         version: link:../../packages/testkit
+
+  services/notifications: {}
 
   services/protocol-access:
     dependencies:

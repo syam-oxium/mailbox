@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { StreamMessage } from './use-chat-socket';
 import type { ConversationVM } from '../view-models';
 import { messageMentionsMe } from './use-unread';
+import { parseHuddleRing } from '../huddle/ring';
 
 /** The tri-state of the browser's Web Notifications permission (mirrors `NotificationPermission`). */
 export type NotifyPermission = 'default' | 'granted' | 'denied' | 'unsupported';
@@ -45,6 +46,9 @@ function getNotificationCtor(): NotificationCtor | null {
   const ctor = (window as unknown as { Notification?: NotificationCtor }).Notification;
   return typeof ctor === 'function' ? ctor : null;
 }
+
+/** The reserved sender of huddle lifecycle posts ("🎧 Huddle started" / "Huddle ended …"). */
+const SYSTEM_SENDER = 'system';
 
 /** True when the document is currently hidden (background/other tab). Guarded for SSR. */
 function isTabHidden(): boolean {
@@ -116,6 +120,14 @@ export function useNotifications({
       if (!ctor || ctor.permission !== 'granted') return;
       if (!isTabHidden()) return; // active tab: no desktop notification (toast handled elsewhere)
       if (message.senderEmail.toLowerCase() === me) return;
+
+      // Huddle lifecycle and huddle rings arrive as ordinary chat messages, but the APP-WIDE
+      // notification runtime (CAP-NTF) already raises a purpose-built notification for both — one
+      // that names the huddle and whose click auto-joins the call. Notifying here as well would
+      // show the user two popups for one event, with different tags so the OS cannot collapse
+      // them. The app-wide one wins because it also works outside the chats screen.
+      if (message.senderEmail.toLowerCase() === SYSTEM_SENDER) return;
+      if (parseHuddleRing(message.body)) return;
 
       const conversation = byIdRef.current.get(message.conversationId);
       if (!conversation || conversation.muted) return;

@@ -1,4 +1,5 @@
 import { platform } from '@app/lib/platform';
+import { announceHuddleStarted } from '@app/lib/huddle-notifications';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,6 +44,10 @@ export async function POST(request: Request): Promise<Response> {
     // Previously this used `sendMessage(..., 'system', ...)`, which `canSee` rejected everywhere but
     // public channels, so only public-channel huddles could start.
     const message = await platform.chat.sendSystemMessage(conversationId, body);
+    // Browser notification for the conversation's members (CAP-NTF). Best-effort and deliberately
+    // NOT awaited: the SFU is waiting on this response to store `threadRootMessageId`, and a
+    // notification must never delay — or fail — the lifecycle post that is this route's contract.
+    void announceHuddleStarted(conversationId).catch(() => undefined);
     return Response.json({ id: message.id });
   } catch {
     // The conversation may be gone — surface a 4xx without leaking the internal error text.

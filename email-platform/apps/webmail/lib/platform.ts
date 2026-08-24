@@ -124,6 +124,11 @@ import {
   StatfsDiskMonitor,
   type OrgDirectory as DriveOrgDirectory,
 } from '@email-platform/drive';
+import {
+  createNotifications,
+  NotificationsService,
+  FilePrefsRepo,
+} from '@email-platform/notifications';
 import { S3AttachmentBlobStore } from './s3-blob-store';
 
 /**
@@ -165,6 +170,7 @@ interface Shared {
   estamping: EStampingService;
   drive: DriveService;
   quarantine: QuarantineOwnership;
+  notifications: NotificationsService;
   mailboxes: Map<string, { service: MailboxService; repo: MailboxRepo }>;
   mailboxStoreDir: string | undefined;
   sharedMailboxId: string;
@@ -613,7 +619,17 @@ function buildShared(): Shared {
         }
       : {}),
   });
+  // Browser notifications (CAP-NTF). The per-account prompt choice ("Don't ask again") and category
+  // toggles are DURABLE — co-located with the shared identity data dir so the choice follows the user
+  // to every device they sign in from; in-memory only in demo/local with no data dir. The fan-out bus
+  // is ONE in-process instance shared by every publisher and every open SSE stream on this node.
+  const notificationsStoreDir = process.env.NOTIFICATIONS_STORE_DIR?.trim() || identityDir;
+  const ntf = createNotifications(
+    notificationsStoreDir ? { prefs: new FilePrefsRepo(notificationsStoreDir) } : {},
+  );
+
   return {
+    notifications: ntf.service,
     identity,
     sessions: new SessionStore(),
     credentials,
@@ -711,6 +727,7 @@ interface Platform {
   estamping: EStampingService;
   drive: DriveService;
   quarantine: QuarantineOwnership;
+  notifications: NotificationsService;
   /** The signed-in user's mailbox (resolved per request from the session). */
   readonly mailbox: MailboxService;
   readonly repo: MailboxRepo;
@@ -742,6 +759,7 @@ export const platform: Platform = {
   estamping: shared.estamping,
   drive: shared.drive,
   quarantine: shared.quarantine,
+  notifications: shared.notifications,
   get mailbox() {
     return mailboxFor(requireEmail()).service;
   },
