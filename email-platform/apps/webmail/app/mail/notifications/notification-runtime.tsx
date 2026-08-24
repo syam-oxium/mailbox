@@ -58,7 +58,12 @@ export function NotificationRuntime({ mayPrompt }: { mayPrompt: boolean }) {
     const source = new EventSource('/api/notifications/stream');
     const onMessage = (ev: MessageEvent<string>) => {
       try {
-        show(JSON.parse(ev.data) as NotificationEvent);
+        const event = JSON.parse(ev.data) as NotificationEvent;
+        show(event);
+        // New mail changes the sidebar's unread counts — and, in the desktop app, the dock/taskbar
+        // badge that mirrors them. Without this refresh both stay at whatever the last navigation
+        // rendered, so an idle window shows a stale count until the user clicks something.
+        if (event.kind === 'mail.received') router.refresh();
       } catch {
         // A malformed frame must never break the stream.
       }
@@ -68,7 +73,7 @@ export function NotificationRuntime({ mayPrompt }: { mayPrompt: boolean }) {
       source.removeEventListener('message', onMessage);
       source.close();
     };
-  }, [permission, show]);
+  }, [permission, router, show]);
 
   return (
     <NotificationPrompt

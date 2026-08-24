@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!--
+      The offline / cannot-reach-the-server screen.
+
+      Bundled locally so it renders when the network is the thing that failed. Its Content-Security-
+      Policy forbids every remote fetch and inline script execution beyond this file's own — the page
+      is shown precisely when something went wrong, and it must not become a place a redirect can
+      land arbitrary content.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;"
+    />
+    <title>Threadbox</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f5f0;
+        --fg: #1a1814;
+        --muted: #6b6459;
+        --line: #ded7ca;
+        --accent: #0080f7;
+        --field: #ffffff;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #1a1814;
+          --fg: #f3efe7;
+          --muted: #a49c8e;
+          --line: #35302a;
+          --field: #221f1a;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 40px 24px;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          15px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          system-ui,
+          sans-serif;
+        -webkit-app-region: drag;
+      }
+      main {
+        max-width: 460px;
+        width: 100%;
+        -webkit-app-region: no-drag;
+        text-align: center;
+      }
+      svg {
+        display: block;
+        margin: 0 auto 20px;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 0 0 8px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+      p {
+        margin: 0 0 20px;
+        color: var(--muted);
+      }
+      code {
+        font-size: 13px;
+        color: var(--muted);
+        word-break: break-all;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        margin-top: 8px;
+      }
+      main > .row {
+        justify-content: center;
+      }
+      input,
+      button {
+        font: inherit;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+        padding: 9px 12px;
+      }
+      input {
+        flex: 1;
+        min-width: 0;
+        background: var(--field);
+        color: var(--fg);
+      }
+      input:focus-visible,
+      button:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      button {
+        background: var(--accent);
+        border-color: transparent;
+        color: #fff;
+        cursor: pointer;
+        font-weight: 500;
+      }
+      button.secondary {
+        background: transparent;
+        color: var(--fg);
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: progress;
+      }
+      .status {
+        min-height: 20px;
+        margin-top: 12px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .status[data-tone='error'] {
+        color: #e5484d;
+      }
+      fieldset {
+        border: 0;
+        margin: 24px 0 0;
+        padding: 20px 0 0;
+        border-top: 1px solid var(--line);
+        text-align: left;
+      }
+      legend {
+        padding: 0;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <svg width="34" height="32" viewBox="0 0 17 16" fill="none" aria-hidden="true">
+        <path
+          fill-rule="evenodd"
+          clip-rule="evenodd"
+          fill="#0080F7"
+          d="M2.94737 3.15789C3.08772 2.17544 3.91579 0.168421 6.10526 0H13.6842C14.5965 0.140351 16.4632 0.926316 16.6316 2.94737V10.3158C16.5614 11.1579 15.8737 12.8842 13.6842 13.0526C13.614 13.8947 12.9263 15.6632 10.7368 16H3.36842C2.38596 15.8596 0.336842 14.9895 0 12.6316V6.73684C0.140351 5.75439 0.926316 3.66316 2.94737 3.15789ZM2.94737 5.26316V14.7368L5.26316 13.2632H11.7895C13.3053 13.2632 13.8246 11.7193 13.8947 10.9474V4.84211C13.8947 2.98947 12.8421 2.52632 11.7895 2.52632H5.68421C3.49474 2.52632 2.94737 4.35088 2.94737 5.26316Z"
+        />
+      </svg>
+      <h1>Can’t reach Threadbox</h1>
+      <p id="reason">The server didn’t respond. Retrying automatically…</p>
+      <p><code id="target"></code></p>
+      <div class="row">
+        <button id="retry" type="button">Try again</button>
+      </div>
+
+      <fieldset>
+        <legend>Server address</legend>
+        <div class="row">
+          <input
+            id="server"
+            type="url"
+            spellcheck="false"
+            autocomplete="off"
+            aria-label="Server address"
+          />
+          <button id="save" class="secondary" type="button">Connect</button>
+        </div>
+        <p class="status" id="status" role="status"></p>
+      </fieldset>
+    </main>
+
+    <script>
+      // No bundler runs over this file — it is loaded straight from disk by the shell — so it is
+      // plain ES5-compatible script talking to the same preload bridge the web app uses.
+      (function () {
+        var params = new URLSearchParams(window.location.search);
+        var reason = params.get('reason');
+        var failedUrl = params.get('url');
+        var server = params.get('server') || '';
+
+        if (reason) {
+          document.getElementById('reason').textContent = reason + '. Retrying automatically…';
+        }
+        document.getElementById('target').textContent = failedUrl || server;
+        document.getElementById('server').value = server;
+
+        var status = document.getElementById('status');
+        function setStatus(text, tone) {
+          status.textContent = text;
+          if (tone) status.setAttribute('data-tone', tone);
+          else status.removeAttribute('data-tone');
+        }
+
+        document.getElementById('retry').addEventListener('click', function () {
+          if (window.threadbox) window.threadbox.reload();
+        });
+
+        document.getElementById('save').addEventListener('click', function () {
+          var input = document.getElementById('server');
+          var button = this;
+          if (!window.threadbox) return;
+          button.disabled = true;
+          setStatus('Checking…');
+          window.threadbox
+            .setServerUrl(input.value)
+            .then(function (result) {
+              if (result.ok) {
+                setStatus('Connected. Loading…');
+                window.threadbox.reload();
+                return;
+              }
+              setStatus(result.error || 'Could not connect.', 'error');
+              button.disabled = false;
+            })
+            .catch(function () {
+              setStatus('Could not connect.', 'error');
+              button.disabled = false;
+            });
+        });
+      })();
+    </script>
+  </body>
+</html>

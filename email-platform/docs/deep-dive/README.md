@@ -25,6 +25,7 @@ Every service doc follows one template:
 | [app-webmail.md](app-webmail.md) | The main Next.js app: `lib/platform.ts` composition root, all API routes/server actions, auth, key UI flows, cross-boundary invariants (bundle-split secrets, globalThis state, hydration determinism). |
 | [app-admin-console.md](app-admin-console.md) | Admin console: genesis, users, organisations, domain verification + DNS grading, policy, quarantine, shared on-disk coupling with webmail. |
 | [app-mobile.md](app-mobile.md) | Flutter "Grovia Mail": Riverpod DI, mock-vs-HTTP repositories, the api-gateway contract. |
+| [app-desktop.md](app-desktop.md) | Threadbox desktop (Windows + macOS): the Electron shell around the deployed webmail — navigation allow-list, preload bridge, OS badge, `mailto:`/`threadbox://` deep links, screen-share picker, packaging. |
 
 ## Services (one doc per capability module)
 

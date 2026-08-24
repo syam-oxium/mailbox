@@ -32,7 +32,13 @@ jobs:
           node-version: 20
           cache: pnpm
           cache-dependency-path: email-platform/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
+      - name: Install
+        # The desktop app only needs Electron's TYPE definitions to typecheck and compile here; the
+        # ~90 MB platform binary is downloaded by the desktop-release workflow, on the runner that
+        # actually packages an installer.
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: pnpm install --frozen-lockfile
       - name: Verify (format, lint, typecheck, depcruise, tests, build, traceability)
         run: pnpm verify
 

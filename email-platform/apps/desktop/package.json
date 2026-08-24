@@ -1,0 +1,33 @@
+{
+  "name": "@email-platform/desktop",
+  "productName": "Threadbox",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Threadbox desktop client for Windows and macOS.",
+  "main": "dist/main/main.js",
+  "scripts": {
+    "clean": "rm -rf dist release",
+    "icons": "tsx tools/generate-icons.ts",
+    "compile": "tsc -p tsconfig.build.json && node tools/bundle-preload.mjs && node tools/copy-assets.mjs",
+    "dev": "pnpm run compile && electron dist/main/main.js",
+    "lint": "eslint src tools",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:unit": "vitest run --passWithNoTests",
+    "test:integration": "node -e \"\"",
+    "build": "pnpm run compile",
+    "package:mac": "pnpm run compile && electron-builder --mac --publish never",
+    "package:win": "pnpm run compile && electron-builder --win --publish never",
+    "package:all": "pnpm run compile && electron-builder --mac --win --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.9"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "electron": "^43.4.1",
+    "electron-builder": "^26.15.3",
+    "esbuild": "^0.25.0",
+    "tsx": "^4.22.4",
+    "typescript": "^5.7.2"
+  }
+}

@@ -1,0 +1,106 @@
+name: desktop-release
+
+# Builds the Threadbox desktop installers for macOS and Windows.
+#
+# Cross-compiling is not an option here: an NSIS installer needs a Windows runner (building it from
+# macOS requires wine and still produces an unsigned, un-notarizable result), and a macOS DMG can
+# only be produced — and code-signed — on macOS. So each OS builds its own artifacts on its own
+# runner, and the release job collects them.
+#
+# Triggered manually, or by pushing a `desktop-v*` tag. Deliberately NOT on every push to main: a
+# full two-platform Electron build is slow and produces ~500 MB of artifacts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Attach the installers to a GitHub release
+        type: boolean
+        default: false
+  push:
+    tags: ['desktop-v*']
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    working-directory: email-platform
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            platform: mac
+            artifact: threadbox-macos
+          - os: windows-2022
+            platform: win
+            artifact: threadbox-windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: email-platform/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      # Fails the build before the slow packaging step if the shell's own logic regressed.
+      - name: Typecheck and test the desktop shell
+        run: pnpm --filter @email-platform/desktop typecheck && pnpm --filter @email-platform/desktop test:unit
+
+      - name: Build installers
+        working-directory: email-platform/apps/desktop
+        env:
+          # Signing is skipped unless the secrets are present, so a fork or a first run still
+          # produces installable (if unsigned) artifacts instead of failing.
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.MAC_CSC_LINK != '' }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: pnpm run package:${{ matrix.platform }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          retention-days: 14
+          # The installers and the `latest*.yml` manifests electron-updater reads. Everything else
+          # in `release/` is intermediate build output.
+          path: |
+            email-platform/apps/desktop/release/*.dmg
+            email-platform/apps/desktop/release/*.zip
+            email-platform/apps/desktop/release/*.exe
+            email-platform/apps/desktop/release/*.blockmap
+            email-platform/apps/desktop/release/latest*.yml
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/desktop-v') || inputs.publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Publish the installers
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('desktop-run-{0}', github.run_number) }}
+          name: Threadbox desktop ${{ github.ref_type == 'tag' && github.ref_name || github.run_number }}
+          draft: true
+          files: artifacts/**/*

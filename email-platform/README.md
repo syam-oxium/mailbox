@@ -14,7 +14,7 @@ first-class shared/team-mailbox application. Built as a capability-aligned modul
 
 ```
 services/      one module per capability (hexagonal: domain/application/ports/adapters)
-apps/          webmail + admin-console (Next.js, consume grovia-ui)
+apps/          webmail + admin-console (Next.js, consume grovia-ui), desktop (Electron shell), mobile (Flutter)
 packages/      shared kernel: contracts, domain-core, mail-parsing, crypto, authn, observability, config, testkit
 deploy/        the on-prem product: compose infra, installer (genesis bootstrap), licensing
 tests/         cross-service integration, e2e, deliverability/conformance
