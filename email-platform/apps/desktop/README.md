@@ -89,6 +89,39 @@ The loaded page holds a live mail session and, in a huddle, camera and microphon
 - **TLS verification is Chromium's**, unconditionally. Never make `setCertificateVerifyProc` pass
   `0` — that trusts any certificate, including one served by a man in the middle.
 
+## Installing an unsigned build
+
+The current builds are **unsigned**, which is fine for internal distribution but means both
+operating systems will warn on first launch. Send these steps along with the installer.
+
+**macOS.** Gatekeeper refuses a double-click with "Threadbox is damaged and can't be opened" or
+"cannot be opened because the developer cannot be verified". Both mean the same thing: no
+Developer ID signature.
+
+1. Open the DMG and drag **Threadbox** to Applications as usual.
+2. In Applications, **right-click (or Control-click) Threadbox → Open**, then click **Open** in the
+   dialog. Double-clicking will not offer that choice — the right-click is the whole trick.
+3. Only needed once; afterwards it launches normally.
+
+If macOS still refuses (it quarantines files downloaded by some browsers more aggressively), clear
+the quarantine flag:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Threadbox.app
+```
+
+**Windows.** SmartScreen shows "Windows protected your PC" and hides the run button behind a link.
+
+1. Click **More info**.
+2. Click **Run anyway**.
+
+The NSIS installer is per-user, so it needs no administrator rights. The portable `.exe` needs no
+installation at all — useful on a locked-down machine.
+
+**Why this happens, and what removes it:** SmartScreen also weighs download *reputation*, so even a
+signed build warns until enough people have installed it — an EV certificate is what skips that
+build-up. See the next section.
+
 ## Signing and notarization
 
 Unsigned builds install fine for internal use but are blocked by Gatekeeper and SmartScreen on
