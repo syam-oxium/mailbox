@@ -94,6 +94,24 @@ export class FileMailboxRepo implements MailboxRepo {
     doc.messages = this.upsert(doc.messages, msg);
     await this.persist();
   }
+  async saveMessages(msgs: readonly StoredMessage[]): Promise<void> {
+    if (msgs.length === 0) return;
+    const doc = await this.load();
+    // Index once instead of a findIndex per item, so a large batch stays linear rather than N*M.
+    const position = new Map(doc.messages.map((m, i) => [m.id, i]));
+    const next = [...doc.messages];
+    for (const msg of msgs) {
+      const idx = position.get(msg.id);
+      if (idx === undefined) {
+        position.set(msg.id, next.length);
+        next.push(msg);
+      } else {
+        next[idx] = msg;
+      }
+    }
+    doc.messages = next;
+    await this.persist(); // ONE write for the whole batch
+  }
   async getMessage(id: string): Promise<StoredMessage | null> {
     return (await this.load()).messages.find((m) => m.id === id) ?? null;
   }

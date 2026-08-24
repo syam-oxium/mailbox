@@ -37,10 +37,11 @@ export default async function ThreadPage({ params }: { params: { id: string } })
     notFound();
   }
 
-  // Opening a conversation marks it read (Doc-1 SYS-MBX-004).
-  for (const m of thread.messages) {
-    if (!m.read) await platform.mailbox.markRead(m.id, true);
-  }
+  // Opening a conversation marks it read (Doc-1 SYS-MBX-004) in a SINGLE write. Marking each
+  // message individually rewrote the whole mailbox document once per message — the dominant cost
+  // of opening a thread.
+  const unread = thread.messages.filter((m) => !m.read).map((m) => m.id);
+  if (unread.length > 0) await platform.mailbox.markManyRead(unread, true);
 
   const allLabels = await platform.repo.labels();
   const nameById = new Map(allLabels.map((l) => [l.id, l.name]));

@@ -222,8 +222,35 @@ export class MailboxService {
   markRead(id: string, read = true): Promise<StoredMessage> {
     return this.mutate(id, (m) => ({ ...m, read }));
   }
+  /**
+   * Mark many messages read/unread in ONE durable write.
+   *
+   * Opening a thread marks every unread message in it read. Doing that with `markRead` per message
+   * costs one FULL mailbox rewrite each — the document holds message bodies, so that is tens of
+   * megabytes rewritten per message, and it is why opening a conversation felt slow. Messages
+   * already in the target state are skipped, so re-opening a read thread writes nothing at all.
+   */
+  async markManyRead(ids: readonly string[], read = true): Promise<void> {
+    if (ids.length === 0) return;
+    const updated: StoredMessage[] = [];
+    for (const id of ids) {
+      const m = await this.deps.repo.getMessage(id);
+      if (m && m.read !== read) updated.push({ ...m, read });
+    }
+    if (updated.length > 0) await this.deps.repo.saveMessages(updated);
+  }
   star(id: string, starred = true): Promise<StoredMessage> {
     return this.mutate(id, (m) => ({ ...m, starred }));
+  }
+  /** Star/unstar many messages in ONE durable write — see {@link markManyRead}. */
+  async starMany(ids: readonly string[], starred = true): Promise<void> {
+    if (ids.length === 0) return;
+    const updated: StoredMessage[] = [];
+    for (const id of ids) {
+      const m = await this.deps.repo.getMessage(id);
+      if (m && m.starred !== starred) updated.push({ ...m, starred });
+    }
+    if (updated.length > 0) await this.deps.repo.saveMessages(updated);
   }
   move(id: string, folder: string): Promise<StoredMessage> {
     return this.mutate(id, (m) => ({ ...m, folder }));

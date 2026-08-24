@@ -333,7 +333,10 @@ export async function starThread(threadId: string, starred: boolean): Promise<vo
   if (!requireAuth()) return;
   try {
     const thread = await platform.mailbox.getThread(threadId);
-    for (const m of thread.messages) await platform.mailbox.star(m.id, starred);
+    await platform.mailbox.starMany(
+      thread.messages.map((m) => m.id),
+      starred,
+    );
   } catch {
     /* thread vanished — nothing to do */
   }
@@ -366,7 +369,10 @@ export async function markThreadReadByThread(threadId: string, read: boolean): P
   if (!requireAuth()) return;
   try {
     const thread = await platform.mailbox.getThread(threadId);
-    for (const m of thread.messages) await platform.mailbox.markRead(m.id, read);
+    await platform.mailbox.markManyRead(
+      thread.messages.map((m) => m.id),
+      read,
+    );
   } catch {
     /* ignore */
   }

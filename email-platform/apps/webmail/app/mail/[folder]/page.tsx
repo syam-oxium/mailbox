@@ -73,9 +73,9 @@ export default async function FolderPage({
   if (selectedThreadId) {
     try {
       const t = await platform.mailbox.getThread(selectedThreadId);
-      for (const m of t.messages) {
-        if (!m.read) await platform.mailbox.markRead(m.id, true);
-      }
+      // ONE write for the whole thread — per-message marking rewrote the mailbox document each time.
+      const unread = t.messages.filter((m) => !m.read).map((m) => m.id);
+      if (unread.length > 0) await platform.mailbox.markManyRead(unread, true);
       openThread = t;
     } catch {
       openThread = null;

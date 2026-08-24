@@ -26,6 +26,9 @@ export class InMemoryMailboxRepo implements MailboxRepo {
   async saveMessage(msg: StoredMessage) {
     this.msgs.set(msg.id, msg);
   }
+  async saveMessages(msgs: readonly StoredMessage[]) {
+    for (const msg of msgs) this.msgs.set(msg.id, msg);
+  }
   async getMessage(id: string) {
     return this.msgs.get(id) ?? null;
   }

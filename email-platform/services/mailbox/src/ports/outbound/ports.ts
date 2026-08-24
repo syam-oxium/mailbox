@@ -14,6 +14,12 @@ export interface IdGenerator {
 export interface MailboxRepo {
   messages(): Promise<StoredMessage[]>;
   saveMessage(msg: StoredMessage): Promise<void>;
+  /**
+   * Upsert several messages as ONE durable write. A durable adapter rewrites its whole document per
+   * write, so saving N messages one at a time costs N full rewrites — this exists so a bulk change
+   * (opening a thread marks every unread message read) stays a single write.
+   */
+  saveMessages(msgs: readonly StoredMessage[]): Promise<void>;
   getMessage(id: string): Promise<StoredMessage | null>;
   deleteMessage(id: string): Promise<void>;
 

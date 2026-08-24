@@ -15,11 +15,11 @@ export interface CredentialStore {
 export class InMemoryCredentialStore implements CredentialStore {
   private readonly byEmail = new Map<string, string>();
   async setPassword(email: string, password: string): Promise<void> {
-    this.byEmail.set(email.toLowerCase(), hashPassword(password));
+    this.byEmail.set(email.toLowerCase(), await hashPassword(password));
   }
   async verify(email: string, password: string): Promise<boolean> {
     const h = this.byEmail.get(email.toLowerCase());
-    return h ? verifyPassword(password, h) : false;
+    return h ? await verifyPassword(password, h) : false;
   }
   async has(email: string): Promise<boolean> {
     return this.byEmail.has(email.toLowerCase());
@@ -68,13 +68,13 @@ export class FileCredentialStore implements CredentialStore {
 
   async setPassword(email: string, password: string): Promise<void> {
     const map = await this.load();
-    map.set(email.toLowerCase(), hashPassword(password));
+    map.set(email.toLowerCase(), await hashPassword(password));
     await this.persist(map);
   }
 
   async verify(email: string, password: string): Promise<boolean> {
     const h = (await this.load()).get(email.toLowerCase());
-    return h ? verifyPassword(password, h) : false;
+    return h ? await verifyPassword(password, h) : false;
   }
 
   async has(email: string): Promise<boolean> {
