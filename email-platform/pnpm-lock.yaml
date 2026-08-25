@@ -184,6 +184,9 @@ importers:
       '@email-platform/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@email-platform/crm':
+        specifier: workspace:*
+        version: link:../../services/crm
       '@email-platform/doc-authoring':
         specifier: workspace:*
         version: link:../../services/doc-authoring
@@ -566,6 +569,18 @@ importers:
         version: link:../../packages/testkit
 
   services/contacts:
+    dependencies:
+      '@email-platform/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@email-platform/domain-core':
+        specifier: workspace:*
+        version: link:../../packages/domain-core
+      '@email-platform/testkit':
+        specifier: workspace:*
+        version: link:../../packages/testkit
+
+  services/crm:
     dependencies:
       '@email-platform/contracts':
         specifier: workspace:*
@@ -3696,6 +3711,7 @@ packages:
   eslint@9.39.4:
     resolution: {integrity: sha512-XoMjdBOwe/esVgEvLmNsD3IRHkm7fbKIUGvrleloJXUZgDHig2IPWNniv+GwjyJXzuNqVjlr5+4yVUZjycJwfQ==}
     engines: {node: ^18.18.0 || ^20.9.0 || >=21.1.0}
+    deprecated: This version is no longer supported. Please see https://eslint.org/version-support for other options.
     hasBin: true
     peerDependencies:
       jiti: '*'

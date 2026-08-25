@@ -13,6 +13,7 @@ const MODULES = [
   'Calendar',
   'Contacts',
   'Chats',
+  'WhatsApp CRM',
   'Tasks',
   'Settings',
   'Support',
@@ -37,6 +38,7 @@ describe('AppRail (workspace app switcher)', () => {
       '/mail/shared',
     );
     expect(screen.getByRole('link', { name: 'Tasks' })).toHaveAttribute('href', '/mail/tasks');
+    expect(screen.getByRole('link', { name: 'WhatsApp CRM' })).toHaveAttribute('href', '/mail/crm');
     expect(screen.getByRole('link', { name: 'Support' })).toHaveAttribute('href', '/mail/support');
   });
 
@@ -58,6 +60,16 @@ describe('AppRail (workspace app switcher)', () => {
     render(<AppRail />);
     expect(screen.getByRole('link', { name: 'Calendar' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('link', { name: 'Mail' })).not.toHaveAttribute('aria-current');
+  });
+
+  it('marks the CRM active across its sub-routes', () => {
+    pathname.value = '/mail/crm/inbox';
+    render(<AppRail />);
+    expect(screen.getByRole('link', { name: 'WhatsApp CRM' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(screen.getByRole('link', { name: 'Chats' })).not.toHaveAttribute('aria-current');
   });
 
   it('has no axe violations', async () => {

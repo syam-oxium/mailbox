@@ -71,6 +71,7 @@ import {
   type WorkRepo,
 } from '@email-platform/tasks';
 import { seedDemoWork } from './work-seed';
+import { seedDemoCrm } from './crm-seed';
 import { resolveHuddleStoreDir } from './huddle-store-dir';
 import {
   createChat,
@@ -129,6 +130,13 @@ import {
   NotificationsService,
   FilePrefsRepo,
 } from '@email-platform/notifications';
+import {
+  createCrm,
+  CrmService,
+  FileCrmRepo,
+  RandomIds as CrmRandomIds,
+  whatsappGatewayFromEnv,
+} from '@email-platform/crm';
 import { S3AttachmentBlobStore } from './s3-blob-store';
 
 /**
@@ -171,6 +179,7 @@ interface Shared {
   drive: DriveService;
   quarantine: QuarantineOwnership;
   notifications: NotificationsService;
+  crm: CrmService;
   mailboxes: Map<string, { service: MailboxService; repo: MailboxRepo }>;
   mailboxStoreDir: string | undefined;
   sharedMailboxId: string;
@@ -627,9 +636,21 @@ function buildShared(): Shared {
   const ntf = createNotifications(
     notificationsStoreDir ? { prefs: new FilePrefsRepo(notificationsStoreDir) } : {},
   );
+  // WhatsApp CRM (CAP-CRM). Explicit CRM_STORE_DIR wins; otherwise co-locate with the shared
+  // identity data dir (<IDENTITY_STORE_DIR>/crm); in-memory in demo/local with no data dir. Durable
+  // repo ⇒ ALWAYS RandomIds (sequential ids restart at 1 on reboot and overwrite persisted rows).
+  // The transport is the live Meta Cloud API once WHATSAPP_PHONE_NUMBER_ID + WHATSAPP_ACCESS_TOKEN
+  // are set, and an "unconfigured" gateway before that, so the module renders and says so.
+  const crmStoreDir =
+    process.env.CRM_STORE_DIR?.trim() || (identityDir ? `${identityDir}/crm` : undefined);
+  const crm = createCrm({
+    gateway: whatsappGatewayFromEnv(process.env),
+    ...(crmStoreDir ? { repo: new FileCrmRepo(crmStoreDir), ids: new CrmRandomIds() } : {}),
+  });
 
   return {
     notifications: ntf.service,
+    crm: crm.service,
     identity,
     sessions: new SessionStore(),
     credentials,
@@ -728,6 +749,7 @@ interface Platform {
   drive: DriveService;
   quarantine: QuarantineOwnership;
   notifications: NotificationsService;
+  crm: CrmService;
   /** The signed-in user's mailbox (resolved per request from the session). */
   readonly mailbox: MailboxService;
   readonly repo: MailboxRepo;
@@ -760,6 +782,7 @@ export const platform: Platform = {
   drive: shared.drive,
   quarantine: shared.quarantine,
   notifications: shared.notifications,
+  crm: shared.crm,
   get mailbox() {
     return mailboxFor(requireEmail()).service;
   },
@@ -940,6 +963,8 @@ export async function ensureSeeded(): Promise<void> {
   // Demo work-management data (projects/items/cycles/modules) so the Tasks section opens rich.
   // Idempotent against a durable store — skipped when any project already exists.
   await seedDemoWork(shared.work, DEMO_OWNER);
+  // Demo CRM data (contacts/conversations/pipeline) so the WhatsApp CRM section opens populated.
+  await seedDemoCrm(shared.crm);
 
   const sm = await shared.shared.create('Support', 'support@acme.com', DEMO_OWNER);
   shared.sharedMailboxId = sm.id;
