@@ -1,0 +1,79 @@
+name: smtp-probe
+
+# Tests inbound SMTP from OUTSIDE the box, on a GitHub-hosted runner — the same path a real sender
+# such as Apple takes. The self-hosted runner cannot answer this question: it lives ON the server,
+# so it would only ever exercise loopback.
+#
+# Conversation stops after RCPT TO and sends QUIT — no DATA, so nothing is ever delivered.
+
+on:
+  workflow_dispatch:
+    inputs:
+      host:
+        description: "MX host to test"
+        required: true
+        default: "mail.threadmail.space"
+      recipient:
+        description: "RCPT TO address"
+        required: true
+        default: "developer@oxiumev.com"
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Can port 25 even be reached from the public internet?
+        run: |
+          set +e
+          HOST='${{ inputs.host }}'
+          echo "resolving $HOST"
+          getent hosts "$HOST" || true
+          echo
+          echo "===== TCP reachability (10s timeout) ====="
+          timeout 10 bash -c "cat < /dev/null > /dev/tcp/$HOST/25" 2>&1 \
+            && echo "  port 25 OPEN from this host" \
+            || echo "  port 25 UNREACHABLE from this host (blocked/filtered/timeout)"
+
+      - name: Full SMTP conversation up to RCPT TO (no DATA — delivers nothing)
+        run: |
+          set +e
+          HOST='${{ inputs.host }}'
+          RCPT='${{ inputs.recipient }}'
+          python3 - "$HOST" "$RCPT" <<'PY'
+          import smtplib, socket, sys, ssl
+          host, rcpt = sys.argv[1], sys.argv[2]
+          try:
+              # Deliberately generous: a greeting delay is normal anti-spam behaviour.
+              s = smtplib.SMTP(timeout=45)
+              s.set_debuglevel(1)
+              code, banner = s.connect(host, 25)
+              print('BANNER: %s %s' % (code, banner.decode() if isinstance(banner, bytes) else banner))
+              code, msg = s.ehlo('probe.githubactions.test')
+              print('EHLO -> %s' % code)
+              print('ESMTP features: %s' % sorted(s.esmtp_features.keys()))
+              if s.has_extn('starttls'):
+                  ctx = ssl.create_default_context()
+                  ctx.check_hostname = False
+                  ctx.verify_mode = ssl.CERT_NONE
+                  code, m = s.starttls(context=ctx)
+                  print('STARTTLS -> %s' % code)
+                  cert = s.sock.getpeercert(binary_form=False)
+                  print('TLS peer cert subject: %s' % (cert.get('subject') if cert else '(none/unverified)'))
+                  s.ehlo('probe.githubactions.test')
+              else:
+                  print('!! server does NOT advertise STARTTLS')
+              code, m = s.docmd('MAIL', 'FROM:<probe@probe.githubactions.test>')
+              print('MAIL FROM -> %s %s' % (code, m))
+              code, m = s.docmd('RCPT', 'TO:<%s>' % rcpt)
+              print('RCPT TO %s -> %s %s' % (rcpt, code, m))
+              if code in (250, 251):
+                  print('RESULT: the server ACCEPTS mail for %s' % rcpt)
+              else:
+                  print('RESULT: the server REFUSES %s (%s)' % (rcpt, code))
+              s.docmd('QUIT')
+          except socket.timeout as e:
+              print('RESULT: TIMEOUT — %s' % e)
+          except Exception as e:
+              print('RESULT: FAILED — %s: %s' % (type(e).__name__, e))
+          PY
