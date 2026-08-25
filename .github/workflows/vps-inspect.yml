@@ -1,7 +1,6 @@
 name: vps-inspect
 
-# Read-only. Identifies exactly which messages the revert would leave behind in syamraju@oxium.org
-# and sooraj@oxium.org, and why they fail to match the export.
+# Read-only final verification of the oxiumev.com migration and the oxium.org cleanup.
 
 on:
   workflow_dispatch:
@@ -14,61 +13,61 @@ on:
 jobs:
   inspect:
     runs-on: [self-hosted, hostinger]
-    timeout-minutes: 120
+    timeout-minutes: 60
     steps:
-      - name: What would the revert leave behind?
+      - name: Final state
         run: |
           set +e
           D=$(docker volume inspect email-platform_appdata --format '{{.Mountpoint}}')
-          DATA="$D" EXPORT=/root/oxiumevbackup/20260814T021903Z python3 <<'PY'
-          import json, os, re, zipfile, collections
-          data, export = os.environ['DATA'], os.environ['EXPORT']
-          MSGID = re.compile(rb'^Message-ID:\s*(<[^>]+>)', re.I | re.M)
-          sep = re.compile(rb'^From \S* ?(Mon|Tue|Wed|Thu|Fri|Sat|Sun) ')
-          def msgs(fh):
-              buf, started = bytearray(), False
-              for line in fh:
-                  if line.startswith(b'From ') and sep.match(line):
-                      if started and buf: yield bytes(buf); buf = bytearray()
-                      started = True; continue
-                  if started: buf += line
-              if started and buf: yield bytes(buf)
-
-          for local in ['sooraj', 'syamraju']:
-              print('=== %s ===' % local)
-              exp = set()
-              d = os.path.join(export, local + '@oxiumev.com')
-              for zn in sorted(os.listdir(d)):
-                  if not zn.lower().endswith('.zip'): continue
-                  with zipfile.ZipFile(os.path.join(d, zn)) as zf:
-                      for info in zf.infolist():
-                          if not info.filename.lower().endswith('.mbox'): continue
-                          with zf.open(info) as fh:
-                              for raw in msgs(fh):
-                                  m = MSGID.search(raw[:8192])
-                                  if m: exp.add(m.group(1).decode('utf-8','replace').strip())
-              old = json.load(open(os.path.join(data, 'mailboxes', '%s_oxium.org.json' % local)))
-              bkp = json.load(open(os.path.join(data, 'import-backup-20260818T072152Z', '%s_oxium.org.json' % local)))
-              pre = {m['id'] for m in bkp.get('messages', [])}
-              left = [m for m in old['messages'] if m['id'] not in pre and (m.get('messageIdHeader') or '') not in exp]
-              print('  export distinct ids=%d, mailbox=%d, pre-import=%d, WOULD REMAIN=%d'
-                    % (len(exp), len(old['messages']), len(pre), len(left)))
-              pat = collections.Counter()
-              for m in left:
-                  mid = m.get('messageIdHeader') or ''
-                  if mid.startswith('imported-'): pat['synthetic imported-*'] += 1
-                  elif not mid: pat['EMPTY messageIdHeader'] += 1
-                  elif not mid.startswith('<'): pat['no angle brackets'] += 1
-                  else: pat['normal <id> not found in export'] += 1
-              for k, v in pat.most_common(): print('    %-38s %d' % (k, v))
-              print('  samples:')
-              for m in left[:6]:
-                  print('    mid=%r' % (m.get('messageIdHeader'),))
-                  print('      subject=%r received=%s' % (m.get('subject','')[:50], m.get('receivedAt')))
-              # is the same message present at oxiumev.com?
-              new = json.load(open(os.path.join(data, 'mailboxes', '%s_oxiumev.com.json' % local)))
-              new_ids = {m.get('messageIdHeader') for m in new['messages']}
-              also = sum(1 for m in left if m.get('messageIdHeader') in new_ids)
-              print('  of those, ALSO present at oxiumev.com: %d / %d' % (also, len(left)))
+          DATA="$D" python3 <<'PY'
+          import json, os, re, collections
+          d = os.environ['DATA']
+          def safe(e): return re.sub(r'[^a-z0-9._+\-]', '_', e.lower())
+          users = json.load(open(os.path.join(d, 'users.json')))
+          by = collections.defaultdict(list)
+          for u in users: by[u['email'].split('@')[-1].lower()].append(u['email'])
+          print('users: %d' % len(users))
+          for dom in sorted(by): print('  %-18s %d' % (dom, len(by[dom])))
+          print()
+          print('oxium.org accounts remaining:')
+          for e in sorted(by.get('oxium.org', [])): print('   ', e)
+          print()
+          print('%-34s %8s %8s %9s' % ('oxiumev.com mailbox', 'msgs', 'bodies', 'metaMB'))
+          total = 0
+          for e in sorted(by.get('oxiumev.com', [])):
+              p = os.path.join(d, 'mailboxes', safe(e) + '.json')
+              bp = os.path.join(d, 'mailboxes', safe(e) + '.bodies.json')
+              if not os.path.exists(p):
+                  print('%-34s %8s' % (e, '-')); continue
+              doc = json.load(open(p))
+              bodies = json.load(open(bp)) if os.path.exists(bp) else {}
+              n = len(doc.get('messages', []))
+              total += n
+              nobody = sum(1 for m in doc['messages'] if m.get('id') not in bodies and not m.get('body'))
+              print('%-34s %8d %8d %9.1f%s' % (e, n, len(bodies), os.path.getsize(p)/1048576,
+                    '   !! %d without body' % nobody if nobody else ''))
+          print('oxiumev.com messages total: %d' % total)
+          nodes = json.load(open(os.path.join(d, 'drive', 'drive-nodes.json')))
+          own = collections.Counter(n['ownerEmail'].split('@')[-1].lower() for n in nodes)
+          byt = collections.Counter()
+          for n in nodes: byt[n['ownerEmail'].split('@')[-1].lower()] += n.get('sizeBytes', 0)
+          print()
+          print('drive nodes by domain:')
+          for k, v in own.most_common(): print('  %-18s %5d nodes  %8.2f GB' % (k, v, byt[k]/1073741824))
+          orgs = {o['id']: o['name'] for o in json.load(open(os.path.join(d, 'organizations.json')))}
+          oc = collections.Counter(n.get('orgId') for n in nodes)
+          print('drive nodes by org:')
+          for k, v in oc.most_common(): print('  %-40s %5d' % (orgs.get(k, k), v))
+          ev = json.load(open(os.path.join(d, 'calendar', 'calendar-events.json')))
+          ec = collections.Counter(e.get('calendarId', '').split('@')[-1] for e in ev)
+          print('calendar events by domain: %s' % dict(ec))
           PY
+          echo "===== attachment / drive blob counts ====="
+          ls "$D/attachments" 2>/dev/null | wc -l
+          ls "$D/drive/blobs" 2>/dev/null | wc -l
+          du -sh "$D/mailboxes" "$D/attachments" "$D/drive" 2>/dev/null
+          echo "===== webmail health ====="
+          curl -s -o /dev/null -w 'webmail -> HTTP %{http_code}\n' --max-time 20 http://127.0.0.1:3000/login
+          docker compose -f /opt/email-platform/deploy/compose/docker-compose.yml ps --format 'table {{.Name}}\t{{.Status}}' 2>/dev/null | head -10
+          df -h /
           exit 0
