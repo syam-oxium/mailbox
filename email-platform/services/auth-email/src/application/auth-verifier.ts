@@ -34,6 +34,12 @@ export class AuthVerifier {
       if (!spf) return;
       for (const term of spf.split(/\s+/)) {
         if (term.startsWith('include:')) await prefetch(term.slice(8), depth + 1);
+        // `redirect=` targets must be prefetched too, or the synchronous evaluator finds no record
+        // for them and returns permerror. gmail.com is nothing BUT a redirect, so missing this
+        // makes redirect support in evaluateSpf inert — the lookup would never have the target.
+        else if (term.toLowerCase().startsWith('redirect=')) {
+          await prefetch(term.slice('redirect='.length), depth + 1);
+        }
       }
     };
     await prefetch(msg.mailFromDomain);

@@ -12,6 +12,13 @@ export interface AuthResults {
   dkim: 'pass' | 'fail' | 'none';
   dmarc: 'pass' | 'fail' | 'none';
   arc: 'pass' | 'fail' | 'none';
+  /**
+   * What the From-domain's OWN published DMARC policy asks us to do with a failure (`p=`), as
+   * evaluated by auth-email. Absent when no verdict was available. A domain publishing `p=none` is
+   * explicitly asking for monitoring only, and overriding that withholds legitimate mail — which is
+   * exactly what happened in production to every Gmail message.
+   */
+  dmarcDisposition?: 'deliver' | 'quarantine' | 'reject';
 }
 
 export interface InboundMessage {
@@ -75,6 +82,17 @@ function ext(filename: string): string {
 function authStage(msg: InboundMessage): StageOutcome {
   const { dmarc, spf, dkim } = msg.auth;
   if (dmarc === 'fail') {
+    // Honour the sender domain's published policy rather than always quarantining. `p=none` means
+    // "report, take no action"; treating it as quarantine withholds mail the owner never asked us
+    // to withhold. Unknown policy stays conservative (quarantine).
+    //
+    // `p=reject` is enforced as QUARANTINE, not the pipeline's `reject`: a reject is dropped with
+    // no durable record at all, whereas quarantine is retained, auditable and releasable. The mail
+    // is withheld either way; this keeps a mistake recoverable.
+    const policy = msg.auth.dmarcDisposition ?? 'quarantine';
+    if (policy === 'deliver') {
+      return { stage: 'authentication', disposition: 'banner', reason: 'dmarc-fail-policy-none' };
+    }
     return { stage: 'authentication', disposition: 'quarantine', reason: 'dmarc-fail' };
   }
   if (spf === 'fail' && dkim !== 'pass') {

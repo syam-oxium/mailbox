@@ -30,12 +30,23 @@ export const DEFAULT_VERIFY_TIMEOUT_MS = 5_000;
  * record) must not spam-flag a sender for a syntax mistake. ARC is not evaluated (no chain
  * validation yet) so it is always `none`.
  */
-export function verdictToAuthResults(verdict: AuthResult['verdict']): AuthResults {
+export function verdictToAuthResults(
+  verdict: AuthResult['verdict'],
+  dmarcDisposition?: AuthResult['disposition'],
+): AuthResults {
   const spf =
     verdict.spf === 'pass' || verdict.spf === 'fail' || verdict.spf === 'softfail'
       ? verdict.spf
       : 'none';
-  return { spf, dkim: verdict.dkim, dmarc: verdict.dmarc, arc: 'none' };
+  return {
+    spf,
+    dkim: verdict.dkim,
+    dmarc: verdict.dmarc,
+    arc: 'none',
+    // Carry the policy through: the pipeline needs it to avoid quarantining mail from domains that
+    // published `p=none`. Without it the only safe reading of a failure is "withhold".
+    ...(dmarcDisposition ? { dmarcDisposition } : {}),
+  };
 }
 
 /** Strip an IPv6-mapped IPv4 prefix (`::ffff:1.2.3.4` → `1.2.3.4`) — how smtp-server reports v4 peers. */
@@ -104,7 +115,7 @@ export function createVerifierAuthenticate(
         }),
         timeoutMs,
       );
-      return verdictToAuthResults(result.verdict);
+      return verdictToAuthResults(result.verdict, result.disposition);
     } catch (err) {
       opts.onDegraded?.(err instanceof Error ? err.message : 'verify-failed');
       return UNVERIFIED;

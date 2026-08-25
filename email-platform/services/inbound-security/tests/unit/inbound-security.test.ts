@@ -132,3 +132,70 @@ describe('inbound-security / investigation access (SYS-INB-009)', () => {
     expect(audit.accesses[0]?.justification).toContain('TICKET-42');
   });
 });
+
+describe('DMARC failure honours the sender domain’s published policy', () => {
+  const base = {
+    id: 'm1',
+    from: 'someone@partner.com',
+    to: ['dev@acme.com'],
+    subject: 'hello',
+    body: 'hi',
+    attachments: [],
+    headers: {},
+  };
+
+  it('p=none is delivered with a banner, not quarantined', () => {
+    // gmail.com publishes p=none. Quarantining its mail overrode the owner's explicit
+    // "monitoring only" and withheld every legitimate message.
+    const result = runPipeline(
+      {
+        ...base,
+        auth: {
+          spf: 'none',
+          dkim: 'fail',
+          dmarc: 'fail',
+          arc: 'none',
+          dmarcDisposition: 'deliver',
+        },
+      },
+      DEFAULT_PIPELINE_CONFIG,
+    );
+    expect(result.disposition).toBe('banner');
+  });
+
+  it('p=quarantine is quarantined', () => {
+    const result = runPipeline(
+      {
+        ...base,
+        auth: {
+          spf: 'fail',
+          dkim: 'fail',
+          dmarc: 'fail',
+          arc: 'none',
+          dmarcDisposition: 'quarantine',
+        },
+      },
+      DEFAULT_PIPELINE_CONFIG,
+    );
+    expect(result.disposition).toBe('quarantine');
+  });
+
+  it('p=reject is withheld as quarantine, so it stays recoverable rather than vanishing', () => {
+    const result = runPipeline(
+      {
+        ...base,
+        auth: { spf: 'fail', dkim: 'fail', dmarc: 'fail', arc: 'none', dmarcDisposition: 'reject' },
+      },
+      DEFAULT_PIPELINE_CONFIG,
+    );
+    expect(result.disposition).toBe('quarantine');
+  });
+
+  it('an unknown policy stays conservative and quarantines', () => {
+    const result = runPipeline(
+      { ...base, auth: { spf: 'fail', dkim: 'fail', dmarc: 'fail', arc: 'none' } },
+      DEFAULT_PIPELINE_CONFIG,
+    );
+    expect(result.disposition).toBe('quarantine');
+  });
+});
