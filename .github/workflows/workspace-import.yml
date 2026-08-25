@@ -8,9 +8,10 @@ name: workspace-import
 # mode=import writes. It backs up every store it touches into <data>/import-backup-<stamp>/ and is
 # idempotent: re-running skips mail already filed and Drive files already present.
 #
-# HAZARD: webmail is the sole writer of mailbox files and caches each mailbox in memory for the
-# life of the process, so a live write during the import would clobber imported mail. mode=import
-# therefore stops webmail for the duration and starts it again afterwards.
+# stop_webmail: webmail is the sole writer of mailbox files and caches each mailbox in memory, so a
+# live write during the import would clobber imported mail. That ONLY matters when importing into a
+# mailbox that already exists — importing to fresh addresses needs no outage, and the shared stores
+# (drive-nodes.json, calendar-events.json) are merged read-just-before-write either way.
 
 on:
   workflow_dispatch:
@@ -19,6 +20,14 @@ on:
         description: "dry-run (read-only) or import"
         required: true
         default: "dry-run"
+      to_domain:
+        description: "target domain for the rewritten addresses"
+        required: true
+        default: "oxiumev.com"
+      org_id:
+        description: "organisation id Drive bytes are accounted against"
+        required: true
+        default: "6accbe8c-f88b-42c1-8f4d-674d37073e1d"
       accounts:
         description: "comma-separated source local-parts, blank = all"
         required: false
@@ -27,10 +36,10 @@ on:
         description: "cap on inline body bytes per mailbox"
         required: false
         default: "268435456"
-      storage_pool_bytes:
-        description: "set STORAGE_POOL_BYTES in the box .env (blank = leave unchanged)"
+      stop_webmail:
+        description: "stop webmail during the import (only needed when merging into live mailboxes)"
         required: false
-        default: ""
+        default: "false"
 
 jobs:
   import:
@@ -49,32 +58,38 @@ jobs:
           echo "resolved data dir: $MP"
           df -h /
 
+      - name: Guard — the target domain must be verified and the org must exist
+        run: |
+          set -euo pipefail
+          DATA='${{ steps.vol.outputs.data_dir }}' TO='${{ inputs.to_domain }}' ORG='${{ inputs.org_id }}' python3 <<'PY'
+          import json, os, sys
+          d, to, org = os.environ['DATA'], os.environ['TO'].lower(), os.environ['ORG']
+          doms = {x['domain'].lower(): x for x in json.load(open(os.path.join(d, 'domains.json')))}
+          reg = doms.get(to)
+          if not reg:
+              sys.exit('domain %s is not registered — add it in admin first' % to)
+          if reg.get('status') != 'verified':
+              sys.exit('domain %s is %s, not verified' % (to, reg.get('status')))
+          expected = reg.get('orgId') or 'org-default'
+          if expected != org:
+              sys.exit('org mismatch: %s belongs to org %s but org_id=%s was given' % (to, expected, org))
+          print('ok: %s is verified and belongs to org %s' % (to, org))
+          PY
+
       - name: Dry run (writes nothing)
         if: ${{ inputs.mode == 'dry-run' }}
         run: |
           python3 email-platform/tools/scripts/import_workspace_export.py \
             --export-root /root/oxiumevbackup/20260814T021903Z \
             --data-dir '${{ steps.vol.outputs.data_dir }}' \
-            --from-domain oxiumev.com --to-domain oxium.org \
+            --from-domain oxiumev.com --to-domain '${{ inputs.to_domain }}' \
+            --org-id '${{ inputs.org_id }}' \
             --accounts '${{ inputs.accounts }}' \
             --max-mailbox-body-bytes '${{ inputs.max_mailbox_body_bytes }}' \
             --dry-run
 
-      - name: Raise the Drive storage pool in the box .env
-        if: ${{ inputs.mode == 'import' && inputs.storage_pool_bytes != '' }}
-        run: |
-          set -euo pipefail
-          ENV_FILE=/opt/email-platform/deploy/compose/.env
-          VALUE='${{ inputs.storage_pool_bytes }}'
-          if grep -q '^STORAGE_POOL_BYTES=' "$ENV_FILE"; then
-            sed -i "s|^STORAGE_POOL_BYTES=.*|STORAGE_POOL_BYTES=$VALUE|" "$ENV_FILE"
-          else
-            printf '\nSTORAGE_POOL_BYTES=%s\n' "$VALUE" >> "$ENV_FILE"
-          fi
-          grep '^STORAGE_POOL_BYTES=' "$ENV_FILE"
-
-      - name: Stop webmail (sole mailbox writer) for the import window
-        if: ${{ inputs.mode == 'import' }}
+      - name: Stop webmail (only when merging into live mailboxes)
+        if: ${{ inputs.mode == 'import' && inputs.stop_webmail == 'true' }}
         run: docker compose -f /opt/email-platform/deploy/compose/docker-compose.yml stop webmail
 
       - name: Import
@@ -83,15 +98,15 @@ jobs:
           python3 email-platform/tools/scripts/import_workspace_export.py \
             --export-root /root/oxiumevbackup/20260814T021903Z \
             --data-dir '${{ steps.vol.outputs.data_dir }}' \
-            --from-domain oxiumev.com --to-domain oxium.org \
+            --from-domain oxiumev.com --to-domain '${{ inputs.to_domain }}' \
+            --org-id '${{ inputs.org_id }}' \
             --accounts '${{ inputs.accounts }}' \
             --max-mailbox-body-bytes '${{ inputs.max_mailbox_body_bytes }}' \
-            --report '${{ steps.vol.outputs.data_dir }}/import-report.json'
+            --report '${{ steps.vol.outputs.data_dir }}/import-report-${{ inputs.to_domain }}.json'
 
-      # `up -d` rather than `start`: the container must be RECREATED to pick up the new
-      # STORAGE_POOL_BYTES, and recreating also drops webmail's in-memory mailbox cache so it
-      # re-reads the imported files from disk. Runs even if the import failed.
-      - name: Bring webmail back up (always, even if the import failed)
+      # Recreate rather than start: it drops webmail's in-memory mailbox cache so it re-reads what
+      # the import wrote. Runs even if the import failed, so the app never stays down.
+      - name: Bring webmail back up (always)
         if: ${{ always() && inputs.mode == 'import' }}
         run: |
           cd /opt/email-platform/deploy/compose

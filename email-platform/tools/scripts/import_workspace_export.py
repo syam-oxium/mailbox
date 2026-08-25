@@ -1217,10 +1217,12 @@ def main() -> int:
     drive_path = os.path.join(args.data_dir, "drive", "drive-nodes.json")
     drive_nodes = read_json(drive_path, [])
     drive_before = len(drive_nodes)
+    drive_baseline_ids = {n.get("id") for n in drive_nodes}
 
     cal_path = os.path.join(args.data_dir, "calendar", "calendar-events.json")
     calendar_events = read_json(cal_path, [])
     cal_before = len(calendar_events)
+    cal_baseline_ids = {e.get("id") for e in calendar_events}
     calendar_uids = {e.get("uid") for e in calendar_events if e.get("uid")}
 
     for acct in accounts:
@@ -1245,10 +1247,29 @@ def main() -> int:
             acct.note = (acct.note + "; " if acct.note else "") + "FAILED: {}".format(exc)
             log("    !! {} failed: {}".format(acct.target_email, exc))
 
-    if len(drive_nodes) != drive_before:
-        writer.write_json(drive_path, drive_nodes)
-    if len(calendar_events) != cal_before:
-        writer.write_json(cal_path, calendar_events)
+    # These two stores are shared across ALL users and webmail owns them, so an upload or a new
+    # calendar event during the (long) import would be erased by writing back the copy read at the
+    # start. Re-read now and append only the rows THIS run added, keyed by id — the same
+    # read-just-before-write discipline the mailbox merge uses. Doing this is what lets the import
+    # run with webmail up instead of behind an outage.
+    def merge_shared(path: str, accumulated: list[dict], baseline_ids: set, label: str) -> int:
+        mine = [row for row in accumulated if row.get("id") not in baseline_ids]
+        if not mine:
+            return 0
+        current = read_json(path, [])
+        seen = {row.get("id") for row in current}
+        appended = [row for row in mine if row.get("id") not in seen]
+        if len(current) != len(accumulated) - len(mine):
+            log(
+                "    note: {} changed during the import ({} rows on disk vs {} at start) — "
+                "merging rather than overwriting".format(label, len(current), len(accumulated) - len(mine))
+            )
+        writer.write_json(path, current + appended)
+        return len(appended)
+
+    added_nodes = merge_shared(drive_path, drive_nodes, drive_baseline_ids, "drive-nodes.json")
+    added_events = merge_shared(cal_path, calendar_events, cal_baseline_ids, "calendar-events.json")
+    log("wrote {} new drive node(s), {} new calendar event(s)".format(added_nodes, added_events))
 
     log("")
     log("=" * 78)
