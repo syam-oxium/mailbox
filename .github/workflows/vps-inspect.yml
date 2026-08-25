@@ -1,63 +1,65 @@
 name: vps-inspect
 
-# Read-only. Why is legitimate mail (Gmail, Apple) being quarantined? Shows the quarantine rows and
-# tests whether the daemon container can actually resolve the DNS records SPF/DKIM/DMARC depend on.
+# Read-only. Has Apple mail EVER reached this address? The imported archive covers the Google era,
+# so it distinguishes "Apple has never been able to mail this address" from "Apple stopped recently".
 
 on:
   workflow_dispatch:
     inputs:
-      unused:
-        description: "ignored"
-        required: false
-        default: ""
+      recipient:
+        description: "mailbox to search"
+        required: true
+        default: "developer@oxiumev.com"
 
 jobs:
   inspect:
     runs-on: [self-hosted, hostinger]
     timeout-minutes: 30
     steps:
-      - name: Quarantine contents + DNS from inside the daemon
+      - name: Apple mail history + current log
         run: |
           set +e
           D=$(docker volume inspect email-platform_appdata --format '{{.Mountpoint}}')
-          echo "===== quarantine rows (newest last) ====="
-          DATA="$D" python3 <<'PY'
-          import json, os
+          DATA="$D" RCPT='${{ inputs.recipient }}' python3 <<'PY'
+          import json, os, re, collections
           d = os.environ['DATA']
-          rows = json.load(open(os.path.join(d, 'quarantine', 'quarantine.json')))
-          print('  %d entr(ies)' % len(rows))
-          for e in rows[-6:]:
-              print('    %s' % ((e.get('quarantinedAt') or '')[:19]))
-              print('      from=%s to=%s' % (e.get('from'), e.get('to')))
-              print('      subj=%r' % (e.get('subject') or '')[:60])
-              print('      reason=%r state=%s' % ((e.get('reason') or '')[:80], e.get('state')))
+          def safe(e): return re.sub(r'[^a-z0-9._+\-]', '_', e.lower())
+
+          print('=== Apple senders seen ACROSS ALL mailboxes (imported Google era + now) ===')
+          mb = os.path.join(d, 'mailboxes')
+          hits = []
+          for n in sorted(os.listdir(mb)):
+              if not n.endswith('.json') or n.endswith('.bodies.json'): continue
+              try: doc = json.load(open(os.path.join(mb, n)))
+              except Exception: continue
+              for m in doc.get('messages', []):
+                  frm = (m.get('from') or '').lower()
+                  if 'apple.com' in frm or 'icloud.com' in frm:
+                      hits.append((m.get('receivedAt') or '', n[:-5], frm, (m.get('subject') or '')[:52]))
+          hits.sort()
+          print('  %d Apple/iCloud message(s) in the whole system' % len(hits))
+          for h in hits[-15:]:
+              print('    %s  %-26s %-34s %s' % (h[0][:10], h[1][:26], h[2][:34], h[3]))
+          if hits:
+              senders = collections.Counter(h[2] for h in hits)
+              print('  distinct Apple senders:')
+              for s, c in senders.most_common(8): print('    %-44s %d' % (s, c))
+              print('  newest Apple message anywhere: %s' % hits[-1][0][:19])
+
+          rcpt = os.environ['RCPT']
+          p = os.path.join(mb, safe(rcpt) + '.json')
+          if os.path.exists(p):
+              doc = json.load(open(p))
+              mine = [m for m in doc['messages']
+                      if 'apple' in (m.get('from') or '').lower()
+                      or 'apple' in (m.get('subject') or '').lower()]
+              print()
+              print('=== Apple-related mail for %s: %d ===' % (rcpt, len(mine)))
+              for m in sorted(mine, key=lambda x: x.get('receivedAt') or '')[-10:]:
+                  print('    %s  %-36s %s' % ((m.get('receivedAt') or '')[:19],
+                        (m.get('from') or '')[:36], (m.get('subject') or '')[:50]))
           PY
-
           echo
-          echo "===== inbound daemon log ====="
-          docker logs email-platform-inbound-1 2>&1 | tail -20
-
-          echo
-          echo "===== can the DAEMON container resolve the records auth depends on? ====="
-          for q in "TXT gmail.com" "TXT _dmarc.gmail.com" "TXT _dmarc.google.com" "TXT 20230601._domainkey.gmail.com"; do
-            echo "--- $q"
-            docker exec email-platform-inbound-1 node -e "
-              const dns = require('node:dns').promises;
-              const [type, name] = process.argv.slice(1);
-              dns.resolveTxt(name).then(r => console.log('  OK:', JSON.stringify(r).slice(0,180)))
-                 .catch(e => console.log('  FAIL:', e.code || e.message));
-            " ${q} 2>&1 | tail -2
-          done
-
-          echo
-          echo "===== daemon container resolver config ====="
-          docker exec email-platform-inbound-1 cat /etc/resolv.conf 2>&1 | head -5
-
-          echo
-          echo "===== does the daemon see outbound DNS at all? ====="
-          docker exec email-platform-inbound-1 node -e "
-            const dns = require('node:dns').promises;
-            dns.resolveMx('gmail.com').then(r => console.log('  MX gmail.com OK:', r.length, 'records'))
-               .catch(e => console.log('  MX lookup FAIL:', e.code || e.message));
-          " 2>&1 | tail -2
+          echo "=== current inbound log ====="
+          docker logs email-platform-inbound-1 2>&1 | grep -E "^\[inbound\]" | tail -12
           exit 0
