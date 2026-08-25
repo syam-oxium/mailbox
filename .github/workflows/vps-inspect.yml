@@ -1,73 +1,96 @@
 name: vps-inspect
 
-# Read-only final verification of the oxiumev.com migration and the oxium.org cleanup.
+# Read-only. What would be lost by deleting the three oxium.org accounts, and what else in the
+# platform still references them.
 
 on:
   workflow_dispatch:
     inputs:
-      unused:
-        description: "ignored"
-        required: false
-        default: ""
+      emails:
+        description: "comma-separated accounts to examine"
+        required: true
+        default: "syamraju@oxium.org,goutham@oxium.org,Sooraj@oxium.org"
 
 jobs:
   inspect:
     runs-on: [self-hosted, hostinger]
     timeout-minutes: 60
     steps:
-      - name: Final state
+      - name: Contents and cross-references
         run: |
           set +e
           D=$(docker volume inspect email-platform_appdata --format '{{.Mountpoint}}')
-          DATA="$D" python3 <<'PY'
+          DATA="$D" EMAILS='${{ inputs.emails }}' python3 <<'PY'
           import json, os, re, collections
           d = os.environ['DATA']
+          targets = [e.strip() for e in os.environ['EMAILS'].split(',') if e.strip()]
+          low = {t.lower() for t in targets}
           def safe(e): return re.sub(r'[^a-z0-9._+\-]', '_', e.lower())
-          users = json.load(open(os.path.join(d, 'users.json')))
-          by = collections.defaultdict(list)
-          for u in users: by[u['email'].split('@')[-1].lower()].append(u['email'])
-          print('users: %d' % len(users))
-          for dom in sorted(by): print('  %-18s %d' % (dom, len(by[dom])))
+          def load(p, dflt):
+              try: return json.load(open(os.path.join(d, p)))
+              except Exception: return dflt
+
+          users = {u['email'].lower(): u for u in load('users.json', [])}
+          for t in targets:
+              u = users.get(t.lower())
+              print('=== %s ===' % t)
+              print('  roles=%s status=%s created=%s' % (
+                  u.get('roles') if u else '(NO USER)', u.get('status') if u else '-',
+                  (u.get('createdAt') or '')[:10] if u else '-'))
+              mb = load(os.path.join('mailboxes', safe(t) + '.json'), None)
+              if not mb:
+                  print('  no mailbox file')
+              else:
+                  msgs = mb.get('messages', [])
+                  print('  MAIL: %d message(s), %d draft(s), %d label(s)' % (
+                      len(msgs), len(mb.get('drafts', [])), len(mb.get('labels', []))))
+                  folders = collections.Counter(m.get('folder') for m in msgs)
+                  print('  folders: %s' % dict(folders))
+                  for m in sorted(msgs, key=lambda x: x.get('receivedAt', ''))[:30]:
+                      print('    %s  %-9s %-28s %s' % (
+                          (m.get('receivedAt') or '')[:10], m.get('folder'),
+                          (m.get('from') or '')[:28], (m.get('subject') or '')[:46]))
+                  atts = sum(len(m.get('attachments') or []) for m in msgs)
+                  print('  attachments: %d' % atts)
+                  sig = (mb.get('settings') or {}).get('signature')
+                  if sig: print('  HAS a signature configured (%d chars)' % len(str(sig)))
+
+              nodes = [n for n in load(os.path.join('drive', 'drive-nodes.json'), [])
+                       if (n.get('ownerEmail') or '').lower() == t.lower()]
+              print('  DRIVE: %d node(s), %.2f MB' % (len(nodes), sum(n.get('sizeBytes', 0) for n in nodes)/1048576))
+              for n in nodes[:10]: print('    %-6s %s (%d bytes)' % (n['kind'], n['name'], n.get('sizeBytes', 0)))
+
+              ev = [e for e in load(os.path.join('calendar', 'calendar-events.json'), [])
+                    if (e.get('calendarId') or '') == 'cal:' + t.lower()]
+              print('  CALENDAR: %d event(s)' % len(ev))
+              for e in ev[:5]: print('    %s  %s' % ((e.get('start') or '')[:10], (e.get('summary') or '')[:50]))
+
           print()
-          print('oxium.org accounts remaining:')
-          for e in sorted(by.get('oxium.org', [])): print('   ', e)
+          print('=== cross-references elsewhere in the platform ===')
+          def scan(path, label):
+              raw = None
+              try: raw = open(os.path.join(d, path), encoding='utf-8').read()
+              except Exception: return
+              hits = {t: raw.lower().count(t.lower()) for t in targets}
+              hits = {k: v for k, v in hits.items() if v}
+              if hits: print('  %-46s %s' % (label, hits))
+          for rel, label in [
+              ('chat/chat-messages.json', 'chat messages'),
+              ('chat/chat-conversations.json', 'chat conversations (members)'),
+              ('chat/chat-user-state.json', 'chat user state'),
+              ('tasks/tasks.json', 'tasks'),
+              ('tasks/work/items.json', 'work items'),
+              ('tasks/work/comments.json', 'work comments'),
+              ('documents/documents.json', 'documents (owners/shares)'),
+              ('documents/signature-requests.json', 'signature requests'),
+              ('calendar/calendar-events.json', 'calendar (as organiser/attendee anywhere)'),
+              ('huddle/huddles.json', 'huddles'),
+              ('meetings/meetings.json', 'meetings'),
+              ('external-mail/external-mail-accounts.json', 'external mail accounts'),
+              ('drive/drive-nodes.json', 'drive nodes'),
+          ]:
+              scan(rel, label)
           print()
-          print('%-34s %8s %8s %9s' % ('oxiumev.com mailbox', 'msgs', 'bodies', 'metaMB'))
-          total = 0
-          for e in sorted(by.get('oxiumev.com', [])):
-              p = os.path.join(d, 'mailboxes', safe(e) + '.json')
-              bp = os.path.join(d, 'mailboxes', safe(e) + '.bodies.json')
-              if not os.path.exists(p):
-                  print('%-34s %8s' % (e, '-')); continue
-              doc = json.load(open(p))
-              bodies = json.load(open(bp)) if os.path.exists(bp) else {}
-              n = len(doc.get('messages', []))
-              total += n
-              nobody = sum(1 for m in doc['messages'] if m.get('id') not in bodies and not m.get('body'))
-              print('%-34s %8d %8d %9.1f%s' % (e, n, len(bodies), os.path.getsize(p)/1048576,
-                    '   !! %d without body' % nobody if nobody else ''))
-          print('oxiumev.com messages total: %d' % total)
-          nodes = json.load(open(os.path.join(d, 'drive', 'drive-nodes.json')))
-          own = collections.Counter(n['ownerEmail'].split('@')[-1].lower() for n in nodes)
-          byt = collections.Counter()
-          for n in nodes: byt[n['ownerEmail'].split('@')[-1].lower()] += n.get('sizeBytes', 0)
-          print()
-          print('drive nodes by domain:')
-          for k, v in own.most_common(): print('  %-18s %5d nodes  %8.2f GB' % (k, v, byt[k]/1073741824))
-          orgs = {o['id']: o['name'] for o in json.load(open(os.path.join(d, 'organizations.json')))}
-          oc = collections.Counter(n.get('orgId') for n in nodes)
-          print('drive nodes by org:')
-          for k, v in oc.most_common(): print('  %-40s %5d' % (orgs.get(k, k), v))
-          ev = json.load(open(os.path.join(d, 'calendar', 'calendar-events.json')))
-          ec = collections.Counter(e.get('calendarId', '').split('@')[-1] for e in ev)
-          print('calendar events by domain: %s' % dict(ec))
+          print('  (a non-zero count means the address still appears in that store after deletion)')
           PY
-          echo "===== attachment / drive blob counts ====="
-          ls "$D/attachments" 2>/dev/null | wc -l
-          ls "$D/drive/blobs" 2>/dev/null | wc -l
-          du -sh "$D/mailboxes" "$D/attachments" "$D/drive" 2>/dev/null
-          echo "===== webmail health ====="
-          curl -s -o /dev/null -w 'webmail -> HTTP %{http_code}\n' --max-time 20 http://127.0.0.1:3000/login
-          docker compose -f /opt/email-platform/deploy/compose/docker-compose.yml ps --format 'table {{.Name}}\t{{.Status}}' 2>/dev/null | head -10
-          df -h /
           exit 0
