@@ -555,7 +555,11 @@ def import_mail(
         sender = mapper.first_address(msg.get("From"))
         recipients = mapper.address_list(msg.get("To"))
         cc = mapper.address_list(msg.get("Cc"))
-        message_id = (msg.get("Message-ID") or "").strip() or "imported-{}@oxium.org".format(uuid.uuid4())
+        # Synthetic id for mail that carries no Message-ID header. Uses the OWNER's domain, not a
+        # hardcoded one — the revert tool keys off this prefix to recognise import-created mail.
+        message_id = (msg.get("Message-ID") or "").strip() or "imported-{}@{}".format(
+            uuid.uuid4(), owner.split("@")[-1]
+        )
         if message_id in already_filed:
             stats.already_filed += 1
             continue

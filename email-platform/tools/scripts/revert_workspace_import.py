@@ -52,6 +52,9 @@ def parse_stamp(backup_dir: str) -> datetime:
 
 MSGID_RE = re.compile(rb"^Message-ID:\s*(<[^>]+>)", re.IGNORECASE | re.MULTILINE)
 
+# What import_workspace_export.py mints when a message carries no Message-ID header.
+SYNTHETIC_ID = re.compile(r"^imported-[0-9a-fA-F-]{36}@", re.IGNORECASE)
+
 
 def export_message_ids(export_root: str, source_email: str, log) -> set[str]:
     """Every Message-ID in one account's export. Header scan only — no MIME parsing needed."""
@@ -175,7 +178,16 @@ def main() -> int:
         exported = export_message_ids(args.export_root, source, log)
         keep, drop = [], []
         for m in doc.get("messages", []):
-            imported = m.get("messageIdHeader") in exported and m.get("id") not in pre_ids
+            if m.get("id") in pre_ids:
+                keep.append(m)  # was there before the import — never ours to remove
+                continue
+            mid = m.get("messageIdHeader") or ""
+            # Mail with no Message-ID header gets a synthetic `imported-<uuid>@...` id at import
+            # time, so it can never match the export's set. Matching only on the export would strand
+            # exactly those messages in the live mailbox — 190 of them on this data. They are
+            # unambiguously import-created: nothing else mints that prefix, and anything predating
+            # the import was already excluded above.
+            imported = mid in exported or SYNTHETIC_ID.match(mid)
             (drop if imported else keep).append(m)
         log("     export ids=%d, mailbox=%d, pre-import=%d -> removing %d, keeping %d (reported import: %d)"
             % (len(exported), len(doc.get("messages", [])), len(pre_ids), len(drop), len(keep), e.get("messages", 0)))
