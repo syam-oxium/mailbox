@@ -45,10 +45,9 @@ jobs:
           host, rcpt = sys.argv[1], sys.argv[2]
           try:
               # Deliberately generous: a greeting delay is normal anti-spam behaviour.
-              s = smtplib.SMTP(timeout=45)
+              # Construct with the host so smtplib knows it for the TLS SNI/server_hostname.
+              s = smtplib.SMTP(host, 25, timeout=45)
               s.set_debuglevel(1)
-              code, banner = s.connect(host, 25)
-              print('BANNER: %s %s' % (code, banner.decode() if isinstance(banner, bytes) else banner))
               code, msg = s.ehlo('probe.githubactions.test')
               print('EHLO -> %s' % code)
               print('ESMTP features: %s' % sorted(s.esmtp_features.keys()))
