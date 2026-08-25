@@ -1,76 +1,91 @@
 name: vps-inspect
 
-# Read-only confirmation that the three oxium.org accounts are gone and the reassigned Drive
-# items landed on syamraju@oxiumev.com.
+# Read-only diagnosis of inbound delivery for a recipient. Dispatch-only.
 
 on:
   workflow_dispatch:
     inputs:
-      unused:
-        description: "ignored"
+      recipient:
+        description: "recipient to trace"
+        required: true
+        default: "developer@oxiumev.com"
+      sender_pattern:
+        description: "grep pattern for the sender"
         required: false
-        default: ""
+        default: "apple"
 
 jobs:
   inspect:
     runs-on: [self-hosted, hostinger]
     timeout-minutes: 30
     steps:
-      - name: Confirm deletion and reassignment
+      - name: Trace inbound delivery
         run: |
           set +e
+          R='${{ inputs.recipient }}'
+          P='${{ inputs.sender_pattern }}'
           D=$(docker volume inspect email-platform_appdata --format '{{.Mountpoint}}')
-          DATA="$D" python3 <<'PY'
-          import json, os, re, collections
-          d = os.environ['DATA']
-          def load(p, dflt):
-              try: return json.load(open(os.path.join(d, p)))
-              except Exception: return dflt
-          gone = {'syamraju@oxium.org', 'goutham@oxium.org', 'sooraj@oxium.org'}
-          users = load('users.json', [])
-          emails = {u['email'].lower() for u in users}
-          print('users: %d' % len(users))
-          by = collections.defaultdict(list)
-          for u in users: by[u['email'].split('@')[-1].lower()].append(u['email'])
-          for dom in sorted(by): print('  %-18s %d' % (dom, len(by[dom])))
-          print()
-          print('remaining oxium.org accounts:')
-          for e in sorted(by.get('oxium.org', [])): print('   ', e)
-          print()
-          for g in sorted(gone):
-              print('%-24s user=%-5s credential=%-5s mailbox=%-5s bodies=%s' % (
-                  g, g in emails,
-                  g in {k.lower() for k in load('credentials.json', {})},
-                  os.path.exists(os.path.join(d, 'mailboxes', re.sub(r'[^a-z0-9._+\-]', '_', g) + '.json')),
-                  os.path.exists(os.path.join(d, 'mailboxes', re.sub(r'[^a-z0-9._+\-]', '_', g) + '.bodies.json'))))
-          print()
-          nodes = load(os.path.join('drive', 'drive-nodes.json'), [])
-          orphan = [n for n in nodes if (n.get('ownerEmail') or '').lower() in gone]
-          print('drive nodes still owned by a deleted account: %d' % len(orphan))
-          mine = [n for n in nodes if (n.get('ownerEmail') or '').lower() == 'syamraju@oxiumev.com'
-                  and n.get('parentId') is None]
-          print('reassigned items now at syamraju@oxiumev.com root:')
-          for n in mine:
-              if 'Operational_Plan' in (n.get('name') or '') or 'test FOlder' in (n.get('name') or ''):
-                  blob = os.path.join(d, 'drive', 'blobs', (n.get('blobId') or '') + '.bin')
-                  print('   %-6s %-42s org=%s bytes=%d blobOnDisk=%s' % (
-                      n['kind'], n['name'], n.get('orgId'), n.get('sizeBytes', 0),
-                      os.path.exists(blob) if n.get('blobId') else 'n/a'))
-          ext = load(os.path.join('external-mail', 'external-mail-accounts.json'), [])
-          print()
-          print('external mail connections remaining: %d' % len(ext))
-          ev = load(os.path.join('calendar', 'calendar-events.json'), [])
-          cal_gone = [e for e in ev if (e.get('calendarId') or '').replace('cal:', '').lower() in gone]
-          print('calendar events on deleted calendars: %d' % len(cal_gone))
-          print('total calendar events: %d' % len(ev))
-          tot = 0
-          mb = os.path.join(d, 'mailboxes')
-          for n in sorted(os.listdir(mb)):
-              if n.endswith('.bodies.json') or not n.endswith('.json'): continue
-              tot += len(json.load(open(os.path.join(mb, n))).get('messages', []))
-          print('messages across all remaining mailboxes: %d' % tot)
+
+          echo "===== is the recipient provisioned and ACTIVE? ====="
+          DATA="$D" R="$R" python3 <<'PY'
+          import json, os, re
+          d, r = os.environ['DATA'], os.environ['R'].lower()
+          u = [x for x in json.load(open(os.path.join(d,'users.json'))) if x['email'].lower()==r]
+          print('  user record:', u[0] if u else 'NOT FOUND')
+          creds = {k.lower() for k in json.load(open(os.path.join(d,'credentials.json')))}
+          print('  has credential:', r in creds)
+          doms = {x['domain'].lower(): x for x in json.load(open(os.path.join(d,'domains.json')))}
+          dom = doms.get(r.split('@')[-1])
+          print('  domain:', (dom or {}).get('domain'), (dom or {}).get('status'), 'orgId=%s' % (dom or {}).get('orgId'))
+          p = os.path.join(d,'mailboxes', re.sub(r'[^a-z0-9._+\-]','_',r)+'.json')
+          if os.path.exists(p):
+              doc = json.load(open(p))
+              msgs = doc.get('messages', [])
+              print('  mailbox: %d message(s)' % len(msgs))
+              for m in sorted(msgs, key=lambda x: x.get('receivedAt',''))[-6:]:
+                  print('    %s  %-9s %-30s %s' % ((m.get('receivedAt') or '')[:16], m.get('folder'),
+                        (m.get('from') or '')[:30], (m.get('subject') or '')[:44]))
+          else:
+              print('  mailbox file: MISSING')
           PY
-          echo "===== webmail ====="
-          curl -s -o /dev/null -w 'webmail -> HTTP %{http_code}\n' --max-time 20 http://127.0.0.1:3000/login
-          df -h /
+
+          echo
+          echo "===== inbound daemon: recent activity ====="
+          docker logs --since 72h email-platform-inbound-1 2>&1 | tail -40
+
+          echo
+          echo "===== inbound daemon: lines mentioning the recipient ====="
+          docker logs --since 168h email-platform-inbound-1 2>&1 | grep -i "$R" | tail -25
+          echo "  (nothing above = the daemon never saw a message for this address)"
+
+          echo
+          echo "===== inbound daemon: lines mentioning the sender pattern ====="
+          docker logs --since 168h email-platform-inbound-1 2>&1 | grep -i "$P" | tail -25
+
+          echo
+          echo "===== webmail: dropped-recipient warnings ====="
+          docker logs --since 168h email-platform-webmail-1 2>&1 | grep -i "dropped\|no active mailbox" | tail -20
+
+          echo
+          echo "===== quarantine store ====="
+          DATA="$D" R="$R" P="$P" python3 <<'PY'
+          import json, os
+          d = os.environ['DATA']
+          p = os.path.join(d, 'quarantine', 'quarantine.json')
+          if not os.path.exists(p):
+              print('  no quarantine.json'); raise SystemExit
+          rows = json.load(open(p))
+          print('  %d quarantined entr(ies) total' % len(rows))
+          for e in rows[-15:]:
+              print('    %s from=%s to=%s subj=%r reason=%r state=%s' % (
+                  (e.get('quarantinedAt') or e.get('createdAt') or '')[:16], e.get('from'),
+                  e.get('to'), (e.get('subject') or '')[:40], (e.get('reason') or '')[:60], e.get('state')))
+          PY
+
+          echo
+          echo "===== port 25 listener + recent connections ====="
+          docker ps --filter name=inbound --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
+          ss -ltnp 2>/dev/null | grep ':25 '
+          echo "===== firewall rules touching 25 ====="
+          (iptables -L INPUT -n --line-numbers 2>/dev/null | head -25) || echo "  (iptables unavailable)"
           exit 0
