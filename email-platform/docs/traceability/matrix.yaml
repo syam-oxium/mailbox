@@ -2270,6 +2270,7 @@ requirements:
     evidence:
       - apps/webmail/public/manifest.webmanifest
       - apps/webmail/public/sw.js
+      - apps/webmail/public/offline.html
       - apps/webmail/components/pwa-register.tsx
       - apps/webmail/test/pwa.test.ts
     note: "Resolved: implemented and verified with the listed evidence (real code +
