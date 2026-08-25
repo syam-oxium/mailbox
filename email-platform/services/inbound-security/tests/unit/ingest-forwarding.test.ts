@@ -80,6 +80,7 @@ describe('smtp-ingest / quarantine forwarding (retention hand-off)', () => {
         sandboxEnabled: true,
         maliciousHashes: [],
         dangerousExtensions: [],
+        dmarcAllowlist: [],
         contentRules: [{ id: 'r1', phrase: 'forbidden phrase', disposition: 'reject' }],
       },
     });

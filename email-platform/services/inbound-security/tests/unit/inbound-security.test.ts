@@ -199,3 +199,67 @@ describe('DMARC failure honours the sender domain’s published policy', () => {
     expect(result.disposition).toBe('quarantine');
   });
 });
+
+describe('DMARC misalignment allowlist', () => {
+  const esri = {
+    id: 'm1',
+    from: 'GISTraining@esri.com',
+    to: ['syamraju@oxiumev.com'],
+    subject: 'Do You Want to Be a Catalyst for Transformation?',
+    body: 'training',
+    attachments: [],
+    headers: {},
+  };
+  const cfg = { ...DEFAULT_PIPELINE_CONFIG, dmarcAllowlist: ['esri.com'] };
+
+  it('delivers an allowlisted sender that is merely MISALIGNED, with a banner', () => {
+    // Esri sends via Marketo: SPF passes for the relay, but it is not aligned with esri.com, whose
+    // own policy is p=reject — so every message it sends fails DMARC.
+    const r = runPipeline(
+      {
+        ...esri,
+        auth: { spf: 'pass', dkim: 'none', dmarc: 'fail', arc: 'none', dmarcDisposition: 'reject' },
+      },
+      cfg,
+    );
+    expect(r.disposition).toBe('banner');
+  });
+
+  it('does NOT let the allowlist become a spoofing hole', () => {
+    // Same From domain, but nothing authenticated it — this is what a forger sends. The allowlist
+    // must grant such a message exactly nothing.
+    const r = runPipeline(
+      {
+        ...esri,
+        from: 'GISTraining@esri.com',
+        auth: { spf: 'fail', dkim: 'fail', dmarc: 'fail', arc: 'none', dmarcDisposition: 'reject' },
+      },
+      cfg,
+    );
+    expect(r.disposition).toBe('quarantine');
+  });
+
+  it('does not leak the allowance to a lookalike domain', () => {
+    const r = runPipeline(
+      {
+        ...esri,
+        from: 'GISTraining@esri.com.attacker.test',
+        auth: { spf: 'pass', dkim: 'none', dmarc: 'fail', arc: 'none', dmarcDisposition: 'reject' },
+      },
+      cfg,
+    );
+    expect(r.disposition).toBe('quarantine');
+  });
+
+  it('still quarantines an unlisted sender that passed SPF but is misaligned', () => {
+    const r = runPipeline(
+      {
+        ...esri,
+        from: 'someone@notlisted.test',
+        auth: { spf: 'pass', dkim: 'none', dmarc: 'fail', arc: 'none', dmarcDisposition: 'reject' },
+      },
+      cfg,
+    );
+    expect(r.disposition).toBe('quarantine');
+  });
+});

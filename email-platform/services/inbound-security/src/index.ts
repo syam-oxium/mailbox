@@ -56,6 +56,19 @@ import {
   CapturingAudit,
 } from './adapters/outbound/in-memory';
 
+/**
+ * Read the DMARC misalignment allowlist from env: `INBOUND_DMARC_ALLOWLIST=esri.com,example.net`.
+ * Operators need to add a misconfigured-but-legitimate bulk sender without a code change, and an
+ * env var keeps the list next to the rest of the deployment config. Entries are lower-cased and
+ * blanks dropped; an unset variable yields an empty list (no allowance at all).
+ */
+export function dmarcAllowlistFromEnv(env: Record<string, string | undefined>): string[] {
+  return (env.INBOUND_DMARC_ALLOWLIST ?? '')
+    .split(',')
+    .map((d) => d.trim().toLowerCase())
+    .filter(Boolean);
+}
+
 export function createInboundSecurity(overrides: Partial<InboundDeps> = {}): {
   service: InboundSecurityService;
   store: InMemoryInboundStore;
@@ -71,7 +84,10 @@ export function createInboundSecurity(overrides: Partial<InboundDeps> = {}): {
     audit,
     clock: overrides.clock ?? new SystemClock(),
     ids: overrides.ids ?? new SequentialIds(),
-    config: overrides.config ?? DEFAULT_PIPELINE_CONFIG,
+    config: overrides.config ?? {
+      ...DEFAULT_PIPELINE_CONFIG,
+      dmarcAllowlist: dmarcAllowlistFromEnv(process.env),
+    },
     roster: overrides.roster ?? { reviewers: [] },
     ...(overrides.rosterProvider ? { rosterProvider: overrides.rosterProvider } : {}),
     retainInbound: overrides.retainInbound ?? true,

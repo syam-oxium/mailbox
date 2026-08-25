@@ -49,6 +49,20 @@ export interface PipelineConfig {
   dangerousExtensions: string[];
   /** SYS-INB-007: business-specific content-compliance rules. */
   contentRules: ContentComplianceRule[];
+  /**
+   * From-domains whose DMARC MISALIGNMENT is tolerated (e.g. `esri.com`, which sends via Marketo
+   * on a relay that is not aligned with its own `p=reject` policy, so every message it sends fails).
+   *
+   * Deliberately NOT a bypass. An entry only softens the outcome when the message is still
+   * authenticated some other way — SPF or DKIM must have passed. Matching on the From domain alone
+   * would be worse than useless: the From header is trivially forged, so a blanket allowlist would
+   * hand an attacker a guaranteed path to the inbox using precisely the domains an operator most
+   * wants to trust. Requiring a real pass means a forger must also control an authorised sender.
+   *
+   * Allowlisted mail is delivered with a BANNER, never silently — the recipient still sees that it
+   * failed alignment.
+   */
+  dmarcAllowlist: string[];
 }
 
 export const DEFAULT_PIPELINE_CONFIG: PipelineConfig = {
@@ -57,6 +71,7 @@ export const DEFAULT_PIPELINE_CONFIG: PipelineConfig = {
   maliciousHashes: [],
   dangerousExtensions: ['exe', 'scr', 'js', 'vbs', 'bat', 'cmd', 'jar'],
   contentRules: [],
+  dmarcAllowlist: [],
 };
 
 export interface StageOutcome {
@@ -78,10 +93,32 @@ function ext(filename: string): string {
   return i === -1 ? '' : filename.slice(i + 1).toLowerCase();
 }
 
+/** The From header's domain, lower-cased. Used only for allowlist matching, never for trust. */
+function fromDomain(address: string): string {
+  const at = address.lastIndexOf('@');
+  if (at === -1) return '';
+  return address
+    .slice(at + 1)
+    .replace(/>$/, '')
+    .trim()
+    .toLowerCase();
+}
+
 /** SYS-INB-001: authentication / anti-spoofing stage. */
-function authStage(msg: InboundMessage): StageOutcome {
+function authStage(msg: InboundMessage, cfg: PipelineConfig): StageOutcome {
   const { dmarc, spf, dkim } = msg.auth;
   if (dmarc === 'fail') {
+    // An allowlisted sender that still passed SPF or DKIM is misaligned, not unauthenticated:
+    // deliver it, but banner it so the failure stays visible. Without a pass we fall through and
+    // treat it exactly like any other DMARC failure — the allowlist grants nothing on its own.
+    const allowed = cfg.dmarcAllowlist.some((d) => d.toLowerCase() === fromDomain(msg.from));
+    if (allowed && (spf === 'pass' || dkim === 'pass')) {
+      return {
+        stage: 'authentication',
+        disposition: 'banner',
+        reason: 'dmarc-misaligned-allowlisted-sender',
+      };
+    }
     // Honour the sender domain's published policy rather than always quarantining. `p=none` means
     // "report, take no action"; treating it as quarantine withholds mail the owner never asked us
     // to withhold. Unknown policy stays conservative (quarantine).
@@ -152,7 +189,7 @@ function contentStage(msg: InboundMessage, cfg: PipelineConfig): StageOutcome {
 
 export function runPipeline(msg: InboundMessage, cfg: PipelineConfig): PipelineResult {
   const stages = [
-    authStage(msg),
+    authStage(msg, cfg),
     spamStage(msg, cfg),
     sandboxStage(msg, cfg),
     contentStage(msg, cfg),

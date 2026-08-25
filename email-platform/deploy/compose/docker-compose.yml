@@ -193,6 +193,15 @@ services:
       INBOUND_PORT: '25'
       INBOUND_SECRET: ${INBOUND_SECRET:?set INBOUND_SECRET in .env}
       WEBMAIL_INBOUND_URL: http://webmail:3000/api/inbound
+      # From-domains whose DMARC MISALIGNMENT is tolerated, comma-separated (e.g. "esri.com").
+      # Legitimate bulk senders relaying through Marketo/SparkPost often fail their own published
+      # policy because the relay is not aligned with the From domain. NOT a bypass: an entry only
+      # applies when SPF or DKIM still passed, and the mail is delivered with a banner, never
+      # silently. Unset means no allowance at all.
+      #
+      # It belongs HERE and not in the shared app-env anchor: this daemon does not inherit that
+      # anchor, and it is the only process that runs the inbound pipeline.
+      INBOUND_DMARC_ALLOWLIST: ${INBOUND_DMARC_ALLOWLIST:-}
     ports:
       - '25:25'
     depends_on:
