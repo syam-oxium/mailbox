@@ -76,3 +76,43 @@ jobs:
           except Exception as e:
               print('RESULT: FAILED — %s: %s' % (type(e).__name__, e))
           PY
+
+      - name: Send a diagnostic message (only when send=true)
+        if: ${{ inputs.send == 'true' }}
+        run: |
+          set +e
+          python3 - '${{ inputs.host }}' '${{ inputs.recipient }}' <<'PY'
+          import smtplib, ssl, sys, email.utils
+          host, rcpt = sys.argv[1], sys.argv[2]
+          # Sender domain deliberately has NO SPF record, so the pipeline sees spf='none' and the
+          # authentication stage returns 'banner' — a DELIVERABLE disposition. If this message does
+          # not arrive, mail is being withheld for a reason other than SPF failure.
+          sender = 'diagnostic@probe.githubactions.test'
+          msg_id = email.utils.make_msgid(domain='probe.githubactions.test')
+          body = (
+              'From: Threadmail delivery probe <%s>\r\n'
+              'To: <%s>\r\n'
+              'Subject: [diagnostic] inbound delivery test\r\n'
+              'Message-ID: %s\r\n'
+              'Date: %s\r\n'
+              'Content-Type: text/plain; charset=utf-8\r\n'
+              '\r\n'
+              'Automated probe checking whether inbound mail reaches this mailbox.\r\n'
+              'Safe to delete.\r\n'
+          ) % (sender, rcpt, msg_id, email.utils.formatdate())
+          try:
+              s = smtplib.SMTP(host, 25, timeout=45)
+              s.set_debuglevel(1)
+              s.ehlo('probe.githubactions.test')
+              if s.has_extn('starttls'):
+                  ctx = ssl.create_default_context()
+                  ctx.check_hostname = False
+                  ctx.verify_mode = ssl.CERT_NONE
+                  s.starttls(context=ctx)
+                  s.ehlo('probe.githubactions.test')
+              s.sendmail(sender, [rcpt], body)
+              print('SENT ok, Message-ID %s' % msg_id)
+              s.quit()
+          except Exception as e:
+              print('SEND FAILED — %s: %s' % (type(e).__name__, e))
+          PY
