@@ -17,6 +17,10 @@ on:
         description: "RCPT TO address"
         required: true
         default: "developer@oxiumev.com"
+      send:
+        description: "also send a DATA body (delivers a real diagnostic message)"
+        required: false
+        default: "false"
 
 jobs:
   probe:
