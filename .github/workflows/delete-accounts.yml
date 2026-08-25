@@ -1,0 +1,81 @@
+name: delete-accounts
+
+# Permanently deletes platform accounts via tools/scripts/delete_accounts.py on the Hostinger VPS.
+# Dispatch-only, dry-run by default. Everything removed is copied to <data>/deleted-accounts-<stamp>/
+# first, but this still destroys mail that no other account holds — read the dry run before applying.
+#
+# webmail is stopped for an apply: it is the sole writer of mailbox files and caches them in memory,
+# so an in-flight write could resurrect a document this has just removed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry-run or apply"
+        required: true
+        default: "dry-run"
+      emails:
+        description: "comma-separated accounts to delete"
+        required: true
+        default: "syamraju@oxium.org,goutham@oxium.org,Sooraj@oxium.org"
+      reassign_drive_to:
+        description: "move their Drive nodes here instead of deleting (blank = delete)"
+        required: false
+        default: "syamraju@oxiumev.com"
+      reassign_org_id:
+        description: "org id to stamp on reassigned Drive nodes"
+        required: false
+        default: "6accbe8c-f88b-42c1-8f4d-674d37073e1d"
+      purge_external_mail:
+        description: "drop their external-mailbox connections (stored credentials)"
+        required: false
+        default: "true"
+
+jobs:
+  delete:
+    runs-on: [self-hosted, hostinger]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve the data volume
+        id: vol
+        run: |
+          set -euo pipefail
+          MP=$(docker volume inspect email-platform_appdata --format '{{.Mountpoint}}')
+          test -f "$MP/users.json" || { echo "users.json not at $MP — aborting" >&2; exit 1; }
+          echo "data_dir=$MP" >> "$GITHUB_OUTPUT"
+
+      - name: Guard — the Drive reassignment target must exist
+        if: ${{ inputs.reassign_drive_to != '' }}
+        run: |
+          set -euo pipefail
+          DATA='${{ steps.vol.outputs.data_dir }}' TO='${{ inputs.reassign_drive_to }}' python3 <<'PY'
+          import json, os, sys
+          users = {u['email'].lower() for u in json.load(open(os.path.join(os.environ['DATA'], 'users.json')))}
+          to = os.environ['TO'].lower()
+          if to not in users:
+              sys.exit('reassign target %s does not exist — refusing' % to)
+          print('ok: Drive will be reassigned to %s' % to)
+          PY
+
+      - name: Stop webmail (sole writer of the mailbox files being removed)
+        if: ${{ inputs.mode == 'apply' }}
+        run: docker compose -f /opt/email-platform/deploy/compose/docker-compose.yml stop webmail
+
+      - name: Delete
+        run: |
+          python3 email-platform/tools/scripts/delete_accounts.py \
+            --data-dir '${{ steps.vol.outputs.data_dir }}' \
+            --emails '${{ inputs.emails }}' \
+            ${{ inputs.reassign_drive_to != '' && format('--reassign-drive-to ''{0}'' --reassign-org-id ''{1}''', inputs.reassign_drive_to, inputs.reassign_org_id) || '' }} \
+            ${{ inputs.purge_external_mail == 'true' && '--purge-external-mail' || '' }} \
+            ${{ inputs.mode == 'apply' && '--apply' || '' }}
+
+      - name: Bring webmail back up (always)
+        if: ${{ always() && inputs.mode == 'apply' }}
+        run: |
+          cd /opt/email-platform/deploy/compose
+          docker compose up -d webmail admin
+          docker compose ps
+          df -h /
