@@ -1,61 +1,63 @@
 name: vps-inspect
 
-# Read-only. Did the diagnostic probe message land, and what did the pipeline decide about it?
+# Read-only. Why is legitimate mail (Gmail, Apple) being quarantined? Shows the quarantine rows and
+# tests whether the daemon container can actually resolve the DNS records SPF/DKIM/DMARC depend on.
 
 on:
   workflow_dispatch:
     inputs:
-      msgid:
-        description: "Message-ID substring to trace"
+      unused:
+        description: "ignored"
         required: false
-        default: "probe.githubactions.test"
+        default: ""
 
 jobs:
   inspect:
     runs-on: [self-hosted, hostinger]
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
-      - name: Trace the probe message
+      - name: Quarantine contents + DNS from inside the daemon
         run: |
           set +e
           D=$(docker volume inspect email-platform_appdata --format '{{.Mountpoint}}')
-          M='${{ inputs.msgid }}'
-
-          echo "===== developer@oxiumev.com — newest messages ====="
+          echo "===== quarantine rows (newest last) ====="
           DATA="$D" python3 <<'PY'
           import json, os
           d = os.environ['DATA']
-          doc = json.load(open(os.path.join(d, 'mailboxes', 'developer_oxiumev.com.json')))
-          msgs = sorted(doc['messages'], key=lambda m: m.get('receivedAt') or '')
-          print('  total: %d' % len(msgs))
-          for m in msgs[-5:]:
-              print('    %s  %-8s %-34s %s' % ((m.get('receivedAt') or '')[:19], m.get('folder'),
-                    (m.get('from') or '')[:34], (m.get('subject') or '')[:44]))
-          hit = [m for m in msgs if 'probe.githubactions.test' in (m.get('messageIdHeader') or '')
-                 or 'diagnostic' in (m.get('subject') or '').lower()]
-          print('  PROBE MESSAGE IN MAILBOX: %s' % bool(hit))
-          for m in hit:
-              print('    -> %s | %s | folder=%s' % (m.get('receivedAt'), m.get('subject'), m.get('folder')))
-          PY
-
-          echo
-          echo "===== inbound daemon log (this container has not been recreated since the send) ====="
-          docker logs email-platform-inbound-1 2>&1 | tail -40
-
-          echo
-          echo "===== webmail log: inbound route + drops ====="
-          docker logs email-platform-webmail-1 2>&1 | grep -iE "inbound|dropped|no active mailbox|$M" | tail -25
-
-          echo
-          echo "===== quarantine: any new entry? ====="
-          DATA="$D" python3 <<'PY'
-          import json, os
-          d = os.environ['DATA']
-          p = os.path.join(d, 'quarantine', 'quarantine.json')
-          rows = json.load(open(p)) if os.path.exists(p) else []
+          rows = json.load(open(os.path.join(d, 'quarantine', 'quarantine.json')))
           print('  %d entr(ies)' % len(rows))
-          for e in rows[-4:]:
-              print('    %s from=%s subj=%r reason=%r' % ((e.get('quarantinedAt') or '')[:19],
-                    e.get('from'), (e.get('subject') or '')[:40], (e.get('reason') or '')[:50]))
+          for e in rows[-6:]:
+              print('    %s' % ((e.get('quarantinedAt') or '')[:19]))
+              print('      from=%s to=%s' % (e.get('from'), e.get('to')))
+              print('      subj=%r' % (e.get('subject') or '')[:60])
+              print('      reason=%r state=%s' % ((e.get('reason') or '')[:80], e.get('state')))
           PY
+
+          echo
+          echo "===== inbound daemon log ====="
+          docker logs email-platform-inbound-1 2>&1 | tail -20
+
+          echo
+          echo "===== can the DAEMON container resolve the records auth depends on? ====="
+          for q in "TXT gmail.com" "TXT _dmarc.gmail.com" "TXT _dmarc.google.com" "TXT 20230601._domainkey.gmail.com"; do
+            echo "--- $q"
+            docker exec email-platform-inbound-1 node -e "
+              const dns = require('node:dns').promises;
+              const [type, name] = process.argv.slice(1);
+              dns.resolveTxt(name).then(r => console.log('  OK:', JSON.stringify(r).slice(0,180)))
+                 .catch(e => console.log('  FAIL:', e.code || e.message));
+            " ${q} 2>&1 | tail -2
+          done
+
+          echo
+          echo "===== daemon container resolver config ====="
+          docker exec email-platform-inbound-1 cat /etc/resolv.conf 2>&1 | head -5
+
+          echo
+          echo "===== does the daemon see outbound DNS at all? ====="
+          docker exec email-platform-inbound-1 node -e "
+            const dns = require('node:dns').promises;
+            dns.resolveMx('gmail.com').then(r => console.log('  MX gmail.com OK:', r.length, 'records'))
+               .catch(e => console.log('  MX lookup FAIL:', e.code || e.message));
+          " 2>&1 | tail -2
           exit 0
