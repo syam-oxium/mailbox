@@ -50,3 +50,7 @@ test-results/
 # ── Large reference material (design screenshots — not source; use Git LFS if you must version) ──
 Notion Mail web Mar 2026/
 grovia-ui.zip
+
+# Python bytecode from the migration tooling in tools/scripts
+__pycache__/
+*.pyc
