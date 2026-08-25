@@ -72,6 +72,20 @@ const server = createSmtpIngestServer(
   {
     banner: 'threadmail inbound',
     onError: (err) => console.error('[inbound] ingest error:', err),
+    // Connection-level trace. Without it, a sender that connects and abandons the session (TLS it
+    // dislikes, a timeout, its own policy) is indistinguishable from one that never tried — both
+    // produce silence. That ambiguity is unresolvable after the fact, so log every connection.
+    onConnection: (c) =>
+      console.log(
+        `[inbound] connect from=${clean(c.remoteAddress)} helo=${clean(c.clientHostname)} session=${c.id}`,
+      ),
+    onConnectionClosed: (c) =>
+      c.receivedData
+        ? console.log(`[inbound] disconnect session=${c.id} from=${clean(c.remoteAddress)}`)
+        : console.warn(
+            `[inbound] disconnect WITHOUT DATA session=${c.id} from=${clean(c.remoteAddress)} ` +
+              `helo=${clean(c.clientHostname)} — sender gave up before sending a message`,
+          ),
     // One greppable line per ingested message — without this, accepted mail that the pipeline
     // withholds (spam/quarantine) or webmail drops leaves no operational trace at all.
     onProcessed: (r) =>

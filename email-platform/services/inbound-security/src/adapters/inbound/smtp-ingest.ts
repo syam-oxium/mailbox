@@ -259,6 +259,13 @@ export async function ingestRaw(
   };
 }
 
+/** Identifying details of one SMTP connection, for the connection-level trace. */
+export interface SessionInfo {
+  id: string;
+  remoteAddress: string;
+  clientHostname: string;
+}
+
 export interface SmtpIngestServer {
   listen(port: number, host?: string): Promise<void>;
   close(): Promise<void>;
@@ -279,12 +286,45 @@ export function createSmtpIngestServer(
     banner?: string;
     onError?: (err: unknown) => void;
     onProcessed?: (result: IngestResult) => void;
+    /**
+     * Connection-level trace. `onProcessed` only fires for messages that reach DATA, so a sender
+     * that connects and then gives up — over TLS, a timeout, or its own policy — leaves NO trace
+     * at all. That is indistinguishable from "the sender never tried", which is precisely the
+     * ambiguity that makes "we never received it" reports unanswerable. These hooks close it.
+     */
+    onConnection?: (info: SessionInfo) => void;
+    /** Fired when a connection ends. `receivedData` is false when it never reached DATA. */
+    onConnectionClosed?: (info: SessionInfo & { receivedData: boolean }) => void;
   } = {},
 ): SmtpIngestServer {
+  // Sessions that got as far as DATA. Anything not in here closed without delivering, which is the
+  // signal worth alerting on.
+  const withData = new Set<string>();
+
+  const info = (session: {
+    id?: string;
+    remoteAddress?: string;
+    clientHostname?: string;
+  }): SessionInfo => ({
+    id: session.id ?? '(no id)',
+    remoteAddress: session.remoteAddress ?? '(unknown)',
+    clientHostname: session.clientHostname ?? '(none)',
+  });
+
   const server = new SMTPServer({
     authOptional: true,
     banner: opts.banner ?? 'email-platform inbound',
+    onConnect(session, callback) {
+      opts.onConnection?.(info(session));
+      callback();
+    },
+    onClose(session) {
+      const id = session.id ?? '(no id)';
+      opts.onConnectionClosed?.({ ...info(session), receivedData: withData.has(id) });
+      withData.delete(id);
+    },
     onData(stream, session, callback) {
+      if (session.id) withData.add(session.id);
       const chunks: Buffer[] = [];
       stream.on('data', (chunk: Buffer) => chunks.push(chunk));
       stream.on('end', () => {

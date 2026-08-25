@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createConnection, type Socket } from 'node:net';
 import {
   createSmtpIngestServer,
@@ -117,5 +117,42 @@ describe('createSmtpIngestServer (full SMTP session)', () => {
       messageId: 'm1@partner.com',
     });
     expect(processed[0]?.recipients.map((a) => a.toLowerCase())).toEqual(['bcc-target@acme.com']);
+  });
+});
+
+describe('createSmtpIngestServer (connection-level trace)', () => {
+  it('reports a connection that gives up before DATA — the case onProcessed cannot see', async () => {
+    const { deps } = fakeDeps();
+    const processed: IngestResult[] = [];
+    const connections: string[] = [];
+    const closed: { id: string; receivedData: boolean }[] = [];
+    const srv = createSmtpIngestServer(deps, {
+      onProcessed: (r) => processed.push(r),
+      onConnection: (c) => connections.push(c.remoteAddress),
+      onConnectionClosed: (c) => closed.push({ id: c.id, receivedData: c.receivedData }),
+    });
+    await srv.listen(0, '127.0.0.1');
+    const address = srv.server.server.address();
+    if (address === null || typeof address === 'string') throw new Error('no bound port');
+
+    const socket = createConnection(address.port, '127.0.0.1');
+    try {
+      const client = smtpClient(socket);
+      expect(await client.nextReply()).toMatch(/^220/);
+      expect(await client.send('EHLO gives-up.example')).toMatch(/^250/);
+      expect(await client.send('MAIL FROM:<someone@partner.com>')).toMatch(/^250/);
+      // Walk away without DATA, exactly as a sender that dislikes something would.
+      expect(await client.send('QUIT')).toMatch(/^221/);
+    } finally {
+      socket.destroy();
+    }
+    // onClose fires asynchronously once the socket tears down.
+    await vi.waitFor(() => expect(closed).toHaveLength(1));
+    await srv.close();
+
+    expect(connections).toHaveLength(1);
+    // The whole point: nothing was ingested, yet the abandoned connection is still visible.
+    expect(processed).toHaveLength(0);
+    expect(closed[0]?.receivedData).toBe(false);
   });
 });
