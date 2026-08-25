@@ -56,6 +56,21 @@ MSGID_RE = re.compile(rb"^Message-ID:\s*(<[^>]+>)", re.IGNORECASE | re.MULTILINE
 SYNTHETIC_ID = re.compile(r"^imported-[0-9a-fA-F-]{36}@", re.IGNORECASE)
 
 
+def header_block(raw: bytes) -> bytes:
+    """Everything up to the blank line that ends the headers.
+
+    NOT a fixed-size prefix. Scanning only the first 8 KB missed the Message-ID on 190 of these
+    messages — Outlook mail carries long ARC-Seal/DKIM/Received chains that push the header past
+    that mark — which made them look absent from the export and stranded them in the live mailbox.
+    The importer never had this problem: it runs a real MIME parser with no such window.
+    """
+    for sep in (b"\r\n\r\n", b"\n\n"):
+        idx = raw.find(sep)
+        if idx != -1:
+            return raw[:idx]
+    return raw
+
+
 def export_message_ids(export_root: str, source_email: str, log) -> set[str]:
     """Every Message-ID in one account's export. Header scan only — no MIME parsing needed."""
     ids: set[str] = set()
@@ -73,8 +88,7 @@ def export_message_ids(export_root: str, source_email: str, log) -> set[str]:
                         continue
                     with zf.open(info) as fh:
                         for raw in iter_mbox_messages(fh):
-                            head = raw[:8192]
-                            m = MSGID_RE.search(head)
+                            m = MSGID_RE.search(header_block(raw))
                             if m:
                                 ids.add(m.group(1).decode("utf-8", "replace").strip())
         except Exception as exc:
