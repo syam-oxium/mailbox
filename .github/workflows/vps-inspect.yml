@@ -1,68 +1,61 @@
 name: vps-inspect
 
-# Read-only. Is inbound mail flowing at all, and what is the newest message in each mailbox?
-# Container logs are wiped whenever a deploy recreates the container, so this reads DURABLE state
-# (mailbox files, quarantine, postfix spool) rather than `docker logs`.
+# Read-only. Did the diagnostic probe message land, and what did the pipeline decide about it?
 
 on:
   workflow_dispatch:
     inputs:
-      unused:
-        description: "ignored"
+      msgid:
+        description: "Message-ID substring to trace"
         required: false
-        default: ""
+        default: "probe.githubactions.test"
 
 jobs:
   inspect:
     runs-on: [self-hosted, hostinger]
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
-      - name: Is inbound mail flowing?
+      - name: Trace the probe message
         run: |
           set +e
           D=$(docker volume inspect email-platform_appdata --format '{{.Mountpoint}}')
+          M='${{ inputs.msgid }}'
+
+          echo "===== developer@oxiumev.com — newest messages ====="
           DATA="$D" python3 <<'PY'
-          import json, os, datetime
+          import json, os
           d = os.environ['DATA']
-          mb = os.path.join(d, 'mailboxes')
-          rows = []
-          for n in sorted(os.listdir(mb)):
-              if not n.endswith('.json') or n.endswith('.bodies.json'): continue
-              try: doc = json.load(open(os.path.join(mb, n)))
-              except Exception: continue
-              msgs = doc.get('messages', [])
-              if not msgs: 
-                  rows.append((n[:-5], 0, '-', '-')); continue
-              newest = max(msgs, key=lambda m: m.get('receivedAt') or '')
-              rows.append((n[:-5], len(msgs), (newest.get('receivedAt') or '')[:16], (newest.get('from') or '')[:34]))
-          rows.sort(key=lambda r: r[2], reverse=True)
-          print('%-34s %7s  %-17s %s' % ('mailbox', 'msgs', 'newest received', 'from'))
-          for r in rows: print('%-34s %7d  %-17s %s' % r)
-          print()
-          # anything received in the last 7 days anywhere?
-          cutoff = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=7)).strftime('%Y-%m-%d')
-          recent = [r for r in rows if r[2] >= cutoff]
-          print('mailboxes with mail received since %s: %d' % (cutoff, len(recent)))
-          for r in recent: print('   %-34s %s  from %s' % (r[0], r[2], r[3]))
+          doc = json.load(open(os.path.join(d, 'mailboxes', 'developer_oxiumev.com.json')))
+          msgs = sorted(doc['messages'], key=lambda m: m.get('receivedAt') or '')
+          print('  total: %d' % len(msgs))
+          for m in msgs[-5:]:
+              print('    %s  %-8s %-34s %s' % ((m.get('receivedAt') or '')[:19], m.get('folder'),
+                    (m.get('from') or '')[:34], (m.get('subject') or '')[:44]))
+          hit = [m for m in msgs if 'probe.githubactions.test' in (m.get('messageIdHeader') or '')
+                 or 'diagnostic' in (m.get('subject') or '').lower()]
+          print('  PROBE MESSAGE IN MAILBOX: %s' % bool(hit))
+          for m in hit:
+              print('    -> %s | %s | folder=%s' % (m.get('receivedAt'), m.get('subject'), m.get('folder')))
           PY
 
           echo
-          echo "===== container uptimes (a recreate wipes its logs) ====="
-          docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.CreatedAt}}' | head -10
+          echo "===== inbound daemon log (this container has not been recreated since the send) ====="
+          docker logs email-platform-inbound-1 2>&1 | tail -40
 
           echo
-          echo "===== postfix queue (outbound + any deferred) ====="
-          docker exec email-platform-postfix-1 postqueue -p 2>/dev/null | tail -20 || echo "  (postqueue unavailable)"
+          echo "===== webmail log: inbound route + drops ====="
+          docker logs email-platform-webmail-1 2>&1 | grep -iE "inbound|dropped|no active mailbox|$M" | tail -25
 
           echo
-          echo "===== inbound daemon log since container start ====="
-          docker logs email-platform-inbound-1 2>&1 | tail -30
-
-          echo
-          echo "===== does the daemon log deliveries at all? (send a probe through the loopback) ====="
-          echo "  (not sending — read-only run)"
-
-          echo
-          echo "===== journald: any record of connections to :25 ====="
-          journalctl --since '7 days ago' 2>/dev/null | grep -iE "port 25|smtp" | tail -15 || echo "  (journald unavailable)"
+          echo "===== quarantine: any new entry? ====="
+          DATA="$D" python3 <<'PY'
+          import json, os
+          d = os.environ['DATA']
+          p = os.path.join(d, 'quarantine', 'quarantine.json')
+          rows = json.load(open(p)) if os.path.exists(p) else []
+          print('  %d entr(ies)' % len(rows))
+          for e in rows[-4:]:
+              print('    %s from=%s subj=%r reason=%r' % ((e.get('quarantinedAt') or '')[:19],
+                    e.get('from'), (e.get('subject') or '')[:40], (e.get('reason') or '')[:50]))
+          PY
           exit 0
