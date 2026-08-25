@@ -99,6 +99,8 @@ jobs:
 
       - name: Build installers
         working-directory: email-platform/apps/desktop
+        # bash on Windows too, so the guard below behaves identically on both runners.
+        shell: bash
         env:
           # Signing is skipped unless the secrets are present, so a fork or a first run still
           # produces installable (if unsigned) artifacts instead of failing.
@@ -110,7 +112,20 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-        run: pnpm run package:${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          # An unconfigured secret arrives as an EMPTY STRING, not as an absent variable — and
+          # electron-builder reads an empty CSC_LINK as "a certificate path was supplied", then dies
+          # with "<projectDir> not a file". Unsetting them is what makes an unsigned build genuinely
+          # unsigned rather than misconfigured. (macOS only: the Windows path tolerates the empty
+          # value, which is why the win job passed while the mac job failed.)
+          if [ -z "${CSC_LINK:-}" ]; then unset CSC_LINK CSC_KEY_PASSWORD; fi
+          if [ -z "${WIN_CSC_LINK:-}" ]; then unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; fi
+          # Notarization needs all three; a partial set fails late, after the whole build.
+          if [ -z "${APPLE_ID:-}" ] || [ -z "${APPLE_TEAM_ID:-}" ]; then
+            unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+          fi
+          pnpm run package:${{ matrix.platform }}
 
       - uses: actions/upload-artifact@v4
         with:
