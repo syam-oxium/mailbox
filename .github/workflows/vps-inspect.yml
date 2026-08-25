@@ -1,96 +1,76 @@
 name: vps-inspect
 
-# Read-only. What would be lost by deleting the three oxium.org accounts, and what else in the
-# platform still references them.
+# Read-only confirmation that the three oxium.org accounts are gone and the reassigned Drive
+# items landed on syamraju@oxiumev.com.
 
 on:
   workflow_dispatch:
     inputs:
-      emails:
-        description: "comma-separated accounts to examine"
-        required: true
-        default: "syamraju@oxium.org,goutham@oxium.org,Sooraj@oxium.org"
+      unused:
+        description: "ignored"
+        required: false
+        default: ""
 
 jobs:
   inspect:
     runs-on: [self-hosted, hostinger]
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
-      - name: Contents and cross-references
+      - name: Confirm deletion and reassignment
         run: |
           set +e
           D=$(docker volume inspect email-platform_appdata --format '{{.Mountpoint}}')
-          DATA="$D" EMAILS='${{ inputs.emails }}' python3 <<'PY'
+          DATA="$D" python3 <<'PY'
           import json, os, re, collections
           d = os.environ['DATA']
-          targets = [e.strip() for e in os.environ['EMAILS'].split(',') if e.strip()]
-          low = {t.lower() for t in targets}
-          def safe(e): return re.sub(r'[^a-z0-9._+\-]', '_', e.lower())
           def load(p, dflt):
               try: return json.load(open(os.path.join(d, p)))
               except Exception: return dflt
-
-          users = {u['email'].lower(): u for u in load('users.json', [])}
-          for t in targets:
-              u = users.get(t.lower())
-              print('=== %s ===' % t)
-              print('  roles=%s status=%s created=%s' % (
-                  u.get('roles') if u else '(NO USER)', u.get('status') if u else '-',
-                  (u.get('createdAt') or '')[:10] if u else '-'))
-              mb = load(os.path.join('mailboxes', safe(t) + '.json'), None)
-              if not mb:
-                  print('  no mailbox file')
-              else:
-                  msgs = mb.get('messages', [])
-                  print('  MAIL: %d message(s), %d draft(s), %d label(s)' % (
-                      len(msgs), len(mb.get('drafts', [])), len(mb.get('labels', []))))
-                  folders = collections.Counter(m.get('folder') for m in msgs)
-                  print('  folders: %s' % dict(folders))
-                  for m in sorted(msgs, key=lambda x: x.get('receivedAt', ''))[:30]:
-                      print('    %s  %-9s %-28s %s' % (
-                          (m.get('receivedAt') or '')[:10], m.get('folder'),
-                          (m.get('from') or '')[:28], (m.get('subject') or '')[:46]))
-                  atts = sum(len(m.get('attachments') or []) for m in msgs)
-                  print('  attachments: %d' % atts)
-                  sig = (mb.get('settings') or {}).get('signature')
-                  if sig: print('  HAS a signature configured (%d chars)' % len(str(sig)))
-
-              nodes = [n for n in load(os.path.join('drive', 'drive-nodes.json'), [])
-                       if (n.get('ownerEmail') or '').lower() == t.lower()]
-              print('  DRIVE: %d node(s), %.2f MB' % (len(nodes), sum(n.get('sizeBytes', 0) for n in nodes)/1048576))
-              for n in nodes[:10]: print('    %-6s %s (%d bytes)' % (n['kind'], n['name'], n.get('sizeBytes', 0)))
-
-              ev = [e for e in load(os.path.join('calendar', 'calendar-events.json'), [])
-                    if (e.get('calendarId') or '') == 'cal:' + t.lower()]
-              print('  CALENDAR: %d event(s)' % len(ev))
-              for e in ev[:5]: print('    %s  %s' % ((e.get('start') or '')[:10], (e.get('summary') or '')[:50]))
-
+          gone = {'syamraju@oxium.org', 'goutham@oxium.org', 'sooraj@oxium.org'}
+          users = load('users.json', [])
+          emails = {u['email'].lower() for u in users}
+          print('users: %d' % len(users))
+          by = collections.defaultdict(list)
+          for u in users: by[u['email'].split('@')[-1].lower()].append(u['email'])
+          for dom in sorted(by): print('  %-18s %d' % (dom, len(by[dom])))
           print()
-          print('=== cross-references elsewhere in the platform ===')
-          def scan(path, label):
-              raw = None
-              try: raw = open(os.path.join(d, path), encoding='utf-8').read()
-              except Exception: return
-              hits = {t: raw.lower().count(t.lower()) for t in targets}
-              hits = {k: v for k, v in hits.items() if v}
-              if hits: print('  %-46s %s' % (label, hits))
-          for rel, label in [
-              ('chat/chat-messages.json', 'chat messages'),
-              ('chat/chat-conversations.json', 'chat conversations (members)'),
-              ('chat/chat-user-state.json', 'chat user state'),
-              ('tasks/tasks.json', 'tasks'),
-              ('tasks/work/items.json', 'work items'),
-              ('tasks/work/comments.json', 'work comments'),
-              ('documents/documents.json', 'documents (owners/shares)'),
-              ('documents/signature-requests.json', 'signature requests'),
-              ('calendar/calendar-events.json', 'calendar (as organiser/attendee anywhere)'),
-              ('huddle/huddles.json', 'huddles'),
-              ('meetings/meetings.json', 'meetings'),
-              ('external-mail/external-mail-accounts.json', 'external mail accounts'),
-              ('drive/drive-nodes.json', 'drive nodes'),
-          ]:
-              scan(rel, label)
+          print('remaining oxium.org accounts:')
+          for e in sorted(by.get('oxium.org', [])): print('   ', e)
           print()
-          print('  (a non-zero count means the address still appears in that store after deletion)')
+          for g in sorted(gone):
+              print('%-24s user=%-5s credential=%-5s mailbox=%-5s bodies=%s' % (
+                  g, g in emails,
+                  g in {k.lower() for k in load('credentials.json', {})},
+                  os.path.exists(os.path.join(d, 'mailboxes', re.sub(r'[^a-z0-9._+\-]', '_', g) + '.json')),
+                  os.path.exists(os.path.join(d, 'mailboxes', re.sub(r'[^a-z0-9._+\-]', '_', g) + '.bodies.json'))))
+          print()
+          nodes = load(os.path.join('drive', 'drive-nodes.json'), [])
+          orphan = [n for n in nodes if (n.get('ownerEmail') or '').lower() in gone]
+          print('drive nodes still owned by a deleted account: %d' % len(orphan))
+          mine = [n for n in nodes if (n.get('ownerEmail') or '').lower() == 'syamraju@oxiumev.com'
+                  and n.get('parentId') is None]
+          print('reassigned items now at syamraju@oxiumev.com root:')
+          for n in mine:
+              if 'Operational_Plan' in (n.get('name') or '') or 'test FOlder' in (n.get('name') or ''):
+                  blob = os.path.join(d, 'drive', 'blobs', (n.get('blobId') or '') + '.bin')
+                  print('   %-6s %-42s org=%s bytes=%d blobOnDisk=%s' % (
+                      n['kind'], n['name'], n.get('orgId'), n.get('sizeBytes', 0),
+                      os.path.exists(blob) if n.get('blobId') else 'n/a'))
+          ext = load(os.path.join('external-mail', 'external-mail-accounts.json'), [])
+          print()
+          print('external mail connections remaining: %d' % len(ext))
+          ev = load(os.path.join('calendar', 'calendar-events.json'), [])
+          cal_gone = [e for e in ev if (e.get('calendarId') or '').replace('cal:', '').lower() in gone]
+          print('calendar events on deleted calendars: %d' % len(cal_gone))
+          print('total calendar events: %d' % len(ev))
+          tot = 0
+          mb = os.path.join(d, 'mailboxes')
+          for n in sorted(os.listdir(mb)):
+              if n.endswith('.bodies.json') or not n.endswith('.json'): continue
+              tot += len(json.load(open(os.path.join(mb, n))).get('messages', []))
+          print('messages across all remaining mailboxes: %d' % tot)
           PY
+          echo "===== webmail ====="
+          curl -s -o /dev/null -w 'webmail -> HTTP %{http_code}\n' --max-time 20 http://127.0.0.1:3000/login
+          df -h /
           exit 0
