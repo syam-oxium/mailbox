@@ -23,6 +23,8 @@ export {
 export { FileInboundStore } from './adapters/outbound/file-store';
 export {
   createSmtpIngestServer,
+  DEFAULT_MAX_MESSAGE_BYTES,
+  DEFAULT_MAX_CLIENTS,
   ingestRaw,
   toInboundMessage,
   toDeliverableAttachments,

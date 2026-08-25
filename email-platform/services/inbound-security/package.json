@@ -18,6 +18,7 @@
     "@email-platform/auth-email": "workspace:*",
     "@email-platform/contracts": "workspace:*",
     "@email-platform/domain-core": "workspace:*",
+    "@email-platform/observability": "workspace:*",
     "@email-platform/testkit": "workspace:*",
     "mailparser": "^3.9.12",
     "smtp-server": "^3.19.1"

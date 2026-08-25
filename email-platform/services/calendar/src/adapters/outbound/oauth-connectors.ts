@@ -27,13 +27,24 @@ interface ProviderSpec {
   events(accessToken: string, from: Date, to: Date): Promise<ExternalCalendarEvent[]>;
 }
 
+/**
+ * Deadline for every call to an external OAuth/calendar provider. `fetch` has NO default timeout, so
+ * a provider that accepts the connection and then stalls holds the Next.js request handler open
+ * indefinitely — the user's tab spins, the worker is occupied, and nothing in the logs says why.
+ * A bounded wait turns a provider outage into a fast, reportable error.
+ */
+const PROVIDER_TIMEOUT_MS = 15_000;
+
 const jsonHeaders = (accessToken: string) => ({
   Authorization: `Bearer ${accessToken}`,
   Accept: 'application/json',
 });
 
 async function getJson(url: string, accessToken: string): Promise<unknown> {
-  const res = await fetch(url, { headers: jsonHeaders(accessToken) });
+  const res = await fetch(url, {
+    headers: jsonHeaders(accessToken),
+    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+  });
   if (!res.ok) throw new Error(`calendar provider request failed (${res.status})`);
   return res.json();
 }
@@ -175,6 +186,7 @@ class OAuthCalendarConnector implements CalendarConnector {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body,
+      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`token exchange failed (${res.status})`);
     const json = (await res.json()) as {

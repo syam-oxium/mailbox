@@ -62,6 +62,19 @@ The self-hosted flow needs **no SSH secrets**. `VPS_HOST/USER/SSH_KEY/SSH_PORT` 
 unused by the current deploy (kept for reference / a possible hosted-runner fallback). Repo variable
 `HEALTHCHECK_URL = https://threadmail.space/login`.
 
+## Error reporting + health probes
+
+Crash reporting is **off until `SENTRY_DSN` is set** in `deploy/compose/.env`; see
+[docs/runbooks/error-reporting.md](../docs/runbooks/error-reporting.md) for the full procedure, what
+is redacted before anything leaves the box, and how to verify it took effect.
+
+Note that `NEXT_PUBLIC_SENTRY_DSN` (browser-side reporting) is inlined at **build** time — it needs
+`docker compose up -d --build`, not a restart.
+
+Each app container now answers `GET /api/health` (503 when the `/data` volume is unreachable) and the
+inbound daemon is probed by a TCP connect to `:25`, so `docker compose ps` distinguishes "running"
+from "actually working". Compose does not auto-restart an unhealthy container — it only reports it.
+
 ## Trigger a deploy
 
 Push to `main`, or Actions tab → **deploy** → "Run workflow".

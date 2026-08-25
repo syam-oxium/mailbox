@@ -62,6 +62,10 @@ x-app-env: &app-env
   METRICS_ENABLED: ${METRICS_ENABLED:-false}
   SENTRY_DSN: ${SENTRY_DSN:-}
   SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+  # Which build an error came from. Set it to the deployed commit SHA (the deploy workflow passes
+  # ${GITHUB_SHA}); without it every release's errors pile into one undifferentiated bucket and
+  # "did the fix land?" is unanswerable.
+  SENTRY_RELEASE: ${SENTRY_RELEASE:-}
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
   # External calendar linking (SYS-CAL-009). Set a pair to enable that provider's "Connect
   # calendar" flow; left unset the connector stays disabled ("Set up credentials"). Redirect URIs:
@@ -101,6 +105,11 @@ services:
       dockerfile: deploy/docker/Dockerfile.next
       args:
         APP: webmail
+        # NEXT_PUBLIC_* is inlined into the client bundle at BUILD time — it cannot be supplied as a
+        # runtime env var. Leave unset to ship a bundle with browser reporting compiled out entirely.
+        NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
+        NEXT_PUBLIC_SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+        NEXT_PUBLIC_SENTRY_RELEASE: ${SENTRY_RELEASE:-}
     <<: *public-dns
     restart: unless-stopped
     logging: *default-logging
@@ -141,6 +150,21 @@ services:
       ESTAMP_CLIENT_ID: ${ESTAMP_CLIENT_ID:-}
       ESTAMP_CLIENT_SECRET: ${ESTAMP_CLIENT_SECRET:-}
       ESTAMP_SCOPE: ${ESTAMP_SCOPE:-}
+    # A wedged-but-alive container is the failure `restart: unless-stopped` cannot see: the process
+    # is up, so nothing restarts it, while every request 500s because the data volume went away.
+    # /api/health answers 503 in that state, which surfaces as `unhealthy` in `docker ps`.
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
     volumes:
       - appdata:/data
     expose:
@@ -156,6 +180,9 @@ services:
       dockerfile: deploy/docker/Dockerfile.next
       args:
         APP: admin-console
+        NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
+        NEXT_PUBLIC_SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+        NEXT_PUBLIC_SENTRY_RELEASE: ${SENTRY_RELEASE:-}
     <<: *public-dns
     restart: unless-stopped
     logging: *default-logging
@@ -167,6 +194,21 @@ services:
       # (POST /api/inbound) and quarantine review (GET/POST /api/quarantine — webmail owns the
       # durable quarantine store; release re-delivers there). INBOUND_SECRET arrives via *app-env.
       WEBMAIL_INBOUND_URL: http://webmail:3000/api/inbound
+    # A wedged-but-alive container is the failure `restart: unless-stopped` cannot see: the process
+    # is up, so nothing restarts it, while every request 500s because the data volume went away.
+    # /api/health answers 503 in that state, which surfaces as `unhealthy` in `docker ps`.
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
     volumes:
       - appdata:/data
     expose:
@@ -184,8 +226,27 @@ services:
       INBOUND_PORT: '25'
       INBOUND_SECRET: ${INBOUND_SECRET:?set INBOUND_SECRET in .env}
       WEBMAIL_INBOUND_URL: http://webmail:3000/api/inbound
+      # The MX is the most exposed process on the box and the one whose failures are least visible
+      # (a sender sees a 451 and retries; nobody here sees anything). Report its errors.
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+      SENTRY_RELEASE: ${SENTRY_RELEASE:-}
     ports:
       - '25:25'
+    # The MX either accepts TCP on :25 or the internet cannot send this deployment mail. Nothing
+    # else about the daemon matters as much, and nothing else would notice it had stopped listening.
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "require('node:net').connect(25,'127.0.0.1').on('connect',function(){this.end();process.exit(0)}).on('error',()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
       - webmail
 
@@ -236,6 +297,10 @@ services:
       MEDIASOUP_ANNOUNCED_IP: ${HUDDLE_EXTERNAL_IP:?set the VPS public IP in .env}
       MEDIASOUP_RTC_MIN_PORT: ${HUDDLE_RTC_MIN_PORT:-40000}
       MEDIASOUP_RTC_MAX_PORT: ${HUDDLE_RTC_MAX_PORT:-40100}
+      # One process holds every live huddle on the box; a crash here drops all of them at once.
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+      SENTRY_RELEASE: ${SENTRY_RELEASE:-}
     volumes:
       - appdata:/data # shares the durable volume for /data/huddle
     depends_on:

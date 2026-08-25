@@ -310,7 +310,11 @@ importers:
         specifier: workspace:*
         version: link:../domain-core
 
-  packages/observability: {}
+  packages/observability:
+    dependencies:
+      '@sentry/node':
+        specifier: ^8.55.0
+        version: 8.55.2
 
   packages/testkit:
     dependencies:
@@ -676,6 +680,9 @@ importers:
       '@email-platform/huddle':
         specifier: workspace:*
         version: link:../huddle
+      '@email-platform/observability':
+        specifier: workspace:*
+        version: link:../../packages/observability
       mediasoup:
         specifier: ^3.21.0
         version: 3.21.0
@@ -723,6 +730,9 @@ importers:
       '@email-platform/domain-core':
         specifier: workspace:*
         version: link:../../packages/domain-core
+      '@email-platform/observability':
+        specifier: workspace:*
+        version: link:../../packages/observability
       '@email-platform/testkit':
         specifier: workspace:*
         version: link:../../packages/testkit

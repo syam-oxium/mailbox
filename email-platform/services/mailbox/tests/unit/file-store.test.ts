@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -116,5 +116,31 @@ describe('FileMailboxRepo', () => {
     expect(settings.signatureHtml).toBe('<p>Legacy</p>');
     expect(settings.signatures).toEqual([]); // default-merged on load
     expect(settings.defaultSignatureId).toBeNull();
+  });
+});
+
+describe('FileMailboxRepo — a failed write must not poison the store', () => {
+  it('keeps persisting after one write rejects', async () => {
+    const path = tmp();
+    const repo = new FileMailboxRepo(path);
+
+    // First write fails the way a full disk does: the atomic rename cannot complete.
+    const rename = fs.rename;
+    const failing = vi
+      .spyOn(fs, 'rename')
+      .mockRejectedValueOnce(
+        Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }),
+      );
+    await expect(repo.saveMessage(msg('m1', 'first'))).rejects.toThrow(/ENOSPC/);
+    failing.mockRestore();
+    expect(fs.rename).toBe(rename);
+
+    // The very next write must actually reach disk. Before the fix, `writeChain` was left rejected
+    // and every later `.then` was skipped — the call resolved-as-rejected and NOTHING was ever
+    // written again for the lifetime of the process, silently losing all subsequent mail.
+    await repo.saveMessage(msg('m2', 'second'));
+
+    const reloaded = new FileMailboxRepo(path);
+    expect((await reloaded.messages()).map((m) => m.id).sort()).toEqual(['m1', 'm2']);
   });
 });

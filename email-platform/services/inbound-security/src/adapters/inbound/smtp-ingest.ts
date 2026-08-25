@@ -266,6 +266,33 @@ export interface SmtpIngestServer {
 }
 
 /**
+ * Hard cap on one accepted message, in bytes. This is a PUBLIC, unauthenticated port 25 listener and
+ * `onData` buffers the message in memory to parse it, so without a cap a single sender can stream
+ * until the container is OOM-killed — a one-line remote denial of service against the MX. 40 MB is
+ * comfortably above what real mail carries (Gmail's own limit is 25 MB, and MIME base64 inflates it
+ * by ~1.35×) and small enough that even `maxClients` concurrent oversized sessions cannot exhaust the
+ * box. Advertised via the SIZE extension too, so a well-behaved MTA declines before it sends.
+ */
+export const DEFAULT_MAX_MESSAGE_BYTES = 40 * 1024 * 1024;
+
+/**
+ * Hard cap on concurrent SMTP sessions. Each one can hold up to DEFAULT_MAX_MESSAGE_BYTES in flight,
+ * so this bounds the daemon's worst-case memory. Beyond it, smtp-server answers 421 and the sending
+ * MTA retries — the correct back-pressure signal for mail.
+ */
+export const DEFAULT_MAX_CLIENTS = 50;
+
+/** Error carrying the SMTP reply code smtp-server should send back for a failed DATA. */
+class SmtpReplyError extends Error {
+  constructor(
+    message: string,
+    readonly responseCode: number,
+  ) {
+    super(message);
+  }
+}
+
+/**
  * Create (but do not start) the SMTP ingest daemon. Bind it with `listen(25)` behind a public MX.
  * `onError` receives per-message ingest failures so the caller can log/alert; the SMTP session is
  * still failed with a 451 so the sending MTA retries. `onProcessed` receives every successfully
@@ -279,15 +306,51 @@ export function createSmtpIngestServer(
     banner?: string;
     onError?: (err: unknown) => void;
     onProcessed?: (result: IngestResult) => void;
+    /** Per-message byte cap (see {@link DEFAULT_MAX_MESSAGE_BYTES}). */
+    maxMessageBytes?: number;
+    /** Concurrent-session cap (see {@link DEFAULT_MAX_CLIENTS}). */
+    maxClients?: number;
+    /**
+     * Server-level socket failures (a peer resetting mid-session, a TLS handshake error). `ws` and
+     * `net` both emit these on the SERVER object, and an `error` event with no listener is an
+     * uncaught exception — i.e. the whole MX process dies because one sender dropped its TCP
+     * connection. Wiring a listener is what makes those survivable.
+     */
+    onServerError?: (err: unknown) => void;
   } = {},
 ): SmtpIngestServer {
+  const maxMessageBytes = opts.maxMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES;
   const server = new SMTPServer({
     authOptional: true,
     banner: opts.banner ?? 'email-platform inbound',
+    size: maxMessageBytes,
+    maxClients: opts.maxClients ?? DEFAULT_MAX_CLIENTS,
+    // Explicit rather than inherited: a half-open session must not pin a client slot indefinitely.
+    socketTimeout: 60_000,
+    closeTimeout: 30_000,
     onData(stream, session, callback) {
       const chunks: Buffer[] = [];
-      stream.on('data', (chunk: Buffer) => chunks.push(chunk));
+      let bytes = 0;
+      let oversize = false;
+      stream.on('data', (chunk: Buffer) => {
+        bytes += chunk.length;
+        // smtp-server's `size` only FLAGS an oversized message (`stream.sizeExceeded`) — it keeps
+        // emitting every byte. Dropping what we have already buffered and refusing to buffer more is
+        // what actually bounds memory; the session is failed at `end`.
+        if (bytes > maxMessageBytes) {
+          if (!oversize) chunks.length = 0;
+          oversize = true;
+          return;
+        }
+        chunks.push(chunk);
+      });
       stream.on('end', () => {
+        if (oversize || stream.sizeExceeded) {
+          // 552 is permanent: retrying an oversized message would only waste both sides' bandwidth.
+          // smtp-server writes `<responseCode> <message>`, so the message must NOT repeat the code.
+          callback(new SmtpReplyError(`message exceeds the ${maxMessageBytes}-byte limit`, 552));
+          return;
+        }
         const raw = Buffer.concat(chunks);
         const mailFrom = session.envelope.mailFrom ? session.envelope.mailFrom.address : undefined;
         const rcptTo = (session.envelope.rcptTo ?? [])
@@ -312,6 +375,13 @@ export function createSmtpIngestServer(
         callback(new Error('451 stream error, please retry'));
       });
     },
+  });
+
+  // Without this listener a server-level socket error is an UNCAUGHT EXCEPTION that kills the daemon.
+  // `onServerError` takes precedence, falling back to the general `onError` for callers that only
+  // wired one hook — never both, or every socket reset would be reported twice.
+  server.on('error', (err) => {
+    (opts.onServerError ?? opts.onError)?.(err);
   });
 
   return {

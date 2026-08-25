@@ -102,6 +102,12 @@ class OAuthMailConnector implements MailOAuthConnector {
     return url.toString();
   }
 
+  /**
+   * Deadline for the provider token endpoint. `fetch` has NO default timeout, so a provider that
+   * accepts the connection and then stalls holds this request handler open indefinitely.
+   */
+  private static readonly TIMEOUT_MS = 15_000;
+
   private async tokenRequest(params: Record<string, string>): Promise<TokenResponse> {
     const body = new URLSearchParams({
       client_id: this.config.clientId!,
@@ -112,6 +118,7 @@ class OAuthMailConnector implements MailOAuthConnector {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body,
+      signal: AbortSignal.timeout(OAuthMailConnector.TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`token request failed (${res.status})`);
     return (await res.json()) as TokenResponse;

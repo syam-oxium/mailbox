@@ -39,6 +39,8 @@ import {
   type ResumeConsumerPayload,
   type SignalMeta,
 } from '@email-platform/huddle';
+import { captureError, installProcessGuards } from '@email-platform/observability/sentry';
+import { initNodeSentry } from '@email-platform/observability/sentry-node';
 import { verifyGatewayTicket, type VerifiedTicket } from './ticket-verify';
 import { Rooms, MAX_CHANNEL_ROOM_SIZE, MAX_ROOM_SIZE, type RoomConn } from './room';
 import { HttpChatBridge } from './chat-bridge';
@@ -51,6 +53,9 @@ const WS_PATH = '/huddle/ws';
 
 /** Close code for a rejected/absent ticket (huddle plan §5.2 step 1). */
 const CLOSE_UNAUTHORIZED = 4401;
+
+/** How often idle sockets are pinged for liveness (see `HuddleGateway.startHeartbeat`). */
+const HEARTBEAT_MS = 30_000;
 
 /** Read a required secret from the environment, failing fast if absent (security §11). */
 function requireEnv(name: string): string {
@@ -75,6 +80,8 @@ interface ConnState {
   /** Stable per-connection key used as the SFU peer id (channel huddles only). */
   peerId: string;
   conn: RoomConn;
+  /** Heartbeat liveness: set true by each `pong`, cleared before each `ping`. */
+  alive?: boolean;
 }
 
 /**
@@ -152,7 +159,12 @@ export class HuddleGateway {
       },
     };
     this.peerSeq += 1;
-    this.states.set(ws, { ticket: verified.ticket, conn, peerId: `peer-${this.peerSeq}` });
+    this.states.set(ws, {
+      ticket: verified.ticket,
+      conn,
+      peerId: `peer-${this.peerSeq}`,
+      alive: true,
+    });
     // Process this connection's frames STRICTLY IN ORDER. The client fires `join` and
     // `getRouterRtpCapabilities` back-to-back; handling them concurrently let the caps RPC (and the
     // transport RPCs) run BEFORE `join` finished creating the mediasoup Router, so the whole SFU setup
@@ -164,11 +176,49 @@ export class HuddleGateway {
       const text = raw.toString();
       queue = queue
         .then(() => this.handleMessage(ws, text))
-        .catch((err) => console.error('[huddle-sfu] message handler error:', errorMessage(err)));
+        .catch((err) => captureError(err, { service: 'huddle-sfu', phase: 'message' }));
+    });
+    // A `ws` socket that emits `error` with NO listener throws — and an uncaught throw here killed
+    // the whole gateway, dropping every live huddle on the box. A browser closing a laptop lid is
+    // enough to produce an ECONNRESET, so this is the difference between one dropped peer and a
+    // platform-wide call drop. `ws` always fires `close` after `error`, so cleanup still runs.
+    ws.on('error', (err) => {
+      captureError(err, { service: 'huddle-sfu', phase: 'socket' });
+    });
+    // Liveness: a peer that vanishes without a FIN (a dropped mobile connection, a NAT rebind)
+    // leaves an open socket and a ghost in the room roster forever. The heartbeat below terminates
+    // any socket that missed a round trip, which fires `close` and reaps the roster entry.
+    ws.on('pong', () => {
+      const state = this.states.get(ws);
+      if (state) state.alive = true;
     });
     ws.on('close', () => {
       void this.handleClose(ws);
     });
+  }
+
+  /**
+   * Ping every connection on an interval and terminate the ones that did not answer the previous
+   * round. Returns the timer so the caller can clear it on shutdown.
+   */
+  startHeartbeat(wss: { clients: Set<WebSocket> }, intervalMs = HEARTBEAT_MS): NodeJS.Timeout {
+    const timer = setInterval(() => {
+      for (const ws of wss.clients) {
+        const state = this.states.get(ws);
+        if (state && state.alive === false) {
+          ws.terminate();
+          continue;
+        }
+        if (state) state.alive = false;
+        try {
+          ws.ping();
+        } catch (err) {
+          captureError(err, { service: 'huddle-sfu', phase: 'heartbeat' });
+        }
+      }
+    }, intervalMs);
+    timer.unref?.();
+    return timer;
   }
 
   /** Parse + dispatch a client frame. Malformed JSON or unknown types get a soft `error` reply. */
@@ -602,7 +652,7 @@ export class HuddleGateway {
     try {
       await this.service.leave(huddleId, state.ticket.userEmail);
     } catch (err) {
-      console.error('[huddle-sfu] leave failed:', errorMessage(err));
+      captureError(err, { service: 'huddle-sfu', phase: 'leave' });
     }
     this.broadcast(huddleId, peerLeftEvent(this.meta(), huddleId, state.ticket.userEmail));
   }
@@ -706,6 +756,9 @@ const TICKET_AUTHZ: Authz = { canSee: async () => true };
 
 /** Boot the gateway process: read+validate env, build the service, and start listening. */
 export function startGateway(): void {
+  // Error reporting first, so a failure in the composition below is still recorded. Fire-and-forget:
+  // the SDK import is async but nothing here needs to wait for it, and a DSN-less deploy no-ops.
+  void initNodeSentry({ serviceName: 'huddle-sfu' });
   const port = Number(process.env.HUDDLE_WS_PORT ?? 4100);
   const ticketSecret = requireEnv('HUDDLE_TICKET_SECRET');
   const bridgeSecret = requireEnv('HUDDLE_CHAT_BRIDGE_SECRET');
@@ -735,6 +788,23 @@ export function startGateway(): void {
   const wss = new WebSocketServer({ server: httpServer, path: WS_PATH });
   wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
     gateway.handleConnection(ws, req, ticketSecret);
+  });
+  // Server-level `error` events on either server are uncaught exceptions without a listener — one
+  // bad upgrade request or reset socket would take down every call in progress.
+  wss.on('error', (err) => captureError(err, { service: 'huddle-sfu', phase: 'wss' }));
+  httpServer.on('error', (err) => captureError(err, { service: 'huddle-sfu', phase: 'http' }));
+  // A client that disappears without closing leaves a ghost peer in the roster; the heartbeat reaps it.
+  const heartbeat = gateway.startHeartbeat(wss);
+
+  installProcessGuards({
+    serviceName: 'huddle-sfu',
+    onShutdown: async () => {
+      clearInterval(heartbeat);
+      // 1001 "going away" tells the browser this is a restart, so it can reconnect rather than
+      // surfacing the huddle as failed.
+      for (const client of wss.clients) client.close(1001, 'server restarting');
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    },
   });
 
   httpServer.listen(port, () => {

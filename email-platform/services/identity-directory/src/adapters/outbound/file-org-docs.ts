@@ -30,13 +30,22 @@ export class FileOrgDocumentBlobStore implements OrgDocumentBlobStore {
     } catch (err) {
       return Promise.reject(err);
     }
-    this.writeChain = this.writeChain.then(async () => {
+    const write = this.writeChain.then(async () => {
       await fs.mkdir(this.dir, { recursive: true });
       const tmp = `${target}.tmp`;
       await fs.writeFile(tmp, bytes, { mode: 0o600 });
       await fs.rename(tmp, target);
     });
-    return this.writeChain;
+    // Keep the chain SETTLED-OK. `.then` on a REJECTED promise skips its callback entirely, so a
+    // single failed write (a full disk, a transient EACCES) would turn every subsequent write on
+    // this instance into a silent no-op for the rest of the process's lifetime — the user keeps
+    // working and nothing is ever persisted again. Swallowing the rejection HERE only affects
+    // sequencing; the caller still receives the real failure through `write`.
+    this.writeChain = write.then(
+      () => undefined,
+      () => undefined,
+    );
+    return write;
   }
 
   async get(id: string): Promise<Uint8Array | null> {

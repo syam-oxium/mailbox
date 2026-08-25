@@ -10,6 +10,16 @@ WORKDIR /repo
 
 FROM base AS build
 ARG APP
+# Browser-side error reporting. NEXT_PUBLIC_* values are INLINED into the client bundle by `next
+# build`, so they must be present here as build args — a runtime env var arrives far too late. All
+# three are optional: with NEXT_PUBLIC_SENTRY_DSN unset the reporting module compiles to no-ops and
+# the Sentry browser chunk is never fetched by a user.
+ARG NEXT_PUBLIC_SENTRY_DSN=""
+ARG NEXT_PUBLIC_SENTRY_ENVIRONMENT="production"
+ARG NEXT_PUBLIC_SENTRY_RELEASE=""
+ENV NEXT_PUBLIC_SENTRY_DSN=${NEXT_PUBLIC_SENTRY_DSN}
+ENV NEXT_PUBLIC_SENTRY_ENVIRONMENT=${NEXT_PUBLIC_SENTRY_ENVIRONMENT}
+ENV NEXT_PUBLIC_SENTRY_RELEASE=${NEXT_PUBLIC_SENTRY_RELEASE}
 # The workspace includes services/huddle-sfu (mediasoup, allowlisted for its own glibc image). This
 # Next app image is Alpine/musl + never uses mediasoup, and its native worker won't compile here — so
 # short-circuit the mediasoup postinstall: MEDIASOUP_WORKER_BIN makes it skip the build entirely.

@@ -5,7 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./*": "./src/*"
+    "./*": "./src/*.ts"
   },
   "scripts": {
     "lint": "eslint src",
@@ -13,5 +13,8 @@
     "test:unit": "vitest run",
     "test:integration": "vitest run -c ../../vitest.integration.ts",
     "build": "node -e \"\""
+  },
+  "dependencies": {
+    "@sentry/node": "^8.55.0"
   }
 }

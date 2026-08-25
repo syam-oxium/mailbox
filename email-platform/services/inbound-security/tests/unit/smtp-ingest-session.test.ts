@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { createConnection, type Socket } from 'node:net';
 import {
   createSmtpIngestServer,
+  DEFAULT_MAX_MESSAGE_BYTES,
   type DeliverableMessage,
   type IngestDeps,
   type IngestResult,
@@ -117,5 +118,65 @@ describe('createSmtpIngestServer (full SMTP session)', () => {
       messageId: 'm1@partner.com',
     });
     expect(processed[0]?.recipients.map((a) => a.toLowerCase())).toEqual(['bcc-target@acme.com']);
+  });
+
+  it('advertises a SIZE limit so a sending MTA can decline before it transmits', async () => {
+    const { deps } = fakeDeps();
+    const srv = createSmtpIngestServer(deps, { maxMessageBytes: 4096 });
+    await srv.listen(0, '127.0.0.1');
+    const address = srv.server.server.address();
+    if (address === null || typeof address === 'string') throw new Error('no bound port');
+
+    const socket = createConnection(address.port, '127.0.0.1');
+    const raw: string[] = [];
+    try {
+      // Collect the wire bytes alongside the line-oriented client: the SIZE capability arrives as a
+      // `250-` continuation line, which the client helper deliberately skips.
+      socket.on('data', (chunk) => raw.push(String(chunk)));
+      const client = smtpClient(socket);
+      expect(await client.nextReply()).toMatch(/^220/);
+      expect(await client.send('EHLO test.local')).toMatch(/^250/);
+      expect(await client.send('QUIT')).toMatch(/^221/);
+    } finally {
+      socket.destroy();
+      await srv.close();
+    }
+    expect(raw.join('')).toContain('SIZE 4096');
+  });
+
+  it('refuses an oversized message with a permanent 552 instead of buffering it', async () => {
+    const { deps, delivered } = fakeDeps();
+    const maxMessageBytes = 2048;
+    const srv = createSmtpIngestServer(deps, { maxMessageBytes });
+    await srv.listen(0, '127.0.0.1');
+    const address = srv.server.server.address();
+    if (address === null || typeof address === 'string') throw new Error('no bound port');
+
+    const socket = createConnection(address.port, '127.0.0.1');
+    try {
+      const client = smtpClient(socket);
+      expect(await client.nextReply()).toMatch(/^220/);
+      expect(await client.send('EHLO test.local')).toMatch(/^250/);
+      expect(await client.send('MAIL FROM:<ada@partner.com>')).toMatch(/^250/);
+      expect(await client.send('RCPT TO:<target@acme.com>')).toMatch(/^250/);
+      expect(await client.send('DATA')).toMatch(/^354/);
+      // Well past the cap: the daemon must stop accumulating and fail the transaction.
+      const huge = `Subject: big\r\n\r\n${'x'.repeat(maxMessageBytes * 4)}`;
+      // The exact reply matters: smtp-server prefixes the response code itself, so a message that
+      // also carried "552" would go out as "552 552 …".
+      expect(await client.send(`${huge}\r\n.`)).toBe(
+        `552 message exceeds the ${maxMessageBytes}-byte limit`,
+      );
+      expect(await client.send('QUIT')).toMatch(/^221/);
+    } finally {
+      socket.destroy();
+      await srv.close();
+    }
+    expect(delivered).toHaveLength(0);
+  });
+
+  it('defaults to a bounded per-message size rather than unlimited', () => {
+    expect(DEFAULT_MAX_MESSAGE_BYTES).toBeGreaterThan(20 * 1024 * 1024);
+    expect(DEFAULT_MAX_MESSAGE_BYTES).toBeLessThan(100 * 1024 * 1024);
   });
 });

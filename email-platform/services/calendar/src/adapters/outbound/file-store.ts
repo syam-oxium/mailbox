@@ -59,7 +59,7 @@ class JsonKeyedStore<T> {
   }
 
   private persist(map: Map<string, T>): Promise<void> {
-    this.writeChain = this.writeChain.then(async () => {
+    const write = this.writeChain.then(async () => {
       await fs.mkdir(dirname(this.filePath), { recursive: true });
       const tmp = `${this.filePath}.tmp`;
       const payload = [...map.values()].map((it) => this.toJson(it));
@@ -67,7 +67,16 @@ class JsonKeyedStore<T> {
       await fs.rename(tmp, this.filePath);
       this.mtimeMs = (await fs.stat(this.filePath)).mtimeMs;
     });
-    return this.writeChain;
+    // Keep the chain SETTLED-OK. `.then` on a REJECTED promise skips its callback entirely, so a
+    // single failed write (a full disk, a transient EACCES) would turn every subsequent write on
+    // this instance into a silent no-op for the rest of the process's lifetime — the user keeps
+    // working and nothing is ever persisted again. Swallowing the rejection HERE only affects
+    // sequencing; the caller still receives the real failure through `write`.
+    this.writeChain = write.then(
+      () => undefined,
+      () => undefined,
+    );
+    return write;
   }
 
   async put(item: T): Promise<void> {

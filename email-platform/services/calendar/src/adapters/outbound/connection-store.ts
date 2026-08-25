@@ -58,13 +58,22 @@ export class FileConnectionRepo implements CalendarConnectionRepo {
   }
 
   private persist(list: CalendarConnection[]): Promise<void> {
-    this.writeChain = this.writeChain.then(async () => {
+    const write = this.writeChain.then(async () => {
       await fs.mkdir(dirname(this.filePath), { recursive: true });
       const tmp = `${this.filePath}.tmp`;
       await fs.writeFile(tmp, JSON.stringify(list.map(toJson), null, 2), { mode: 0o600 });
       await fs.rename(tmp, this.filePath);
     });
-    return this.writeChain;
+    // Keep the chain SETTLED-OK. `.then` on a REJECTED promise skips its callback entirely, so a
+    // single failed write (a full disk, a transient EACCES) would turn every subsequent write on
+    // this instance into a silent no-op for the rest of the process's lifetime — the user keeps
+    // working and nothing is ever persisted again. Swallowing the rejection HERE only affects
+    // sequencing; the caller still receives the real failure through `write`.
+    this.writeChain = write.then(
+      () => undefined,
+      () => undefined,
+    );
+    return write;
   }
 
   async put(connection: CalendarConnection): Promise<void> {
