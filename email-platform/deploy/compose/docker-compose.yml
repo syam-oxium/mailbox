@@ -141,6 +141,15 @@ services:
       ESTAMP_CLIENT_ID: ${ESTAMP_CLIENT_ID:-}
       ESTAMP_CLIENT_SECRET: ${ESTAMP_CLIENT_SECRET:-}
       ESTAMP_SCOPE: ${ESTAMP_SCOPE:-}
+      # WhatsApp CRM (CAP-CRM) — Meta Cloud API. With the phone-number id and access token unset the
+      # module renders and reports itself not connected. WHATSAPP_APP_SECRET fails CLOSED: inbound
+      # webhooks are rejected until it is set, so an unsigned endpoint can never be spoofed. Store
+      # lives on the data volume by default (<IDENTITY_STORE_DIR>/crm).
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
+      WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
+      WHATSAPP_WEBHOOK_VERIFY_TOKEN: ${WHATSAPP_WEBHOOK_VERIFY_TOKEN:-}
+      WHATSAPP_API_VERSION: ${WHATSAPP_API_VERSION:-}
     volumes:
       - appdata:/data
     expose:
