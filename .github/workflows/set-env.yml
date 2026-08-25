@@ -1,0 +1,45 @@
+name: set-env
+
+# Upserts a NON-SECRET configuration key in the box's compose .env and recreates the affected
+# containers so it takes effect. Values are echoed back, so this is for configuration only —
+# never use it for secrets.
+
+on:
+  workflow_dispatch:
+    inputs:
+      key:
+        description: "env key (allowlisted below)"
+        required: true
+        default: "INBOUND_DMARC_ALLOWLIST"
+      value:
+        description: "value to set (blank clears it)"
+        required: false
+        default: "esri.com"
+
+jobs:
+  set:
+    runs-on: [self-hosted, hostinger]
+    timeout-minutes: 20
+    steps:
+      - name: Upsert the key and roll the affected services
+        run: |
+          set -euo pipefail
+          KEY='${{ inputs.key }}'
+          VALUE='${{ inputs.value }}'
+          # Refuse anything that could carry a credential — this workflow prints what it writes.
+          case "$KEY" in
+            INBOUND_DMARC_ALLOWLIST|STORAGE_POOL_BYTES|STORAGE_DISK_RESERVE_BYTES|METRICS_ENABLED) ;;
+            *) echo "refusing to set '$KEY' — not a non-secret configuration key" >&2; exit 1 ;;
+          esac
+          ENV_FILE=/opt/email-platform/deploy/compose/.env
+          if grep -q "^${KEY}=" "$ENV_FILE"; then
+            sed -i "s|^${KEY}=.*|${KEY}=${VALUE}|" "$ENV_FILE"
+          else
+            printf '\n%s=%s\n' "$KEY" "$VALUE" >> "$ENV_FILE"
+          fi
+          grep "^${KEY}=" "$ENV_FILE"
+          cd /opt/email-platform/deploy/compose
+          docker compose up -d inbound webmail admin
+          docker compose ps --format 'table {{.Name}}\t{{.Status}}'
+          echo "--- effective value inside the inbound daemon ---"
+          docker exec email-platform-inbound-1 sh -c 'echo "$INBOUND_DMARC_ALLOWLIST"'
