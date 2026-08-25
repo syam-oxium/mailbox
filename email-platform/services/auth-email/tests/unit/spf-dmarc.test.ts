@@ -64,3 +64,36 @@ describe('auth-email / DMARC (SYS-AUTH-003)', () => {
     expect(out.disposition).toBe('reject');
   });
 });
+
+describe('SPF redirect= (RFC 7208 §6.1)', () => {
+  // The real production failure: gmail.com publishes only a redirect, so every Gmail message
+  // evaluated to `neutral`, never `pass`. DMARC then had no aligned pass and returned `fail`,
+  // and the inbound pipeline quarantined it. Legitimate mail stopped being delivered entirely.
+  const GMAIL: Record<string, string[]> = {
+    'gmail.com': ['v=spf1 redirect=_spf.google.com'],
+    '_spf.google.com': ['v=spf1 ip4:209.85.128.0/17 ~all'],
+  };
+  const lookup = (d: string) => GMAIL[d.toLowerCase()];
+
+  it('follows the redirect and passes a sender inside the target range', () => {
+    // 209.85.219.53 is the Google relay that delivered the message in production.
+    expect(evaluateSpf('gmail.com', '209.85.219.53', lookup)).toBe('pass');
+  });
+
+  it('adopts the redirect target verdict for a sender outside the range', () => {
+    expect(evaluateSpf('gmail.com', '198.51.100.7', lookup)).toBe('softfail');
+  });
+
+  it('ignores a redirect when `all` already matched, per §6.1', () => {
+    const withAll = {
+      'x.test': ['v=spf1 -all redirect=_spf.google.com'],
+      '_spf.google.com': ['v=spf1 ip4:209.85.128.0/17 ~all'],
+    } as Record<string, string[]>;
+    expect(evaluateSpf('x.test', '209.85.219.53', (d) => withAll[d.toLowerCase()])).toBe('fail');
+  });
+
+  it('permerrors when the redirect target publishes no SPF record', () => {
+    const dangling = { 'y.test': ['v=spf1 redirect=nowhere.test'] } as Record<string, string[]>;
+    expect(evaluateSpf('y.test', '1.2.3.4', (d) => dangling[d.toLowerCase()])).toBe('permerror');
+  });
+});

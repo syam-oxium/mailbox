@@ -1,7 +1,8 @@
 /**
  * SPF evaluation (Doc-1 SYS-AUTH-001). A pragmatic RFC 7208 subset: ip4 (with CIDR), include
- * (recursive), a/mx are treated as neutral pass-throughs when no resolver data exists, and `all`
- * with qualifiers. DNS is supplied as a pure lookup function so the domain stays I/O-free.
+ * (recursive), `redirect=` (RFC 7208 §6.1), a/mx are treated as neutral pass-throughs when no
+ * resolver data exists, and `all` with qualifiers. DNS is supplied as a pure lookup function so the
+ * domain stays I/O-free.
  */
 export type SpfResult =
   'pass' | 'fail' | 'softfail' | 'neutral' | 'none' | 'temperror' | 'permerror';
@@ -53,11 +54,23 @@ export function evaluateSpf(
   if (!record) return depth === 0 ? 'none' : 'permerror';
 
   const terms = record.split(/\s+/).slice(1).filter(Boolean);
+  // `redirect=` is a MODIFIER, not a mechanism: RFC 7208 §6.1 applies it only after every mechanism
+  // has failed to match, and its result becomes the result of the whole check. Treating it as an
+  // unknown term (the previous behaviour) silently downgraded every sender that uses one to
+  // `neutral` — gmail.com publishes exactly `v=spf1 redirect=_spf.google.com`, so NO Gmail message
+  // could ever reach spf=pass, which in turn failed DMARC and quarantined the mail.
+  let redirect: string | undefined;
+
   for (const term of terms) {
+    if (term.toLowerCase().startsWith('redirect=')) {
+      redirect = term.slice('redirect='.length);
+      continue;
+    }
     const qualifier = QUALIFIER[term[0] ?? ''] ? term[0]! : '+';
     const mech = QUALIFIER[term[0] ?? ''] ? term.slice(1) : term;
     const result = QUALIFIER[qualifier] ?? 'pass';
 
+    // `all` always matches, so it ends evaluation and (per §6.1) makes any redirect irrelevant.
     if (mech === 'all') return result;
     if (mech.startsWith('ip4:')) {
       if (ipInCidr(senderIp, mech.slice(4))) return result;
@@ -69,6 +82,12 @@ export function evaluateSpf(
       continue;
     }
     // a, mx, exists, ptr: without resolver data we cannot assert a match — skip.
+  }
+
+  if (redirect !== undefined) {
+    // The redirect target's verdict replaces ours wholesale — including a permerror when the
+    // target publishes no record, which §6.1 mandates.
+    return evaluateSpf(redirect, senderIp, lookup, depth + 1);
   }
   return 'neutral';
 }
