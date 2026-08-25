@@ -1,65 +1,61 @@
 name: vps-inspect
 
-# Read-only. Has Apple mail EVER reached this address? The imported archive covers the Google era,
-# so it distinguishes "Apple has never been able to mail this address" from "Apple stopped recently".
+# Read-only. Confirms the released Esri message is in the mailbox and the DMARC allowlist is armed
+# inside the running daemon.
 
 on:
   workflow_dispatch:
     inputs:
       recipient:
-        description: "mailbox to search"
+        description: "mailbox to check"
         required: true
-        default: "developer@oxiumev.com"
+        default: "syamraju@oxiumev.com"
 
 jobs:
   inspect:
     runs-on: [self-hosted, hostinger]
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
-      - name: Apple mail history + current log
+      - name: Esri delivery state
         run: |
           set +e
           D=$(docker volume inspect email-platform_appdata --format '{{.Mountpoint}}')
           DATA="$D" RCPT='${{ inputs.recipient }}' python3 <<'PY'
-          import json, os, re, collections
-          d = os.environ['DATA']
+          import json, os, re
+          d, rcpt = os.environ['DATA'], os.environ['RCPT']
           def safe(e): return re.sub(r'[^a-z0-9._+\-]', '_', e.lower())
-
-          print('=== Apple senders seen ACROSS ALL mailboxes (imported Google era + now) ===')
-          mb = os.path.join(d, 'mailboxes')
-          hits = []
-          for n in sorted(os.listdir(mb)):
-              if not n.endswith('.json') or n.endswith('.bodies.json'): continue
-              try: doc = json.load(open(os.path.join(mb, n)))
-              except Exception: continue
-              for m in doc.get('messages', []):
-                  frm = (m.get('from') or '').lower()
-                  if 'apple.com' in frm or 'icloud.com' in frm:
-                      hits.append((m.get('receivedAt') or '', n[:-5], frm, (m.get('subject') or '')[:52]))
-          hits.sort()
-          print('  %d Apple/iCloud message(s) in the whole system' % len(hits))
-          for h in hits[-15:]:
-              print('    %s  %-26s %-34s %s' % (h[0][:10], h[1][:26], h[2][:34], h[3]))
-          if hits:
-              senders = collections.Counter(h[2] for h in hits)
-              print('  distinct Apple senders:')
-              for s, c in senders.most_common(8): print('    %-44s %d' % (s, c))
-              print('  newest Apple message anywhere: %s' % hits[-1][0][:19])
-
-          rcpt = os.environ['RCPT']
-          p = os.path.join(mb, safe(rcpt) + '.json')
-          if os.path.exists(p):
-              doc = json.load(open(p))
-              mine = [m for m in doc['messages']
-                      if 'apple' in (m.get('from') or '').lower()
-                      or 'apple' in (m.get('subject') or '').lower()]
-              print()
-              print('=== Apple-related mail for %s: %d ===' % (rcpt, len(mine)))
-              for m in sorted(mine, key=lambda x: x.get('receivedAt') or '')[-10:]:
-                  print('    %s  %-36s %s' % ((m.get('receivedAt') or '')[:19],
-                        (m.get('from') or '')[:36], (m.get('subject') or '')[:50]))
+          doc = json.load(open(os.path.join(d, 'mailboxes', safe(rcpt) + '.json')))
+          msgs = sorted(doc['messages'], key=lambda m: m.get('receivedAt') or '')
+          print('mailbox %s: %d message(s)' % (rcpt, len(msgs)))
+          print('newest 5:')
+          for m in msgs[-5:]:
+              print('  %s  %-8s %-34s %s' % ((m.get('receivedAt') or '')[:19], m.get('folder'),
+                    (m.get('from') or '')[:34], (m.get('subject') or '')[:46]))
+          esri = [m for m in msgs if 'esri.com' in (m.get('from') or '').lower()]
+          print()
+          print('Esri messages in the mailbox: %d' % len(esri))
+          for m in esri:
+              print('  %s  folder=%s  %r' % ((m.get('receivedAt') or '')[:19], m.get('folder'),
+                    (m.get('subject') or '')[:60]))
           PY
           echo
-          echo "=== current inbound log ====="
-          docker logs email-platform-inbound-1 2>&1 | grep -E "^\[inbound\]" | tail -12
+          echo "=== allowlist as the RUNNING daemon sees it ====="
+          docker exec email-platform-inbound-1 sh -c 'echo "INBOUND_DMARC_ALLOWLIST=[$INBOUND_DMARC_ALLOWLIST]"'
+          echo
+          echo "=== quarantine: anything from esri still held? ====="
+          DATA="$D" python3 <<'PY'
+          import json, os
+          d = os.environ['DATA']
+          rows = json.load(open(os.path.join(d, 'quarantine', 'quarantine.json')))
+          print('  %d entr(ies) total' % len(rows))
+          for e in rows:
+              if 'esri' in (e.get('from') or '').lower():
+                  print('    HELD %s from=%s state=%s' % ((e.get('quarantinedAt') or '')[:19],
+                        e.get('from'), e.get('state')))
+          print('  (no HELD lines above = nothing from Esri is still quarantined)')
+          PY
+          echo
+          echo "=== inbound traffic since the allowlist deploy ====="
+          docker logs email-platform-inbound-1 2>&1 | grep -E "^\[inbound\] (connect|processed)" | tail -10
+          echo "  (only the listening line = no mail has arrived since)"
           exit 0
