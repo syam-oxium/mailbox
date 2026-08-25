@@ -1024,6 +1024,7 @@ def import_account(
     attachments = AttachmentBlobStore(os.path.join(data_dir, "attachments"), writer)
     drive_blobs = DriveBlobStore(os.path.join(data_dir, "drive", "blobs"), writer)
     mailbox_path = os.path.join(data_dir, "mailboxes", safe_name(acct.target_email) + ".json")
+    bodies_path = os.path.join(data_dir, "mailboxes", safe_name(acct.target_email) + ".bodies.json")
 
     # Read the mailbox BEFORE parsing so already-filed messages are skipped ahead of any blob write.
     existing_doc = read_json(mailbox_path, None)
@@ -1106,6 +1107,25 @@ def import_account(
         doc["labels"] = doc.get("labels", []) + [
             l for l in builder.labels if l["name"].lower() not in known_labels
         ]
+
+        # SPLIT-BODY FORMAT (FileMailboxRepo): bodies live in a `<name>.bodies.json` sidecar keyed by
+        # message id, and the metadata document carries every field EXCEPT `body`. Writing the legacy
+        # inline form would still load — the repo re-joins per message and splits on its next write —
+        # but it would leave a 240 MB hot document until something happens to rewrite it, which is
+        # exactly the cost that motivated the split. So write the current format directly.
+        #
+        # Existing messages are left EXACTLY as they are on disk: the repo's re-join is per message
+        # (`if (!m.body) m.body = bodies[m.id]`), so a file mixing inline legacy bodies with sidecar
+        # ones is read correctly. The sidecar is MERGED, never replaced, or a merge into an already
+        # split mailbox would erase the bodies of every message already there.
+        bodies = read_json(bodies_path, {}) or {}
+        for m in fresh:
+            body = m.pop("body", "")
+            if body:
+                bodies[m["id"]] = body
+        # Sidecar BEFORE metadata, matching the repo's ordering: metadata in body-less form must
+        # never become durable ahead of the bodies it points at.
+        writer.write_bytes(bodies_path, json.dumps(bodies).encode(), backup=True)
         writer.write_json(mailbox_path, doc, backup=True)
         acct.mail.imported = len(fresh)
 
