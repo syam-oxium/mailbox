@@ -1,0 +1,104 @@
+name: workspace-revert
+
+# Removes the @oxium.org copies of the Workspace export once it has been re-imported to
+# @oxiumev.com. Runs tools/scripts/revert_workspace_import.py on the Hostinger VPS via the
+# self-hosted runner.
+#
+# mode=dry-run (the default) reports exactly what would change and writes NOTHING.
+#
+# Accounts the first import CREATED are deleted whole. Accounts that already existed are LIVE
+# mailboxes: only messages that are both (a) present in the export and (b) absent from the
+# pre-import backup are removed, so mail that arrived after the import survives. Blob bytes are
+# reclaimed by garbage collection — anything no longer referenced by any mailbox or Drive node.
+#
+# webmail is stopped for this one: it IS the sole writer of the live mailboxes being edited here,
+# and it caches each mailbox in memory, so an in-flight write would undo the removal.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry-run (read-only) or apply"
+        required: true
+        default: "dry-run"
+      report:
+        description: "import report of the run being undone (path on the data volume)"
+        required: true
+        default: "import-report.json"
+      backup_dir:
+        description: "pre-import backup directory name on the data volume"
+        required: true
+        default: "import-backup-20260818T072152Z"
+
+jobs:
+  revert:
+    runs-on: [self-hosted, hostinger]
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve the data volume
+        id: vol
+        run: |
+          set -euo pipefail
+          MP=$(docker volume inspect email-platform_appdata --format '{{.Mountpoint}}')
+          test -f "$MP/users.json" || { echo "users.json not at $MP — aborting" >&2; exit 1; }
+          test -f "$MP/${{ inputs.report }}" || { echo "report not found" >&2; exit 1; }
+          test -d "$MP/${{ inputs.backup_dir }}" || { echo "backup dir not found" >&2; exit 1; }
+          echo "data_dir=$MP" >> "$GITHUB_OUTPUT"
+          df -h /
+
+      # Refuse to delete the oxium.org copies unless the oxiumev.com re-import really is in place —
+      # otherwise a mistimed run destroys the only copy. Every account in the report must exist at
+      # oxiumev.com with at least as many messages as the oxium.org copy holds.
+      - name: Guard — the oxiumev.com copy must exist and be no smaller
+        run: |
+          set -euo pipefail
+          DATA='${{ steps.vol.outputs.data_dir }}' REPORT='${{ inputs.report }}' python3 <<'PY'
+          import json, os, re, sys
+          data = os.environ['DATA']
+          entries = json.load(open(os.path.join(data, os.environ['REPORT'])))
+          users = {u['email'].lower() for u in json.load(open(os.path.join(data, 'users.json')))}
+          def safe(e): return re.sub(r'[^a-z0-9._+\-]', '_', e.lower())
+          def count(email):
+              p = os.path.join(data, 'mailboxes', safe(email) + '.json')
+              if not os.path.exists(p): return 0
+              return len(json.load(open(p)).get('messages', []))
+          bad = []
+          for e in entries:
+              old = (e.get('target') or '').lower()
+              if not old: continue
+              new = old.split('@')[0] + '@oxiumev.com'
+              if new not in users:
+                  bad.append('%s has no oxiumev.com counterpart (%s)' % (old, new)); continue
+              want = e.get('messages', 0)
+              got = count(new)
+              if got < want:
+                  bad.append('%s: oxiumev copy has %d messages, expected >= %d' % (new, got, want))
+          if bad:
+              print('REFUSING TO REVERT:')
+              for b in bad: print('  !! ' + b)
+              sys.exit(1)
+          print('ok: every account is re-imported at oxiumev.com with no message loss')
+          PY
+
+      - name: Stop webmail (it is the sole writer of the live mailboxes being edited)
+        if: ${{ inputs.mode == 'apply' }}
+        run: docker compose -f /opt/email-platform/deploy/compose/docker-compose.yml stop webmail
+
+      - name: Revert
+        run: |
+          python3 email-platform/tools/scripts/revert_workspace_import.py \
+            --data-dir '${{ steps.vol.outputs.data_dir }}' \
+            --export-root /root/oxiumevbackup/20260814T021903Z \
+            --report '${{ steps.vol.outputs.data_dir }}/${{ inputs.report }}' \
+            --backup-dir '${{ steps.vol.outputs.data_dir }}/${{ inputs.backup_dir }}' \
+            ${{ inputs.mode == 'apply' && '--apply' || '' }}
+
+      - name: Bring webmail back up (always)
+        if: ${{ always() && inputs.mode == 'apply' }}
+        run: |
+          cd /opt/email-platform/deploy/compose
+          docker compose up -d webmail admin
+          docker compose ps
+          df -h /
