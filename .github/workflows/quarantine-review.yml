@@ -1,0 +1,67 @@
+name: quarantine-review
+
+# Lists and releases quarantined mail via webmail's /api/quarantine, from the self-hosted runner on
+# the box (the endpoint is bound to 127.0.0.1 and authenticated with INBOUND_SECRET).
+#
+# The secret is read from the compose .env into a shell variable and never printed. Releasing
+# re-files the retained envelope through the SAME path live delivery uses, so a released message
+# lands in the mailbox exactly as it would have originally — it is not reconstructed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "list or release"
+        required: true
+        default: "list"
+      id:
+        description: "quarantine entry id (required for release)"
+        required: false
+        default: ""
+      reviewer:
+        description: "who is reviewing (recorded on the entry)"
+        required: false
+        default: "admin@threadmail.space"
+
+jobs:
+  review:
+    runs-on: [self-hosted, hostinger]
+    timeout-minutes: 15
+    steps:
+      - name: List quarantined mail
+        if: ${{ inputs.action == 'list' }}
+        run: |
+          set -euo pipefail
+          SECRET=$(grep -E '^INBOUND_SECRET=' /opt/email-platform/deploy/compose/.env | cut -d= -f2-)
+          [ -n "$SECRET" ] || { echo "INBOUND_SECRET not set" >&2; exit 1; }
+          curl -sS -H "x-inbound-secret: $SECRET" http://127.0.0.1:3000/api/quarantine \
+            | python3 -c "
+          import json, sys
+          entries = json.load(sys.stdin)['entries']
+          print('%d entr(ies)' % len(entries))
+          for e in entries:
+              print()
+              print('  id        %s' % e['id'])
+              print('  when      %s   state=%s' % (e['quarantinedAt'][:19], e['state']))
+              print('  from      %s' % e.get('from'))
+              print('  to        %s' % e.get('to'))
+              print('  subject   %r' % (e.get('subject') or '')[:70])
+              print('  reason    %r' % e.get('reason'))
+              print('  releasable(has retained content): %s' % e['hasContent'])
+          "
+
+      - name: Release one entry
+        if: ${{ inputs.action == 'release' }}
+        run: |
+          set -euo pipefail
+          SECRET=$(grep -E '^INBOUND_SECRET=' /opt/email-platform/deploy/compose/.env | cut -d= -f2-)
+          [ -n "$SECRET" ] || { echo "INBOUND_SECRET not set" >&2; exit 1; }
+          ID='${{ inputs.id }}'
+          [ -n "$ID" ] || { echo "no id given" >&2; exit 1; }
+          echo "releasing $ID"
+          curl -sS -X POST -H "x-inbound-secret: $SECRET" -H 'content-type: application/json' \
+            -d "{\"action\":\"release\",\"id\":\"$ID\",\"reviewer\":\"${{ inputs.reviewer }}\",\"note\":\"released after fixing SPF redirect handling\"}" \
+            http://127.0.0.1:3000/api/quarantine | head -c 2000
+          echo
+          echo "--- inbound daemon log (delivery of the released message) ---"
+          docker logs email-platform-inbound-1 2>&1 | tail -5
