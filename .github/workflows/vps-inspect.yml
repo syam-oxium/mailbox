@@ -1,6 +1,6 @@
 name: vps-inspect
 
-# Read-only verification on the Hostinger VPS via the self-hosted runner. Dispatch-only. Never
+# Read-only inspection on the Hostinger VPS via the self-hosted runner. Dispatch-only. Never
 # writes. Prints NON-SECRET summaries only (no credential verifiers, DKIM keys, or .env values).
 
 on:
@@ -15,26 +15,54 @@ jobs:
   inspect:
     runs-on: [self-hosted, hostinger]
     steps:
-      - name: Public hostnames + imported mailbox load check
+      - name: Current identity + mailbox state (non-secret)
         run: |
           set +e
-          echo "===== public hostnames (domain names only, no secrets) ====="
-          grep -E '^(WEBMAIL_DOMAIN|ADMIN_DOMAIN|PLATFORM_DOMAIN)=' /opt/email-platform/deploy/compose/.env
-          echo "===== does the biggest imported mailbox parse? (240 MB JSON) ====="
           D=$(docker volume inspect email-platform_appdata --format '{{.Mountpoint}}')
-          /usr/bin/time -f 'parse took %e s, peak RSS %M KB' python3 -c "
+          echo "data dir: $D"
+          echo "===== domains (name, status, orgId — NO keys) ====="
+          python3 -c "
           import json
-          d=json.load(open('$D/mailboxes/syamraju_oxium.org.json'))
-          msgs=d['messages']
-          print('messages:', len(msgs))
-          from collections import Counter
-          print('folders:', dict(Counter(m['folder'] for m in msgs)))
-          print('threads:', len({m['threadId'] for m in msgs}))
-          print('with attachments:', sum(1 for m in msgs if m.get('attachments')))
-          print('unread:', sum(1 for m in msgs if not m['read']))
-          print('date range:', min(m['receivedAt'] for m in msgs)[:10], '->', max(m['receivedAt'] for m in msgs)[:10])
-          print('labels:', [l['name'] for l in d['labels']][:12])
-          print('sample subjects:', [m['subject'][:40] for m in msgs[-3:]])
-          print('any oxiumev.com left in from/to:', any('oxiumev.com' in m['from'] or any('oxiumev.com' in t for t in m['to']) for m in msgs))
+          for x in json.load(open('$D/domains.json')):
+              print(' ', x.get('domain'), x.get('status'), x.get('orgId'), 'dkim' if x.get('dkim') else 'no-dkim')
           "
+          echo "===== organizations ====="
+          python3 -c "
+          import json,os
+          p='$D/organizations.json'
+          if os.path.exists(p):
+              for o in json.load(open(p)): print(' ', o.get('id'), '|', o.get('name'))
+          "
+          echo "===== users by domain ====="
+          python3 -c "
+          import json, collections
+          u=json.load(open('$D/users.json'))
+          by=collections.defaultdict(list)
+          for x in u: by[x['email'].split('@')[-1].lower()].append(x['email'])
+          print('total users:', len(u))
+          for d in sorted(by): 
+              print(' ', d, len(by[d]))
+              for e in sorted(by[d]): print('     ', e)
+          "
+          echo "===== mailbox files (size, name) ====="
+          ls -lnS "$D/mailboxes" | head -40
+          echo "===== drive nodes by owner ====="
+          python3 -c "
+          import json, collections
+          n=json.load(open('$D/drive/drive-nodes.json'))
+          c=collections.Counter(x['ownerEmail'] for x in n)
+          b=collections.Counter()
+          for x in n: b[x['ownerEmail']] += x.get('sizeBytes',0)
+          for e,cnt in c.most_common(): print('  %-34s %5d nodes  %8.1f MB' % (e, cnt, b[e]/1048576))
+          "
+          echo "===== calendar events by calendar ====="
+          python3 -c "
+          import json, collections, os
+          p='$D/calendar/calendar-events.json'
+          n=json.load(open(p)) if os.path.exists(p) else []
+          for k,v in collections.Counter(x.get('calendarId') for x in n).most_common(): print('  %-40s %d' % (k,v))
+          "
+          echo "===== disk ====="
+          df -h /
+          du -sh "$D" "$D/mailboxes" "$D/attachments" "$D/drive" 2>/dev/null
           exit 0
