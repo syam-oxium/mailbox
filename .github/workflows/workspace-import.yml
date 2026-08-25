@@ -36,6 +36,10 @@ on:
         description: "cap on inline body bytes per mailbox"
         required: false
         default: "268435456"
+      extra_flags:
+        description: "extra importer flags, e.g. --skip-mail --skip-drive"
+        required: false
+        default: ""
       stop_webmail:
         description: "stop webmail during the import (only needed when merging into live mailboxes)"
         required: false
@@ -102,6 +106,7 @@ jobs:
             --org-id '${{ inputs.org_id }}' \
             --accounts '${{ inputs.accounts }}' \
             --max-mailbox-body-bytes '${{ inputs.max_mailbox_body_bytes }}' \
+            ${{ inputs.extra_flags }} \
             --report '${{ steps.vol.outputs.data_dir }}/import-report-${{ inputs.to_domain }}.json'
 
       # Recreate rather than start: it drops webmail's in-memory mailbox cache so it re-reads what

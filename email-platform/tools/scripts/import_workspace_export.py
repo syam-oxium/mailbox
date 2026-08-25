@@ -845,8 +845,13 @@ def parse_ics_datetime(value: str, params: dict[str, str]) -> tuple[datetime | N
     return None, all_day
 
 
-def import_calendar(text: str, owner: str, mapper: DomainMapper, existing_uids: set[str]) -> list[dict]:
-    """Parse VEVENTs out of a Takeout .ics into CalendarEvent rows for calendar-events.json."""
+def import_calendar(text: str, owner: str, mapper: DomainMapper, existing_keys: set) -> list[dict]:
+    """Parse VEVENTs out of a Takeout .ics into CalendarEvent rows for calendar-events.json.
+
+    Dedup is keyed on (calendarId, uid), NOT uid alone. An iCalendar UID is unique per event in the
+    SOURCE calendar, so the same export loaded for two different target addresses carries the same
+    UIDs both times — keying on uid alone silently imported zero events the second time round.
+    """
     events: list[dict] = []
     current: dict | None = None
     for line in unfold_ics(text):
@@ -855,9 +860,9 @@ def import_calendar(text: str, owner: str, mapper: DomainMapper, existing_uids: 
             continue
         if line == "END:VEVENT":
             if current and current.get("start") and current.get("uid"):
-                uid = current["uid"]
-                if uid not in existing_uids:
-                    existing_uids.add(uid)
+                key = ("cal:{}".format(owner.lower()), current["uid"])
+                if key not in existing_keys:
+                    existing_keys.add(key)
                     events.append(current)
             current = None
             continue
@@ -1223,7 +1228,9 @@ def main() -> int:
     calendar_events = read_json(cal_path, [])
     cal_before = len(calendar_events)
     cal_baseline_ids = {e.get("id") for e in calendar_events}
-    calendar_uids = {e.get("uid") for e in calendar_events if e.get("uid")}
+    calendar_uids = {
+        (e.get("calendarId"), e.get("uid")) for e in calendar_events if e.get("uid")
+    }
 
     for acct in accounts:
         log("  {} -> {} [{}]".format(acct.source_email, acct.target_email, acct.note or "new"))
