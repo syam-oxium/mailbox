@@ -1,39 +1,49 @@
 name: vps-inspect
 
 # Read-only verification on the Hostinger VPS via the self-hosted runner. Dispatch-only. Never
-# writes. Prints NON-SECRET summaries only (no credential verifiers, DKIM keys, or .env values).
+# writes. Prints NON-SECRET summaries only.
 #
-# This is the ADVERSARIAL check on the oxiumev.com migration: rather than trusting the importer's
-# own tallies, it recounts from the EXPORT ZIPS and compares against what is on disk, per account.
+# Chases down the four discrepancies the recount surfaced: one body-less message, a mailbox one
+# larger than the export's distinct Message-ID count, and three calendars with fewer events than
+# raw BEGIN:VEVENT blocks.
 
 on:
   workflow_dispatch:
     inputs:
-      domain:
-        description: "domain to audit"
-        required: true
-        default: "oxiumev.com"
+      unused:
+        description: "ignored"
+        required: false
+        default: ""
 
 jobs:
   inspect:
     runs-on: [self-hosted, hostinger]
     timeout-minutes: 120
     steps:
-      - name: Recount the export and compare against what landed on disk
+      - name: Explain the audit discrepancies
         run: |
           set +e
           D=$(docker volume inspect email-platform_appdata --format '{{.Mountpoint}}')
-          EXPORT=/root/oxiumevbackup/20260814T021903Z
-          DATA="$D" EXPORT="$EXPORT" DOMAIN='${{ inputs.domain }}' python3 <<'PY'
+          DATA="$D" EXPORT=/root/oxiumevbackup/20260814T021903Z python3 <<'PY'
           import json, os, re, zipfile, collections
+          data, export = os.environ['DATA'], os.environ['EXPORT']
 
-          data, export, domain = os.environ['DATA'], os.environ['EXPORT'], os.environ['DOMAIN'].lower()
-          MSGID = re.compile(rb'^Message-ID:\s*(<[^>]+>)', re.I | re.M)
+          print('=== 1. syamraju: the body-less message ===')
+          doc = json.load(open(os.path.join(data, 'mailboxes', 'syamraju_oxiumev.com.json')))
+          bodies = json.load(open(os.path.join(data, 'mailboxes', 'syamraju_oxiumev.com.bodies.json')))
+          empty = [m for m in doc['messages'] if m.get('id') not in bodies and not m.get('body')]
+          for m in empty:
+              print('  id=%s' % m['id'])
+              print('  subject=%r' % m.get('subject'))
+              print('  from=%r to=%r' % (m.get('from'), m.get('to')))
+              print('  messageIdHeader=%s' % m.get('messageIdHeader'))
+              print('  attachments=%d  snippet=%r' % (len(m.get('attachments') or []), m.get('snippet')))
+          target_mid = empty[0]['messageIdHeader'] if empty else None
 
-          def safe(e): return re.sub(r'[^a-z0-9._+\-]', '_', e.lower())
-
-          def mbox_msgs(fh):
-              sep = re.compile(rb'^From \S* ?(Mon|Tue|Wed|Thu|Fri|Sat|Sun) ')
+          print()
+          print('=== 2. is that message body-less IN THE EXPORT? ===')
+          sep = re.compile(rb'^From \S* ?(Mon|Tue|Wed|Thu|Fri|Sat|Sun) ')
+          def msgs(fh):
               buf, started = bytearray(), False
               for line in fh:
                   if line.startswith(b'From ') and sep.match(line):
@@ -41,76 +51,60 @@ jobs:
                       started = True; continue
                   if started: buf += line
               if started and buf: yield bytes(buf)
-
-          users = {u['email'].lower() for u in json.load(open(os.path.join(data, 'users.json')))}
-          creds = {k.lower() for k in json.load(open(os.path.join(data, 'credentials.json')))}
-          nodes = json.load(open(os.path.join(data, 'drive', 'drive-nodes.json')))
-          by_owner = collections.defaultdict(list)
-          for n in nodes: by_owner[(n.get('ownerEmail') or '').lower()].append(n)
-          cal = json.load(open(os.path.join(data, 'calendar', 'calendar-events.json')))
-          cal_by = collections.Counter(e.get('calendarId') for e in cal)
-
-          accounts = sorted(a for a in os.listdir(export)
-                            if a.lower().endswith('@oxiumev.com') and '.guest.google' not in a.lower())
-
-          print('%-30s %7s %7s %6s   %6s %6s %6s   %5s %5s' % (
-              'account', 'expMsg', 'gotMsg', 'missng', 'expFil', 'gotFil', 'bodies', 'expEv', 'gotEv'))
-          print('-' * 104)
-          problems = []
-          for acct in accounts:
-              local = acct.split('@')[0].lower()
-              target = '%s@%s' % (local, domain)
-              exp_ids, exp_files, exp_events = set(), 0, 0
-              d = os.path.join(export, acct)
-              for zn in sorted(os.listdir(d)):
-                  if not zn.lower().endswith('.zip'): continue
-                  try: zf = zipfile.ZipFile(os.path.join(d, zn))
-                  except Exception as e: problems.append('%s: unreadable %s (%s)' % (target, zn, e)); continue
-                  with zf:
-                      for info in zf.infolist():
-                          if info.is_dir(): continue
-                          parts = info.filename.split('/')
-                          if len(parts) < 2: continue
-                          prod, leaf = parts[1], parts[-1]
-                          if prod == 'Mail' and info.filename.lower().endswith('.mbox'):
-                              with zf.open(info) as fh:
-                                  for raw in mbox_msgs(fh):
-                                      m = MSGID.search(raw[:8192])
-                                      if m: exp_ids.add(m.group(1).decode('utf-8', 'replace').strip())
-                                      else: exp_ids.add('__nomsgid__%d' % len(exp_ids))
-                          elif prod == 'Drive' and leaf != 'archive_browser.html' and not leaf.endswith('-info.json'):
-                              exp_files += 1
-                          elif prod == 'Calendar' and info.filename.lower().endswith('.ics'):
-                              with zf.open(info) as fh:
-                                  exp_events += fh.read().count(b'BEGIN:VEVENT')
-
-              mb_path = os.path.join(data, 'mailboxes', safe(target) + '.json')
-              bodies_path = os.path.join(data, 'mailboxes', safe(target) + '.bodies.json')
-              doc = json.load(open(mb_path)) if os.path.exists(mb_path) else {'messages': []}
-              got_ids = {m.get('messageIdHeader') for m in doc.get('messages', [])}
-              bodies = json.load(open(bodies_path)) if os.path.exists(bodies_path) else {}
-              real_exp = {i for i in exp_ids if not i.startswith('__nomsgid__')}
-              missing = real_exp - got_ids
-              got_files = sum(1 for n in by_owner.get(target, []) if n.get('kind') == 'file')
-              got_ev = cal_by.get('cal:' + target, 0)
-              with_body = sum(1 for m in doc.get('messages', []) if m.get('id') in bodies or m.get('body'))
-
-              print('%-30s %7d %7d %6d   %6d %6d %6d   %5d %5d' % (
-                  target, len(exp_ids), len(doc.get('messages', [])), len(missing),
-                  exp_files, got_files, with_body, exp_events, got_ev))
-
-              if target not in users: problems.append('%s: NO USER RECORD' % target)
-              if target not in creds: problems.append('%s: NO CREDENTIAL' % target)
-              if missing: problems.append('%s: %d exported Message-ID(s) NOT in the mailbox' % (target, len(missing)))
-              if got_files < exp_files: problems.append('%s: drive %d < expected %d' % (target, got_files, exp_files))
-              if doc.get('messages') and with_body < len(doc['messages']):
-                  problems.append('%s: %d message(s) have NO body' % (target, len(doc['messages']) - with_body))
+          found = False
+          d = os.path.join(export, 'syamraju@oxiumev.com')
+          for zn in sorted(os.listdir(d)):
+              if not zn.lower().endswith('.zip') or found: continue
+              with zipfile.ZipFile(os.path.join(d, zn)) as zf:
+                  for info in zf.infolist():
+                      if not info.filename.lower().endswith('.mbox') or found: continue
+                      with zf.open(info) as fh:
+                          for raw in msgs(fh):
+                              if target_mid and target_mid.encode() in raw[:8192]:
+                                  found = True
+                                  print('  RAW MESSAGE (%d bytes), first 700:' % len(raw))
+                                  print('  ' + raw[:700].decode('utf-8', 'replace').replace(chr(10), chr(10) + '  '))
+                                  break
+          if not found: print('  (not located in the export)')
 
           print()
-          print('PROBLEMS: %d' % len(problems))
-          for p in problems: print('  !! ' + p)
-          if not problems: print('  none — every exported message, Drive file and event is accounted for')
+          print('=== 3. sooraj: mailbox 1179 vs 1178 distinct export Message-IDs ===')
+          ids = []
+          d = os.path.join(export, 'sooraj@oxiumev.com')
+          MSGID = re.compile(rb'^Message-ID:\s*(<[^>]+>)', re.I | re.M)
+          for zn in sorted(os.listdir(d)):
+              if not zn.lower().endswith('.zip'): continue
+              with zipfile.ZipFile(os.path.join(d, zn)) as zf:
+                  for info in zf.infolist():
+                      if not info.filename.lower().endswith('.mbox'): continue
+                      with zf.open(info) as fh:
+                          for raw in msgs(fh):
+                              m = MSGID.search(raw[:8192])
+                              ids.append(m.group(1).decode() if m else None)
+          print('  total messages in export mbox: %d' % len(ids))
+          print('  distinct Message-IDs:          %d' % len({i for i in ids if i}))
+          print('  messages with NO Message-ID:   %d' % sum(1 for i in ids if i is None))
+          dupes = [k for k, v in collections.Counter(i for i in ids if i).items() if v > 1]
+          print('  Message-IDs appearing twice:   %d %s' % (len(dupes), dupes[:3]))
+
+          print()
+          print('=== 4. calendars: VEVENT blocks vs imported events ===')
+          for acct in ['niranjana', 'sooraj', 'syamraju']:
+              d = os.path.join(export, acct + '@oxiumev.com')
+              uids, total, no_uid, recur = [], 0, 0, 0
+              for zn in sorted(os.listdir(d)):
+                  if not zn.lower().endswith('.zip'): continue
+                  with zipfile.ZipFile(os.path.join(d, zn)) as zf:
+                      for info in zf.infolist():
+                          if not info.filename.lower().endswith('.ics'): continue
+                          text = zf.open(info).read().decode('utf-8', 'replace')
+                          for block in text.split('BEGIN:VEVENT')[1:]:
+                              total += 1
+                              mu = re.search(r'^UID:(.+)$', block, re.M)
+                              if not mu: no_uid += 1
+                              else: uids.append(mu.group(1).strip())
+                              if re.search(r'^RECURRENCE-ID', block, re.M): recur += 1
+              print('  %-10s VEVENT=%3d  distinct UID=%3d  no-UID=%d  RECURRENCE-ID overrides=%d'
+                    % (acct, total, len(set(uids)), no_uid, recur))
           PY
-          echo "===== disk ====="
-          df -h /
           exit 0
