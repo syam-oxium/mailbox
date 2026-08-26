@@ -7,15 +7,7 @@ vi.mock('next/navigation', () => ({ usePathname: () => pathname.value }));
 
 import { AppRail } from '@app/components/app-rail';
 
-const MODULES = [
-  'Mail',
-  'Calendar',
-  'Chats',
-  'WhatsApp CRM',
-  'Tasks',
-  'Settings',
-  'Support',
-];
+const MODULES = ['Mail', 'Calendar', 'Chats', 'WhatsApp CRM', 'Tasks', 'Settings', 'Support'];
 
 describe('AppRail (workspace app switcher)', () => {
   it('renders a labelled navigation landmark', () => {
