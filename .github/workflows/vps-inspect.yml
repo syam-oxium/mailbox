@@ -1,12 +1,8 @@
 name: vps-inspect
 
-# Read-only. Proves the DMARC allowlist is wired end-to-end in the DEPLOYED build: runs the real
-# pipeline, inside the running container, against the real environment, on an Esri-shaped message.
-#
-# Why not send a crafted SMTP message instead: reproducing Esri's condition needs SPF to PASS for
-# the envelope domain while the From domain is misaligned, which requires控制 of a sending domain's
-# DNS that we do not have. This exercises everything except the SMTP transport, which is already
-# proven by live Gmail/GitHub/SES deliveries.
+# Read-only. Runs the REAL runPipeline from the deployed build, inside the running container, with
+# the daemon's actual environment — proving the DMARC allowlist is wired end to end, and (crucially)
+# that it cannot be used to spoof.
 
 on:
   workflow_dispatch:
@@ -21,16 +17,63 @@ jobs:
     runs-on: [self-hosted, hostinger]
     timeout-minutes: 20
     steps:
-      - name: Container layout
+      - name: Locate the pipeline in the deployed image
         run: |
           set +e
-          echo "=== entrypoint / app files ==="
-          docker exec email-platform-inbound-1 sh -c 'ls -la /app 2>/dev/null || ls -la /usr/src/app 2>/dev/null || ls -la /' | head -25
-          echo "=== node + cwd ==="
-          docker exec email-platform-inbound-1 sh -c 'node -v; pwd'
-          echo "=== the env the daemon actually has ==="
-          docker exec email-platform-inbound-1 sh -c 'echo "INBOUND_DMARC_ALLOWLIST=[$INBOUND_DMARC_ALLOWLIST]"'
-          echo "=== find the built daemon bundle ==="
-          docker exec email-platform-inbound-1 sh -c 'find / -name "*.js" -path "*inbound*" -not -path "*/node_modules/*" 2>/dev/null | head -10'
-          docker exec email-platform-inbound-1 sh -c 'cat /app/package.json 2>/dev/null | head -20'
+          echo "=== /repo ==="
+          docker exec email-platform-inbound-1 sh -c 'ls -la /repo' | head -20
+          echo "=== inbound-security build output ==="
+          docker exec email-platform-inbound-1 sh -c 'ls -la /repo/services/inbound-security 2>/dev/null; ls -la /repo/services/inbound-security/dist 2>/dev/null' | head -25
+          echo "=== how is the daemon started? ==="
+          docker inspect email-platform-inbound-1 --format '{{json .Config.Cmd}} {{json .Config.Entrypoint}}'
+          exit 0
+
+      - name: Run the real pipeline on Esri-shaped messages
+        run: |
+          set +e
+          cat > /tmp/allowlist-check.mjs <<'JS'
+          // Import the pipeline exactly as the daemon does, so this exercises the DEPLOYED build
+          // and the DEPLOYED env — not a copy of the source from the runner's checkout.
+          const mod = await import('/repo/services/inbound-security/dist/index.js')
+            .catch(() => import('/repo/services/inbound-security/src/index.ts'));
+          const { runPipeline, DEFAULT_PIPELINE_CONFIG, dmarcAllowlistFromEnv } = mod;
+
+          const cfg = {
+            ...DEFAULT_PIPELINE_CONFIG,
+            dmarcAllowlist: dmarcAllowlistFromEnv(process.env),
+          };
+          console.log('allowlist the daemon would use:', JSON.stringify(cfg.dmarcAllowlist));
+
+          const base = {
+            id: 'probe', to: ['syamraju@oxiumev.com'],
+            subject: 'Do You Want to Be a Catalyst for Transformation?',
+            body: 'training', attachments: [],
+          };
+
+          const esriReal = runPipeline({
+            ...base, from: 'GISTraining@esri.com',
+            auth: { spf: 'pass', dkim: 'none', dmarc: 'fail', arc: 'none', dmarcDisposition: 'reject' },
+          }, cfg);
+
+          const esriForged = runPipeline({
+            ...base, from: 'GISTraining@esri.com',
+            auth: { spf: 'fail', dkim: 'fail', dmarc: 'fail', arc: 'none', dmarcDisposition: 'reject' },
+          }, cfg);
+
+          const lookalike = runPipeline({
+            ...base, from: 'GISTraining@esri.com.attacker.test',
+            auth: { spf: 'pass', dkim: 'none', dmarc: 'fail', arc: 'none', dmarcDisposition: 'reject' },
+          }, cfg);
+
+          console.log('');
+          console.log('REAL Esri (SPF pass, misaligned)   ->', esriReal.disposition,
+                      '   expected banner   ', esriReal.disposition === 'banner' ? 'PASS' : 'FAIL');
+          console.log('FORGED esri.com (nothing passed)   ->', esriForged.disposition,
+                      '   expected quarantine', esriForged.disposition === 'quarantine' ? 'PASS' : 'FAIL');
+          console.log('LOOKALIKE esri.com.attacker.test   ->', lookalike.disposition,
+                      '   expected quarantine', lookalike.disposition === 'quarantine' ? 'PASS' : 'FAIL');
+          JS
+          docker cp /tmp/allowlist-check.mjs email-platform-inbound-1:/tmp/allowlist-check.mjs
+          docker exec email-platform-inbound-1 node /tmp/allowlist-check.mjs 2>&1 | tail -20
+          docker exec email-platform-inbound-1 rm -f /tmp/allowlist-check.mjs
           exit 0
