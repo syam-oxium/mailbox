@@ -164,7 +164,13 @@ export function MailShell({
 
         <div className="flex min-w-0 flex-1 flex-col">
           <AppTopbar onMenu={() => setNavOpen(true)} title={topbarTitle} />
-          <main id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-hidden outline-none">
+          <main
+            id="main"
+            tabIndex={-1}
+            /* `relative` contains absolutely positioned descendants (notably `sr-only`) so they
+               cannot escape this clip and make the document itself scrollable. */
+            className="relative min-h-0 flex-1 overflow-hidden outline-none"
+          >
             {children}
           </main>
         </div>

@@ -18,7 +18,11 @@ export function PageShell({
   children: ReactNode;
 }) {
   return (
-    <div className="h-full overflow-auto scrollbar-soft bg-background">
+    // `relative` is load-bearing: `sr-only` uses `position: absolute`, and with no positioned
+    // ancestor those boxes resolve against the initial containing block, escape this scroller's
+    // clip, and stretch the DOCUMENT to the full page height — which lets the whole app shell be
+    // scrolled off the window (glaring in the desktop app, which has no browser chrome).
+    <div className="relative h-full overflow-auto scrollbar-soft bg-background">
       <div
         className={`mx-auto w-full px-4 py-6 md:px-8 ${
           width === 'wide' ? 'max-w-6xl' : 'max-w-3xl'
