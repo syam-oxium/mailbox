@@ -503,9 +503,13 @@ export function ChatsView({
       if (!result.ok && optimisticId) {
         const failedId = optimisticId;
         setThread((prev) => prev.filter((m) => m.id !== failedId));
+      } else if (result.ok && opts?.attachments?.some((a) => a.kind === 'event')) {
+        // An event renders as the rich invite card only after server enrichment reads its `.ics`; the
+        // live stream payload can't. Refresh so the sender sees the card instead of a plain file chip.
+        router.refresh();
       }
     },
-    [activeId, me.email, me.name, stopLocalTyping],
+    [activeId, me.email, me.name, stopLocalTyping, router],
   );
 
   const onReact = useCallback(

@@ -7,8 +7,10 @@
  * locale/timezone recomputation and therefore no hydration mismatch.
  */
 
-// Type-only import (erased) — the composer emits these refs; no server code enters the client bundle.
+// Type-only imports (erased) — the composer emits these refs and event attachments carry a parsed
+// invitation; no server code (node:fs via the calendar-invite module) enters the client bundle.
 import type { AttachmentDraftRef } from '@app/lib/chat-attachments';
+import type { CalendarInviteVM } from '@app/lib/calendar-invite';
 
 /** One reaction summary on a message: an emoji, how many people reacted, and whether *I* did. */
 export interface ReactionVM {
@@ -49,6 +51,8 @@ export interface AttachmentVM {
   height?: number;
   durationMs?: number;
   waveform?: number[];
+  /** For a `kind:'event'` attachment: the parsed invitation (built server-side) driving the event card. */
+  calendarInvite?: CalendarInviteVM;
 }
 
 /**

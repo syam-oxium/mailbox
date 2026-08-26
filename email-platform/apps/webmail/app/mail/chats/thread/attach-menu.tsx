@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { cn } from '@email-platform/ui';
-import { Camera, FileAudio, FileText, ImageIcon, Mic } from 'lucide-react';
+import { CalendarClock, Camera, FileAudio, FileText, ImageIcon, Mic } from 'lucide-react';
 
 /**
  * WhatsApp-style attach menu (§ chat-attachments-whatsapp-plan Feature A). A small popover grid of tinted
@@ -16,6 +16,8 @@ export interface AttachMenuProps {
   /** Open a hidden `<input type=file>` with the given `accept` (+ optional multiple / camera capture). */
   onPickFiles: (accept: string, opts?: { multiple?: boolean; capture?: boolean }) => void;
   onRecordVoice: () => void;
+  /** Open the event compose modal (S9) — the composer owns the modal state. */
+  onComposeEvent: () => void;
   onClose: () => void;
   /** Whether the browser can record a voice note (feature-detected by the composer). */
   voiceAvailable: boolean;
@@ -38,6 +40,7 @@ interface Entry {
 export function AttachMenu({
   onPickFiles,
   onRecordVoice,
+  onComposeEvent,
   onClose,
   voiceAvailable,
 }: AttachMenuProps) {
@@ -95,6 +98,13 @@ export function AttachMenu({
       icon: FileAudio,
       tint: 'bg-amber-500/15 text-amber-600',
       onClick: pick(() => onPickFiles('audio/mpeg,audio/mp4,audio/ogg,audio/wav,audio/webm')),
+    },
+    {
+      key: 'event',
+      label: 'Event',
+      icon: CalendarClock,
+      tint: 'bg-teal-500/15 text-teal-600',
+      onClick: pick(onComposeEvent),
     },
     ...(voiceAvailable
       ? [

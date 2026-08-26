@@ -101,9 +101,15 @@ function GuestRow({ guest }: { guest: InviteGuestVM }) {
 export function EventInviteCard({
   messageId,
   invite,
+  onRespond,
 }: {
   messageId: string;
   invite: CalendarInviteVM;
+  /**
+   * Override how an RSVP is submitted. Mail leaves this undefined and uses the mailbox invite action;
+   * chat passes a conversation-scoped action so the response is stored + notified for THAT message.
+   */
+  onRespond?: (response: InviteResponse) => Promise<{ ok: boolean; message?: string }>;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -119,7 +125,9 @@ export function EventInviteCard({
     const previous = response;
     setResponse(partstat); // optimistic
     startTransition(async () => {
-      const result = await respondToInvite(messageId, invite.attachmentId, value);
+      const result = onRespond
+        ? await onRespond(value)
+        : await respondToInvite(messageId, invite.attachmentId, value);
       if (!result.ok) {
         setResponse(previous);
         setError(result.message ?? 'Could not save your response.');

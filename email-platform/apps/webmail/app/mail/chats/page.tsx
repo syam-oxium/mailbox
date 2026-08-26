@@ -1,5 +1,6 @@
 import { platform, ensureSeeded } from '@app/lib/platform';
 import type {
+  Attachment,
   Conversation,
   ChatMessage,
   UserConversationState,
@@ -8,10 +9,17 @@ import type {
 } from '@email-platform/chat';
 import { normalizeEmail } from '@email-platform/chat';
 import { displayName } from '@app/lib/ui-helpers';
+import { buildChatEventInvite } from '@app/lib/chat-event-invites';
 import { ChatsView } from './chats-view';
 import { getActiveHuddle, type ActiveHuddleView } from './huddle/actions';
 import { toAttachmentVM } from './view-models';
-import type { ConversationVM, MessageVM, OrgUserVM, SidebarSectionVM } from './view-models';
+import type {
+  AttachmentVM,
+  ConversationVM,
+  MessageVM,
+  OrgUserVM,
+  SidebarSectionVM,
+} from './view-models';
 
 export const dynamic = 'force-dynamic';
 
@@ -101,7 +109,26 @@ function toReactions(message: ChatMessage, me: string): MessageVM['reactions'] {
     .filter((r) => r.count > 0);
 }
 
-function toMessageVM(message: ChatMessage, me: string, pinnedIds: Set<string>): MessageVM {
+/**
+ * Base attachment VM enriched with the parsed invitation when it is a chat event (S9). A non-event
+ * attachment is returned unchanged; an event whose `.ics` doesn't parse degrades to the base file card.
+ */
+async function toAttachmentVMFor(
+  messageId: string,
+  a: Attachment,
+  viewer: string,
+): Promise<AttachmentVM> {
+  const base = toAttachmentVM(messageId, a);
+  if (a.kind !== 'event') return base;
+  const calendarInvite = await buildChatEventInvite(a, viewer);
+  return calendarInvite ? { ...base, calendarInvite } : base;
+}
+
+async function toMessageVM(
+  message: ChatMessage,
+  me: string,
+  pinnedIds: Set<string>,
+): Promise<MessageVM> {
   return {
     id: message.id,
     conversationId: message.conversationId,
@@ -133,7 +160,11 @@ function toMessageVM(message: ChatMessage, me: string, pinnedIds: Set<string>): 
     // A soft-deleted message shows neither body nor attachments.
     ...(message.deletedAt || !message.attachments?.length
       ? {}
-      : { attachments: message.attachments.map((a) => toAttachmentVM(message.id, a)) }),
+      : {
+          attachments: await Promise.all(
+            message.attachments.map((a) => toAttachmentVMFor(message.id, a, me)),
+          ),
+        }),
   };
 }
 
@@ -221,8 +252,10 @@ export default async function ChatsPage({
   // The active conversation's pinned set (§4.1) marks each row's Pin/Unpin toggle server-side.
   const activePinnedIds = new Set(active?.pinnedMessageIds ?? []);
   const messages: MessageVM[] = active
-    ? (await platform.chat.listMessages(active.id, THREAD_LIMIT, { topLevelOnly: true })).map((m) =>
-        toMessageVM(m, me, activePinnedIds),
+    ? await Promise.all(
+        (await platform.chat.listMessages(active.id, THREAD_LIMIT, { topLevelOnly: true })).map(
+          (m) => toMessageVM(m, me, activePinnedIds),
+        ),
       )
     : [];
 
