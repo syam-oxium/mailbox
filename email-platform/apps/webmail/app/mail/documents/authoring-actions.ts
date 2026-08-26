@@ -9,6 +9,7 @@ import type { ActionResult } from '@app/lib/action-types';
 import type {
   Actor as AuthoringActor,
   BlockDocument,
+  DocumentTheme,
   RecipientBinding,
   RecipientRole,
   VariableDef,
@@ -60,6 +61,7 @@ export interface SaveDocumentPatch {
   roles?: RecipientRole[];
   variableValues?: VariableValues;
   bindings?: RecipientBinding[];
+  theme?: DocumentTheme | null;
 }
 
 /** Autosave the whole editor state (debounced client-side). */
