@@ -47,9 +47,14 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     >
       <body className="min-h-screen bg-background font-sans text-foreground antialiased">
         <script
-          // No-flash theme: apply the saved theme/density before first paint (Doc-2 UI-A11Y-081).
+          // Runs before first paint (Doc-2 UI-A11Y-081): applies the saved theme/density, and flags
+          // the macOS desktop shell so the layout can reserve room for the window's traffic lights.
+          //
+          // The desktop flag has to be set HERE rather than from React: the traffic lights are drawn
+          // by the OS over the top-left of the page, so anything that reserves space for them after
+          // hydration would paint the collision first and then jump.
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem('ep-theme')||'system';var d=localStorage.getItem('ep-density')||'comfortable';var r=document.documentElement;r.classList.remove('dark','hc');var sysDark=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;if(t==='dark'||(t==='system'&&sysDark))r.classList.add('dark');if(t==='hc')r.classList.add('hc');r.dataset.density=d;}catch(e){}})();`,
+            __html: `(function(){try{var t=localStorage.getItem('ep-theme')||'system';var d=localStorage.getItem('ep-density')||'comfortable';var r=document.documentElement;r.classList.remove('dark','hc');var sysDark=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;if(t==='dark'||(t==='system'&&sysDark))r.classList.add('dark');if(t==='hc')r.classList.add('hc');r.dataset.density=d;var ua=navigator.userAgent;if(ua.indexOf('Threadbox-Desktop')>-1&&ua.indexOf('Macintosh')>-1)r.dataset.desktop='mac';}catch(e){}})();`,
           }}
         />
         <a href="#main" className="skip-link">

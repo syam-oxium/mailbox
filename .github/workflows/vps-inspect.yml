@@ -31,11 +31,13 @@ jobs:
       - name: Run the real pipeline on Esri-shaped messages
         run: |
           set +e
-          cat > /tmp/allowlist-check.mjs <<'JS'
+          cat > /tmp/allowlist-check.mts <<'JS'
           // Import the pipeline exactly as the daemon does, so this exercises the DEPLOYED build
           // and the DEPLOYED env — not a copy of the source from the runner's checkout.
-          const mod = await import('/repo/services/inbound-security/dist/index.js')
-            .catch(() => import('/repo/services/inbound-security/src/index.ts'));
+          // The image runs the daemon with tsx (Dockerfile.daemon CMD), so the TypeScript source IS
+          // the deployed artefact — there is no dist/. Run this the same way, via tsx, so we import
+          // exactly the code the daemon is executing.
+          const mod = await import('/repo/services/inbound-security/src/index.ts');
           const { runPipeline, DEFAULT_PIPELINE_CONFIG, dmarcAllowlistFromEnv } = mod;
 
           const cfg = {
@@ -73,7 +75,7 @@ jobs:
           console.log('LOOKALIKE esri.com.attacker.test   ->', lookalike.disposition,
                       '   expected quarantine', lookalike.disposition === 'quarantine' ? 'PASS' : 'FAIL');
           JS
-          docker cp /tmp/allowlist-check.mjs email-platform-inbound-1:/tmp/allowlist-check.mjs
-          docker exec email-platform-inbound-1 node /tmp/allowlist-check.mjs 2>&1 | tail -20
-          docker exec email-platform-inbound-1 rm -f /tmp/allowlist-check.mjs
+          docker cp /tmp/allowlist-check.mts email-platform-inbound-1:/tmp/allowlist-check.mts
+          docker exec -w /repo email-platform-inbound-1 pnpm exec tsx /tmp/allowlist-check.mts 2>&1 | tail -20
+          docker exec email-platform-inbound-1 rm -f /tmp/allowlist-check.mts
           exit 0

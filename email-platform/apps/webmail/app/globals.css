@@ -290,4 +290,56 @@
       scroll-behavior: auto !important;
     }
   }
+
+  /*
+   * macOS desktop shell — reserve the traffic-light strip.
+   *
+   * The desktop window uses `titleBarStyle: 'hiddenInset'`, which hides the title bar but still
+   * draws the close/minimise/zoom buttons over the top-left of the page. Without a reserved strip
+   * they land on top of the app rail's first icon and the account switcher — the buttons are drawn
+   * by the OS, so the app cannot simply paint over them or move them out of the way.
+   *
+   * Scoped entirely to `[data-desktop='mac']`, which only the desktop shell's user agent sets, so a
+   * browser tab and the Windows build (which keeps its native frame) are untouched.
+   */
+  [data-desktop='mac'] {
+    /* Clears lights drawn at y=18..30 in the shipped 0.1.0 shell and at y=12..24 in later builds. */
+    --tbx-titlebar: 36px;
+  }
+
+  [data-desktop='mac'] body {
+    padding-top: var(--tbx-titlebar);
+  }
+
+  /*
+   * The strip itself: draggable, so the window can still be moved. `hiddenInset` leaves no native
+   * title bar to grab, and without an app-region the window would be stuck in place.
+   *
+   * z-index stays at 1 deliberately. A drag region is not clickable, so it must never sit above a
+   * dialog — dialogs are `position: fixed` and ignore the body padding, so their top edge would
+   * otherwise fall inside an inert strip.
+   */
+  [data-desktop='mac'] body::before {
+    content: '';
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: var(--tbx-titlebar);
+    background: hsl(var(--background));
+    -webkit-app-region: drag;
+    z-index: 1;
+  }
+
+  /*
+   * Viewport-height utilities must lose the reserved strip, or the app renders 36px taller than the
+   * window and the bottom of the mail list is cut off. Specificity (0,2,0) beats Tailwind's (0,1,0).
+   */
+  [data-desktop='mac'] .h-screen {
+    height: calc(100vh - var(--tbx-titlebar));
+  }
+
+  [data-desktop='mac'] .min-h-screen {
+    min-height: calc(100vh - var(--tbx-titlebar));
+  }
 }

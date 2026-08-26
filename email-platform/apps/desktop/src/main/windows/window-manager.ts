@@ -101,8 +101,12 @@ export class WindowManager {
       autoHideMenuBar: process.platform !== 'darwin',
       // macOS: keep the traffic lights but drop the title bar so the web app's own top bar is the
       // only header. Windows keeps the native frame, which is what users there expect.
+      //
+      // The lights are drawn by the OS ON TOP of the page, so the web app reserves a strip for them
+      // (`--tbx-titlebar`, 36px, in globals.css). `y` centres the 12px buttons in that strip; keep
+      // the two in step or the lights land on the app rail's first icon and the account switcher.
       ...(process.platform === 'darwin'
-        ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 18 } }
+        ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 12 } }
         : {}),
       webPreferences: {
         preload: preloadPath,
