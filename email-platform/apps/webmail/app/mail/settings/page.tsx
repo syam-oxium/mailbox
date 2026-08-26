@@ -9,6 +9,7 @@ import {
 } from '@app/lib/external-mail-vm';
 import { SettingsForm } from './settings-form';
 import { ExternalAccountsManager } from './external-accounts';
+import { MailAppsPanel } from './mail-apps';
 import { ThemeControls } from '@app/components/theme-controls';
 import { FolderManager } from './folder-manager';
 import { SignatureManager } from '@app/components/signature-manager';
@@ -55,6 +56,19 @@ export default async function SettingsPage({
           detail: searchParams.mailErrorDetail,
         }
       : null;
+
+  // Mail-app (POP3/SMTP) access details. The advertised hostname is the deployment's mail host —
+  // MAIL_CLIENT_HOSTNAME (set for webmail alongside the protocol daemon), with the MX host as a
+  // fallback. Absent both (demo/local) the card renders its "not enabled" state.
+  const mailAppsHost =
+    process.env.MAIL_CLIENT_HOSTNAME?.trim() || process.env.MAIL_MX?.split(':')[0]?.trim() || null;
+  const mailAppsVM = {
+    host: mailAppsHost,
+    username: platform.owner,
+    popPort: 995,
+    smtpPort: 587,
+    smtpAltPort: 465,
+  };
 
   // Render the org-wide signature template for THIS user (same as the composer does), so the
   // Signatures section can show the "Company signature" the composer seeds by default.
@@ -107,6 +121,19 @@ export default async function SettingsPage({
               oauthProviders={oauthProviders}
               notice={mailNotice}
             />
+          </CardContent>
+        </Card>
+
+        <Card className="shadow-card">
+          <CardHeader>
+            <CardTitle>Use in other mail apps</CardTitle>
+            <CardDescription>
+              Get this mailbox on your phone or desktop mail app — Apple Mail, Outlook, Thunderbird,
+              or anything that speaks POP3/SMTP.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <MailAppsPanel vm={mailAppsVM} />
           </CardContent>
         </Card>
 

@@ -40,7 +40,8 @@
     ".next-meet/types/**/*.ts",
     ".next-build-check/types/**/*.ts",
     ".next-drive/types/**/*.ts",
-    ".next-build-drive/types/**/*.ts"
+    ".next-build-drive/types/**/*.ts",
+    ".next-protocol/types/**/*.ts"
   ],
   "exclude": ["node_modules"]
 }

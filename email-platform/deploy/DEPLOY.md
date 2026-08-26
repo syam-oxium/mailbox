@@ -56,6 +56,23 @@ Already open from M0: `3478/udp+tcp` (STUN). M1 adds the two ranges above and th
 `HUDDLE_EXTERNAL_IP` in `.env` MUST be the VPS public IP (`187.127.189.84`) — it is both coturn's
 `--external-ip` and the SFU's mediasoup `announcedIp`; wrong value = no media (the #1 self-hosting bug).
 
+## Mail-app protocol firewall (POP3S + SMTP submission)
+
+The `protocol` container serves phone/desktop mail apps directly (Caddy cannot front raw TCP), so its
+host ports need their own Accept rules in the Hostinger VPS panel firewall (default-deny — traffic to
+an unlisted port is silently dropped, which looks exactly like a broken daemon):
+
+| Port(s) | Proto | Service  | Why                                                                  |
+|---------|-------|----------|----------------------------------------------------------------------|
+| `995`   | TCP   | protocol | POP3S — mail apps fetching the inbox (implicit TLS).                 |
+| `587`   | TCP   | protocol | SMTP submission (STARTTLS) — mail apps sending.                      |
+| `465`   | TCP   | protocol | SMTP submission (implicit TLS) — alternative submission port.        |
+
+TLS: Caddy obtains/renews the certificate for `MAIL_HOSTNAME` (mail-host site block in the Caddyfile;
+the A record already exists — it's the MX target) and the daemon reads it from the `caddy_data`
+volume, waiting at startup until the first issuance lands. No new DNS is needed: clients use the
+same `mail.<platform-domain>` host the MX already points at.
+
 ## Secrets / variables
 
 The self-hosted flow needs **no SSH secrets**. `VPS_HOST/USER/SSH_KEY/SSH_PORT` secrets remain set but are

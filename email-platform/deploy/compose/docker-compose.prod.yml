@@ -22,6 +22,7 @@ x-app-env: &app-env
   DOMAIN_STORE_PATH: /data/domains.json
   MAILBOX_STORE_DIR: /data/mailboxes
   INBOUND_SECRET: ${INBOUND_SECRET:?set INBOUND_SECRET in .env}
+  PROTOCOL_SECRET: ${PROTOCOL_SECRET:-}
   SMTP_HOST: postfix
   SMTP_PORT: '587'
   MAIL_PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-}
@@ -48,6 +49,9 @@ services:
       WEBMAIL_DOMAIN: ${WEBMAIL_DOMAIN:?set WEBMAIL_DOMAIN in .env}
       ADMIN_DOMAIN: ${ADMIN_DOMAIN:?set ADMIN_DOMAIN in .env}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+      # Caddy also obtains the mail hostname's certificate for the protocol daemon (parity with
+      # docker-compose.yml — requires the Caddyfile's mail-host site block).
+      MAIL_CERT_DOMAIN: ${MAIL_HOSTNAME:-mail.${PLATFORM_DOMAIN:-localhost}}
     volumes:
       # Caddyfile sits next to this compose file on the VPS (scp'd by CI).
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
@@ -97,6 +101,31 @@ services:
       WEBMAIL_INBOUND_URL: http://webmail:3000/api/inbound
     ports:
       - '25:25'
+    depends_on:
+      - webmail
+
+  # Parity with docker-compose.yml (the ACTIVE deploy file — this GHCR variant is reference-only):
+  # user-facing POP3S + authenticated SMTP submission for phone/desktop mail apps.
+  protocol:
+    image: ${IMAGE_PREFIX:?set IMAGE_PREFIX in .env}/mailbox-protocol:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      NODE_ENV: production
+      POP3S_PORT: '995'
+      SUBMISSION_TLS_PORT: '465'
+      SUBMISSION_STARTTLS_PORT: '587'
+      WEBMAIL_PROTOCOL_URL: http://webmail:3000
+      PROTOCOL_SECRET: ${PROTOCOL_SECRET:-}
+      INBOUND_SECRET: ${INBOUND_SECRET:?set INBOUND_SECRET in .env}
+      MAIL_CLIENT_HOSTNAME: ${MAIL_HOSTNAME:-mail.${PLATFORM_DOMAIN:-localhost}}
+      PROTOCOL_TLS_CADDY_DIR: /caddy-certs/caddy/certificates
+    volumes:
+      - caddy_data:/caddy-certs:ro
+    ports:
+      - '995:995'
+      - '465:465'
+      - '587:587'
     depends_on:
       - webmail
 

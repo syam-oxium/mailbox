@@ -322,7 +322,11 @@ export class MailboxService {
     const to = input.to.filter(Boolean);
     const cc = (input.cc ?? []).filter(Boolean);
     const bcc = (input.bcc ?? []).filter(Boolean);
-    if (to.length === 0) throw new ValidationError('Add at least one recipient');
+    // Any recipient field will do: Cc-only and Bcc-only ("undisclosed recipients") messages are
+    // valid mail — protocol clients (Thunderbird, iOS Mail) send them routinely.
+    if (to.length + cc.length + bcc.length === 0) {
+      throw new ValidationError('Add at least one recipient');
+    }
     this.assertAttachmentSize(input.attachments);
 
     const attachments = await hydrateAttachments(this.deps.blobs, input.attachments);
@@ -456,7 +460,9 @@ export class MailboxService {
     const to = input.to.filter(Boolean);
     const cc = (input.cc ?? []).filter(Boolean);
     const bcc = (input.bcc ?? []).filter(Boolean);
-    if (to.length === 0) throw new ValidationError('A reply needs at least one recipient');
+    if (to.length + cc.length + bcc.length === 0) {
+      throw new ValidationError('A reply needs at least one recipient');
+    }
     this.assertAttachmentSize(input.attachments);
 
     const attachments = await hydrateAttachments(this.deps.blobs, input.attachments);
