@@ -5,9 +5,7 @@ import { usePathname } from 'next/navigation';
 import { cn } from '@email-platform/ui';
 import {
   Inbox,
-  Users,
   CalendarDays,
-  Contact,
   MessageSquare,
   MessagesSquare,
   ListTodo,
@@ -37,9 +35,7 @@ function isMailModuleActive(pathname: string): boolean {
 
 const TOP: readonly RailModule[] = [
   { href: '/mail/Inbox', label: 'Mail', icon: Inbox, isActive: isMailModuleActive },
-  { href: '/mail/shared', label: 'Team inbox', icon: Users },
   { href: '/mail/calendar', label: 'Calendar', icon: CalendarDays },
-  { href: '/mail/contacts', label: 'Contacts', icon: Contact },
   { href: '/mail/chats', label: 'Chats', icon: MessageSquare },
   { href: '/mail/crm', label: 'WhatsApp CRM', icon: MessagesSquare },
   { href: '/mail/meet', label: 'Meet', icon: Video },

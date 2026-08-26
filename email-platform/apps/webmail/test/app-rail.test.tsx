@@ -9,9 +9,7 @@ import { AppRail } from '@app/components/app-rail';
 
 const MODULES = [
   'Mail',
-  'Team inbox',
   'Calendar',
-  'Contacts',
   'Chats',
   'WhatsApp CRM',
   'Tasks',
@@ -33,13 +31,16 @@ describe('AppRail (workspace app switcher)', () => {
       expect(screen.getByRole('link', { name: label })).toBeInTheDocument();
     }
     expect(screen.getByRole('link', { name: 'Mail' })).toHaveAttribute('href', '/mail/Inbox');
-    expect(screen.getByRole('link', { name: 'Team inbox' })).toHaveAttribute(
-      'href',
-      '/mail/shared',
-    );
     expect(screen.getByRole('link', { name: 'Tasks' })).toHaveAttribute('href', '/mail/tasks');
     expect(screen.getByRole('link', { name: 'WhatsApp CRM' })).toHaveAttribute('href', '/mail/crm');
     expect(screen.getByRole('link', { name: 'Support' })).toHaveAttribute('href', '/mail/support');
+  });
+
+  it('does not render the retired Team inbox and Contacts modules', () => {
+    pathname.value = '/mail/Inbox';
+    render(<AppRail />);
+    expect(screen.queryByRole('link', { name: 'Team inbox' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Contacts' })).not.toBeInTheDocument();
   });
 
   it('marks Mail active on a system-folder route', () => {

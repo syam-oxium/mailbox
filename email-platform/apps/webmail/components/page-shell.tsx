@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 /**
  * Consistent scroll container + page header for the secondary modules (Settings, Calendar,
- * Contacts, Team inbox). The shell's <main> is overflow-hidden, so each page owns its own scroll.
+ * Support). The shell's <main> is overflow-hidden, so each page owns its own scroll.
  */
 export function PageShell({
   title,
