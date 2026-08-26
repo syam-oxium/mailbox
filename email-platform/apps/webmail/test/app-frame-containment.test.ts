@@ -23,7 +23,10 @@ function classesContaining(source: string, marker: string): string {
 
 describe('app frame containment', () => {
   it("contains the shell's main region, which clips every module", () => {
-    const classes = classesContaining(read('../components/mail-shell.tsx'), 'flex-1 overflow-hidden');
+    const classes = classesContaining(
+      read('../components/mail-shell.tsx'),
+      'flex-1 overflow-hidden',
+    );
     expect(classes).toContain('relative');
   });
 
