@@ -20,6 +20,7 @@
     }
   },
   "scripts": {
+    "prepare": "git -C .. config core.hooksPath .githooks 2>/dev/null || true",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "turbo run lint",

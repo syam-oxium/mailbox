@@ -1,0 +1,46 @@
+#!/bin/bash
+#
+# Format staged files with Prettier before they are committed.
+#
+# `pnpm verify` starts with `prettier --check`, so a single unformatted file fails CI before lint,
+# typecheck, tests or build ever run — you learn nothing about whether the code is actually sound.
+# That turned `main` red twice on 2026-08-26 (app-frame-containment.test.ts, app-rail.test.tsx), and
+# because deploy does not wait on CI, both red commits shipped to production anyway.
+#
+# FAIL-OPEN ON PURPOSE. Several agents commit in parallel worktrees here; a hook that can block a
+# commit would wedge all of them at once. Every failure path below exits 0 and lets the commit
+# through — the worst case is the status quo (CI catches it), never a stuck repository.
+
+set -uo pipefail
+
+# Prettier lives in the pnpm workspace. A worktree without node_modules simply skips.
+PRETTIER="email-platform/node_modules/.bin/prettier"
+[ -x "$PRETTIER" ] || exit 0
+
+# Files with UNSTAGED changes are skipped: `git add` below would otherwise sweep unrelated
+# working-tree edits into the commit, which is not the hook's business.
+unstaged="$(git diff --name-only)"
+
+files=()
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  [ -f "$f" ] || continue
+  case "$f" in
+    *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs|*.json|*.md|*.css|*.yml|*.yaml) ;;
+    *) continue ;;
+  esac
+  # Skip partially-staged files (see above).
+  if printf '%s\n' "$unstaged" | grep -qxF "$f"; then continue; fi
+  files+=("$f")
+done < <(git diff --cached --name-only --diff-filter=ACMR)
+
+[ "${#files[@]}" -eq 0 ] && exit 0
+
+# --ignore-unknown so an extension Prettier does not own is skipped rather than erroring.
+if ! "$PRETTIER" --write --ignore-unknown --log-level warn "${files[@]}" >/dev/null 2>&1; then
+  echo "pre-commit: prettier could not format some staged files; committing them as-is." >&2
+  exit 0
+fi
+
+git add -- "${files[@]}" || true
+exit 0

@@ -92,7 +92,7 @@
         "CHAT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/d4a5ae0e-d5db-445f-bb84-64f430d219da/scratchpad/preview-appdata/chat",
         "CHAT_ATTACHMENT_TOKEN_SECRET=devpreviewsecret0123456789abcdef",
         "HUDDLE_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox/d4a5ae0e-d5db-445f-bb84-64f430d219da/scratchpad/preview-appdata/huddle",
-        "HUDDLE_TICKET_SECRET=meetdevticketsecret0123456789ab",
+        "HUDDLE_TICKET_SECRET=devpreviewticket0123456789abcdef",
         "HUDDLE_WS_URL=ws://127.0.0.1:4141/huddle/ws",
         "pnpm",
         "--dir",

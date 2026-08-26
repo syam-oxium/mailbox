@@ -1,0 +1,12 @@
+# Historical findings audited and confirmed NOT to be real credentials.
+# Each line is a gitleaks finding fingerprint (commit:file:rule:line); these pin the
+# exact historical occurrences so full-history scans pass, without allowlisting the
+# files, rules, or commits more broadly. Both values were replaced in the working
+# tree with low-entropy placeholders that no longer pattern-match.
+#
+# Dev-preview huddle ticket secret in the local launch config (never used in
+# production — prod reads HUDDLE_TICKET_SECRET from the VPS .env):
+9fbf4e8ee86a7a5eb795eab8de74a0691c055558:.claude/launch.json:generic-api-key:95
+# Invented domain-verification token in a docs example (verification tokens are
+# published in public DNS TXT records by design; the example never matched real data):
+5e90979636938b30e282449113b85748c2c43bcc:email-platform/docs/deep-dive/identity-directory.md:generic-api-key:359
