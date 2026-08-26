@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { NotificationEvent, PromptChoice } from '@email-platform/notifications';
 import { recordNotificationChoice } from '@app/lib/notification-actions';
+import { createCoalescer } from '@app/lib/coalesce';
 import { useBrowserNotifications } from './use-browser-notifications';
 import { shouldShowPrompt } from './notification-display';
 import { NotificationPrompt } from './notification-prompt';
@@ -20,6 +21,12 @@ import { NotificationPrompt } from './notification-prompt';
  *     notification for each addressed event. Clicking one focuses the tab and routes to the event's
  *     href — for huddles that is the auto-join deep link, so the click lands in the call.
  */
+/**
+ * How long to wait for a burst of deliveries to settle before refetching the route tree. Long enough
+ * to absorb a batch of mail landing together, short enough that the counts still feel live.
+ */
+const REFRESH_COALESCE_MS = 500;
+
 export function NotificationRuntime({ mayPrompt }: { mayPrompt: boolean }) {
   const router = useRouter();
   const navigate = useCallback((href: string) => router.push(href), [router]);
@@ -52,6 +59,16 @@ export function NotificationRuntime({ mayPrompt }: { mayPrompt: boolean }) {
     }
   }, [answer, requestPermission]);
 
+  // New mail changes the sidebar's unread counts — and, in the desktop app, the dock/taskbar badge
+  // that mirrors them — so the route tree has to be refetched or an idle window shows a stale count
+  // until the user clicks something. Coalesced because a refresh re-runs the whole mail layout's
+  // server work, and mail arrives in bursts: ten messages should cost one refresh, not ten.
+  const refresh = useMemo(
+    () => createCoalescer(() => router.refresh(), REFRESH_COALESCE_MS),
+    [router],
+  );
+  useEffect(() => refresh.cancel, [refresh]);
+
   // Live stream: only worth opening once the browser will actually display notifications.
   useEffect(() => {
     if (permission !== 'granted') return;
@@ -60,10 +77,7 @@ export function NotificationRuntime({ mayPrompt }: { mayPrompt: boolean }) {
       try {
         const event = JSON.parse(ev.data) as NotificationEvent;
         show(event);
-        // New mail changes the sidebar's unread counts — and, in the desktop app, the dock/taskbar
-        // badge that mirrors them. Without this refresh both stay at whatever the last navigation
-        // rendered, so an idle window shows a stale count until the user clicks something.
-        if (event.kind === 'mail.received') router.refresh();
+        if (event.kind === 'mail.received') refresh.schedule();
       } catch {
         // A malformed frame must never break the stream.
       }
@@ -73,7 +87,7 @@ export function NotificationRuntime({ mayPrompt }: { mayPrompt: boolean }) {
       source.removeEventListener('message', onMessage);
       source.close();
     };
-  }, [permission, router, show]);
+  }, [permission, refresh, show]);
 
   return (
     <NotificationPrompt
