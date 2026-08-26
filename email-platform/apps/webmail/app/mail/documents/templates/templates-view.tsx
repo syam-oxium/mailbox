@@ -2,12 +2,11 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { Badge, Button, cn } from '@email-platform/ui';
-import { FilePlus2, FileText, LayoutTemplate, Stamp, Trash2 } from 'lucide-react';
+import { Badge, Button } from '@email-platform/ui';
+import { FilePlus2, LayoutTemplate, Stamp, Trash2 } from 'lucide-react';
 import {
   createBlankDocument,
   createDocumentFromTemplate,
-  deleteAuthoredDocument,
   deleteTemplate,
 } from '../authoring-actions';
 import { EStampDialog } from './estamp-dialog';
@@ -20,26 +19,7 @@ export interface TemplateItem {
   preview: string;
 }
 
-export interface DraftItem {
-  id: string;
-  title: string;
-  blocks: number;
-  updatedAt: string;
-}
-
-function formatWhen(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' });
-}
-
-export function TemplatesView({
-  templates,
-  drafts,
-}: {
-  templates: TemplateItem[];
-  drafts: DraftItem[];
-}) {
+export function TemplatesView({ templates }: { templates: TemplateItem[] }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -126,43 +106,6 @@ export function TemplatesView({
           ))}
         </div>
       </section>
-
-      {drafts.length > 0 && (
-        <section>
-          <h2 className="mb-3 text-sm font-semibold text-muted-foreground">Your drafts</h2>
-          <ul className="space-y-2">
-            {drafts.map((d) => (
-              <li
-                key={d.id}
-                className={cn(
-                  'flex items-center gap-3 rounded-2xl border border-border bg-card p-3 shadow-soft transition-shadow hover:shadow-card',
-                )}
-              >
-                <FileText className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <button
-                  onClick={() => router.push(`/mail/documents/editor/${d.id}`)}
-                  className="min-w-0 flex-1 text-left"
-                >
-                  <p className="truncate font-medium">{d.title}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {d.blocks} block{d.blocks === 1 ? '' : 's'} · edited {formatWhen(d.updatedAt)}
-                  </p>
-                </button>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`Delete draft ${d.title}`}
-                  disabled={pending}
-                  className="text-muted-foreground hover:text-destructive"
-                  onClick={() => open(() => deleteAuthoredDocument(d.id))}
-                >
-                  <Trash2 className="size-4" aria-hidden="true" />
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
     </div>
   );
 }

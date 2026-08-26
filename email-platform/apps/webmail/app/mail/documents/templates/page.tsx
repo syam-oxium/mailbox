@@ -2,17 +2,14 @@ import { platform, ensureSeeded } from '@app/lib/platform';
 import { currentAuthoringActor } from '@app/lib/authoring-actor';
 import { flattenBlocks, runsToPlainText } from '@email-platform/doc-authoring/domain/blocks';
 import { PageShell } from '@app/components/page-shell';
-import { TemplatesView, type DraftItem, type TemplateItem } from './templates-view';
+import { TemplatesView, type TemplateItem } from './templates-view';
 
 export const dynamic = 'force-dynamic';
 
 export default async function TemplatesPage() {
   await ensureSeeded();
   const actor = currentAuthoringActor();
-  const [templates, drafts] = await Promise.all([
-    platform.authoring.listTemplates(actor),
-    platform.authoring.listDocuments(actor),
-  ]);
+  const templates = await platform.authoring.listTemplates(actor);
 
   const templateItems: TemplateItem[] = templates.map((t) => ({
     id: t.id,
@@ -27,17 +24,13 @@ export default async function TemplatesPage() {
       .join(' · '),
   }));
 
-  const draftItems: DraftItem[] = drafts
-    .filter((d) => d.status === 'draft')
-    .map((d) => ({ id: d.id, title: d.title, blocks: d.content.length, updatedAt: d.updatedAt }));
-
   return (
     <PageShell
-      title="Create a document"
-      description="Start from a blank document or one of your templates."
+      title="Templates"
+      description="Reusable starting points — use one to create a new document."
       width="wide"
     >
-      <TemplatesView templates={templateItems} drafts={draftItems} />
+      <TemplatesView templates={templateItems} />
     </PageShell>
   );
 }
