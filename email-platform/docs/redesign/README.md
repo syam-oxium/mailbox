@@ -36,6 +36,33 @@ Everything else is panels over those three plus the document lifecycle
 (Draft → Sent → Viewed → Completed/Declined/Expired), which drives the home list's
 status tabs, the automations (expiration, reminders, renewal), and the send gates.
 
+## Delivery status (2026-08-27, branch claude/document-section-redesign)
+
+Delivered on this branch, verified end-to-end in the running app and by unit tests
+(doc-authoring 69, documents 46, webmail 747):
+
+- **Editor** — the five-zone shell (top bar, modal context toolbar, paged canvas,
+  exclusive panel slot, icon rail); pointer drag & drop with the full charted grammar
+  (ghost chip, blue indicators, columns by side-drop); mark-preserving rich text over
+  `Run[]` with live variable chips; floating dark block toolbars; global undo/redo;
+  auto-focused insertion; panels for Content (two-tier palette), field properties,
+  Recipients (signing order), Variables (derived groups), Library, Design, Info.
+- **Domain/renderer** — dropdown + radio field types with options; document themes
+  (font family, accent, sizes) rendered into the PDF; styled-run drawing via a shared
+  measure/draw line-breaker; embedded PNG/JPEG images; per-type field renderings.
+- **Legal loop** — signer field specs denormalized onto the envelope, values collected
+  on `/sign` with required gates, validated by `cleanFieldValues`, persisted on the
+  signer, and printed on the sealed certificate page.
+- **Lifecycle** — envelope expiration (signing refused after lapse, record intact),
+  auto reminders via `runReminderPass` on the platform pump, sentence-style lifecycle
+  controls in the send dialog; append-only draft revisions with restore-as-new-head;
+  content library (save/insert block bundles); draft PDF download; unified Documents
+  home with status tabs and the dialog create flow.
+
+Still open (from Part VIII of the blueprint): comments/collaboration, pricing-table
+block with totals, free-positioned fields (renderer + signer overlay), template
+sharing, document analytics, PAdES/LTV (phase 2 as before).
+
 ## Ground rules for the rebuild
 
 - `services/documents`, `services/doc-authoring`, and `services/e-stamping` never import
