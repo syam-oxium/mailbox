@@ -7,21 +7,8 @@
  */
 
 import { Button, cn } from '@email-platform/ui';
-import {
-  Bold,
-  Braces,
-  Eye,
-  Italic,
-  PenLine,
-  Redo2,
-  Underline,
-  Undo2,
-} from 'lucide-react';
-import type {
-  Block,
-  HeadingBlock,
-  TextBlock,
-} from '@email-platform/doc-authoring/domain/blocks';
+import { Bold, Braces, Eye, Italic, PenLine, Redo2, Underline, Undo2 } from 'lucide-react';
+import type { Block, HeadingBlock, TextBlock } from '@email-platform/doc-authoring/domain/blocks';
 import { paginate } from '@email-platform/doc-authoring/domain/blocks';
 import { findAnywhere, updateAnywhere } from './block-ops';
 import { useEditor } from './editor-context';
@@ -86,9 +73,7 @@ export function ContextToolbar({
       <span
         className={cn(
           'flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium',
-          readOnly
-            ? 'bg-muted text-muted-foreground'
-            : 'bg-primary/10 text-primary',
+          readOnly ? 'bg-muted text-muted-foreground' : 'bg-primary/10 text-primary',
         )}
       >
         <PenLine className="size-3" aria-hidden="true" />
@@ -122,7 +107,9 @@ function RichTextControls({ block }: { block: Block }) {
     <>
       <select
         value={current}
-        onChange={(e) => setStyle(e.target.value === 'text' ? 'text' : (Number(e.target.value) as 1 | 2 | 3))}
+        onChange={(e) =>
+          setStyle(e.target.value === 'text' ? 'text' : (Number(e.target.value) as 1 | 2 | 3))
+        }
         aria-label="Paragraph style"
         className="h-7 rounded-md border border-input bg-transparent px-1.5 text-xs"
       >

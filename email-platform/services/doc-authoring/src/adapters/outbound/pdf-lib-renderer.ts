@@ -142,7 +142,12 @@ interface Fonts {
 
 const FONT_NAMES: Record<
   ThemeFontFamily,
-  { regular: StandardFonts; bold: StandardFonts; oblique: StandardFonts; boldOblique: StandardFonts }
+  {
+    regular: StandardFonts;
+    bold: StandardFonts;
+    oblique: StandardFonts;
+    boldOblique: StandardFonts;
+  }
 > = {
   helvetica: {
     regular: StandardFonts.Helvetica,
@@ -214,7 +219,8 @@ function layoutRuns(runs: Run[], fonts: Fonts, size: number, maxWidth: number): 
         tokens.push({ text: w, font, underline, newlineBefore: p > 0 && i === 0 }),
       );
       // A newline inside a run with no following word still forces a break.
-      if (p > 0 && words.length === 0) tokens.push({ text: '', font, underline, newlineBefore: true });
+      if (p > 0 && words.length === 0)
+        tokens.push({ text: '', font, underline, newlineBefore: true });
     });
   }
   if (tokens.length === 0) return [{ words: [] }];
@@ -227,11 +233,20 @@ function layoutRuns(runs: Run[], fonts: Fonts, size: number, maxWidth: number): 
     const current = lines[lines.length - 1]!;
     const needed = current.words.length > 0 ? spaceW + width : width;
     if (token.newlineBefore || (current.words.length > 0 && lineWidth + needed > maxWidth)) {
-      lines.push({ words: token.text ? [{ text: token.text, font: token.font, width, underline: token.underline }] : [] });
+      lines.push({
+        words: token.text
+          ? [{ text: token.text, font: token.font, width, underline: token.underline }]
+          : [],
+      });
       lineWidth = width;
     } else {
       if (token.text)
-        current.words.push({ text: token.text, font: token.font, width, underline: token.underline });
+        current.words.push({
+          text: token.text,
+          font: token.font,
+          width,
+          underline: token.underline,
+        });
       lineWidth += needed;
     }
   }
@@ -277,7 +292,11 @@ async function embedImages(doc: PDFDocument, content: Block[]): Promise<ImageMap
 }
 
 /** Drawn image size at strip width `w` (mirrored by measure): fraction of width, page-capped. */
-function imageDims(embedded: EmbeddedImage, widthFraction: number, w: number): { w: number; h: number } {
+function imageDims(
+  embedded: EmbeddedImage,
+  widthFraction: number,
+  w: number,
+): { w: number; h: number } {
   const maxH = PAGE_H - MARGIN * 2 - 20;
   let drawW = Math.max(20, Math.min(1, widthFraction) * w);
   let drawH = drawW / embedded.ratio;
@@ -499,7 +518,12 @@ class Layout {
   }
 
   /** A single 12pt checkbox square with its label on one line. */
-  checkboxField(roleName: string, label: string, required: boolean, color: ReturnType<typeof rgb>): void {
+  checkboxField(
+    roleName: string,
+    label: string,
+    required: boolean,
+    color: ReturnType<typeof rgb>,
+  ): void {
     this.ensure(28);
     const box = 12;
     this.page.drawRectangle({
@@ -511,7 +535,12 @@ class Layout {
       borderWidth: 1.2,
     });
     this.page.drawText(
-      fitText(`${label}${required ? ' *' : ''} — ${roleName}`, this.fonts.regular, 10, this.w - box - 8),
+      fitText(
+        `${label}${required ? ' *' : ''} — ${roleName}`,
+        this.fonts.regular,
+        10,
+        this.w - box - 8,
+      ),
       {
         x: this.x0 + box + 8,
         y: this.y - box - 1,
@@ -599,7 +628,12 @@ class Layout {
   ): void {
     // Ellipsize — a long role/label combination must not draw across a neighbouring column.
     this.page.drawText(
-      fitText(`${roleName} · ${label}${required ? ' *' : ''}`.toUpperCase(), this.fonts.bold, 8, this.w),
+      fitText(
+        `${roleName} · ${label}${required ? ' *' : ''}`.toUpperCase(),
+        this.fonts.bold,
+        8,
+        this.w,
+      ),
       {
         x: this.x0,
         y: this.y - 8,
@@ -786,7 +820,8 @@ function measureBlock(
       return measureField(block);
     case 'image': {
       const embedded = images.get(block.id);
-      if (!embedded) return wrapText('[image]', fonts.regular, 9, width).length * (9 * LINE_FACTOR) + 6;
+      if (!embedded)
+        return wrapText('[image]', fonts.regular, 9, width).length * (9 * LINE_FACTOR) + 6;
       return imageDims(embedded, block.width, width).h + 8;
     }
     case 'section':

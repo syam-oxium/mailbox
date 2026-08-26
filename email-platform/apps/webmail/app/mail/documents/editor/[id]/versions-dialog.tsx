@@ -61,7 +61,11 @@ export function VersionsDialog({
   }, [open, documentId]);
 
   const restore = async (at: string) => {
-    if (!window.confirm(`Restore the version from ${formatAt(at)}? The current state is kept as a snapshot.`))
+    if (
+      !window.confirm(
+        `Restore the version from ${formatAt(at)}? The current state is kept as a snapshot.`,
+      )
+    )
       return;
     setBusy(true);
     setError(null);

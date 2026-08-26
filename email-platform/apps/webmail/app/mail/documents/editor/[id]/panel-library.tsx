@@ -80,8 +80,8 @@ export function LibraryPanel() {
       <header>
         <h3 className="text-sm font-semibold">Library</h3>
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-          Reusable content you can insert into any document. Inserted blocks are independent
-          copies, appended at the end.
+          Reusable content you can insert into any document. Inserted blocks are independent copies,
+          appended at the end.
         </p>
       </header>
 
@@ -188,9 +188,7 @@ function ItemCard({
           <Trash2 className="size-3.5" aria-hidden="true" />
         </Button>
       </div>
-      {item.preview && (
-        <p className="line-clamp-2 text-xs text-muted-foreground">{item.preview}</p>
-      )}
+      {item.preview && <p className="line-clamp-2 text-xs text-muted-foreground">{item.preview}</p>}
       <p className="text-[10px] uppercase tracking-wide text-muted-foreground/80">
         Updated {updated}
       </p>

@@ -11,13 +11,7 @@ export type Run =
   { text: string; bold?: boolean; italic?: boolean; underline?: boolean } | { variable: string };
 
 export type FieldType =
-  | 'signature'
-  | 'initials'
-  | 'text'
-  | 'date'
-  | 'checkbox'
-  | 'dropdown'
-  | 'radio';
+  'signature' | 'initials' | 'text' | 'date' | 'checkbox' | 'dropdown' | 'radio';
 
 /** Field types whose value is a choice among `options` (options are mandatory for these). */
 export const CHOICE_FIELD_TYPES: readonly FieldType[] = ['dropdown', 'radio'];

@@ -17,7 +17,10 @@ export function FieldPanel({ block }: { block: FieldBlock }) {
   const role = doc.roles.find((r) => r.id === block.roleId);
   const change = (updater: (f: FieldBlock) => FieldBlock, coalesceKey?: string) =>
     api.apply(
-      (d) => ({ ...d, content: updateAnywhere(d.content, block.id, (b) => updater(b as FieldBlock)) }),
+      (d) => ({
+        ...d,
+        content: updateAnywhere(d.content, block.id, (b) => updater(b as FieldBlock)),
+      }),
       coalesceKey,
     );
   const isChoice = block.fieldType === 'radio' || block.fieldType === 'dropdown';
@@ -33,7 +36,12 @@ export function FieldPanel({ block }: { block: FieldBlock }) {
           />
           {fieldTypeLabel(block.fieldType)}
         </h3>
-        <Button variant="ghost" size="icon-sm" aria-label="Close field settings" onClick={() => select(null)}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Close field settings"
+          onClick={() => select(null)}
+        >
           <X className="size-4" aria-hidden="true" />
         </Button>
       </header>

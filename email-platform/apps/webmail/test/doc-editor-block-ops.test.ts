@@ -41,8 +41,13 @@ describe('findLocation / updateAnywhere / removeAnywhere', () => {
   });
 
   it('updates and removes wherever the block lives, immutably', () => {
-    const updated = updateAnywhere(doc, 'c1', (b) => ({ ...(b as TextBlock), runs: [{ text: 'X' }] }));
-    expect(((updated[1] as SectionBlock).columns[0]![0] as TextBlock).runs).toEqual([{ text: 'X' }]);
+    const updated = updateAnywhere(doc, 'c1', (b) => ({
+      ...(b as TextBlock),
+      runs: [{ text: 'X' }],
+    }));
+    expect(((updated[1] as SectionBlock).columns[0]![0] as TextBlock).runs).toEqual([
+      { text: 'X' },
+    ]);
     expect(doc[1]).not.toBe(updated[1]);
     const removed = removeAnywhere(doc, 'c1');
     expect((removed[1] as SectionBlock).columns[0]).toEqual([]);
@@ -54,7 +59,11 @@ describe('commitDrop', () => {
   const doc: BlockDocument = [text('a'), text('b'), section('s', [['c1'], []])];
 
   it('inserts a fresh palette block at a top index', () => {
-    const next = commitDrop(doc, { kind: 'block', blockType: 'divider' }, { kind: 'top', index: 1 })!;
+    const next = commitDrop(
+      doc,
+      { kind: 'block', blockType: 'divider' },
+      { kind: 'top', index: 1 },
+    )!;
     expect(next).toHaveLength(4);
     expect(next[1]!.type).toBe('divider');
   });
@@ -99,13 +108,21 @@ describe('commitDrop', () => {
 
   it('refuses sections inside columns and side-drops on sections', () => {
     expect(
-      commitDrop(doc, { kind: 'block', blockType: 'section' }, { kind: 'column', sectionId: 's', col: 0, index: 0 }),
+      commitDrop(
+        doc,
+        { kind: 'block', blockType: 'section' },
+        { kind: 'column', sectionId: 's', col: 0, index: 0 },
+      ),
     ).toBeNull();
     expect(
       commitDrop(doc, { kind: 'move', blockId: 's' }, { kind: 'side', blockId: 'a', side: 'left' }),
     ).toBeNull();
     expect(
-      commitDrop(doc, { kind: 'block', blockType: 'text' }, { kind: 'side', blockId: 's', side: 'left' }),
+      commitDrop(
+        doc,
+        { kind: 'block', blockType: 'text' },
+        { kind: 'side', blockId: 's', side: 'left' },
+      ),
     ).toBeNull();
     expect(payloadFitsColumn(doc, { kind: 'move', blockId: 's' })).toBe(false);
     expect(payloadFitsColumn(doc, { kind: 'field', fieldType: 'date', roleId: 'r' })).toBe(true);

@@ -112,14 +112,12 @@ export async function listDocumentRevisions(id: string): Promise<RevisionsResult
   if (!actor) return { ok: false, message: 'Please sign in.' };
   try {
     const doc = await platform.authoring.getDocument(actor, id);
-    const revisions = [...(doc.revisions ?? [])]
-      .reverse()
-      .map((r) => ({
-        at: r.at,
-        title: r.title,
-        blocks: r.content.length,
-        ...(r.restoredFrom ? { restoredFrom: r.restoredFrom } : {}),
-      }));
+    const revisions = [...(doc.revisions ?? [])].reverse().map((r) => ({
+      at: r.at,
+      title: r.title,
+      blocks: r.content.length,
+      ...(r.restoredFrom ? { restoredFrom: r.restoredFrom } : {}),
+    }));
     return { ok: true, revisions, restoredFrom: doc.restoredFrom };
   } catch (error: unknown) {
     return { ok: false, message: getErrorMessage(error) };

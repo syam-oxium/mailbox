@@ -28,7 +28,10 @@ export async function POST(
   let body: {
     patch?: ContentPatch;
     message?: string;
-    options?: { expiresInDays?: number; reminders?: { firstAfterDays: number; repeatEveryDays?: number } };
+    options?: {
+      expiresInDays?: number;
+      reminders?: { firstAfterDays: number; repeatEveryDays?: number };
+    };
   };
   try {
     body = (await request.json()) as typeof body;

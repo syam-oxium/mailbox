@@ -20,13 +20,7 @@ import {
 } from '@email-platform/doc-authoring/domain/blocks';
 
 export type PaletteBlockType =
-  | 'text'
-  | 'heading'
-  | 'image'
-  | 'table'
-  | 'divider'
-  | 'page-break'
-  | 'section';
+  'text' | 'heading' | 'image' | 'table' | 'divider' | 'page-break' | 'section';
 
 export const FIELD_LABEL: Record<FieldType, string> = {
   text: 'Text field',

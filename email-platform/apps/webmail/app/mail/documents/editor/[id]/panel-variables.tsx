@@ -70,8 +70,19 @@ export function VariablesPanel() {
         </Button>
       </div>
 
-      <VariableGroup title={`In document (${used.length})`} variables={used} usage={usage} canInsert={focusedText !== null} />
-      <VariableGroup title={`Not used (${unused.length})`} variables={unused} usage={usage} canInsert={focusedText !== null} muted />
+      <VariableGroup
+        title={`In document (${used.length})`}
+        variables={used}
+        usage={usage}
+        canInsert={focusedText !== null}
+      />
+      <VariableGroup
+        title={`Not used (${unused.length})`}
+        variables={unused}
+        usage={usage}
+        canInsert={focusedText !== null}
+        muted
+      />
     </div>
   );
 }
@@ -97,7 +108,13 @@ function VariableGroup({
       </h4>
       <div className="space-y-2">
         {variables.map((v) => (
-          <VariableRow key={v.name} def={v} count={usage.get(v.name) ?? 0} canInsert={canInsert} muted={muted} />
+          <VariableRow
+            key={v.name}
+            def={v}
+            count={usage.get(v.name) ?? 0}
+            canInsert={canInsert}
+            muted={muted}
+          />
         ))}
       </div>
     </section>

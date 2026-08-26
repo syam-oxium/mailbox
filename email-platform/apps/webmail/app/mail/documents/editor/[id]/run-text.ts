@@ -9,10 +9,7 @@
  */
 
 import { isVariableRun, type Run } from '@email-platform/doc-authoring/domain/blocks';
-import type {
-  VariableDef,
-  VariableValues,
-} from '@email-platform/doc-authoring/domain/variables';
+import type { VariableDef, VariableValues } from '@email-platform/doc-authoring/domain/variables';
 
 // ── Runs → HTML ──────────────────────────────────────────────────────────────
 
@@ -93,10 +90,7 @@ function marksOf(node: NodeLike, marks: Marks): Marks {
   const style = node.getAttribute?.('style') ?? '';
   return {
     bold:
-      marks.bold ||
-      tag === 'B' ||
-      tag === 'STRONG' ||
-      /font-weight:\s*(bold|[6-9]00)/i.test(style),
+      marks.bold || tag === 'B' || tag === 'STRONG' || /font-weight:\s*(bold|[6-9]00)/i.test(style),
     italic: marks.italic || tag === 'I' || tag === 'EM' || /font-style:\s*italic/i.test(style),
     underline: marks.underline || tag === 'U' || /text-decoration:[^;]*underline/i.test(style),
   };
@@ -172,7 +166,8 @@ function walk(node: NodeLike, marks: Marks, state: ParseState): void {
 export function domToRuns(root: NodeLike): Run[] {
   const state: ParseState = { runs: [], pendingBreak: false };
   const children = root.childNodes;
-  for (let i = 0; i < children.length; i++) walk(children[i]!, { bold: false, italic: false, underline: false }, state);
+  for (let i = 0; i < children.length; i++)
+    walk(children[i]!, { bold: false, italic: false, underline: false }, state);
   // A trailing pendingBreak is layout noise (the browser's closing div), not content.
   return state.runs;
 }

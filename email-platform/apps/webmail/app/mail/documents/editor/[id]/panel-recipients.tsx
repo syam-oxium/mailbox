@@ -57,16 +57,13 @@ export function RecipientsPanel() {
     }));
 
   const setBinding = (roleId: string, key: 'email' | 'name', value: string) =>
-    api.apply(
-      (d) => {
-        const existing = d.bindings.find((b) => b.roleId === roleId);
-        const bindings = existing
-          ? d.bindings.map((b) => (b.roleId === roleId ? { ...b, [key]: value } : b))
-          : [...d.bindings, { roleId, email: '', [key]: value }];
-        return { ...d, bindings };
-      },
-      `binding:${roleId}:${key}`,
-    );
+    api.apply((d) => {
+      const existing = d.bindings.find((b) => b.roleId === roleId);
+      const bindings = existing
+        ? d.bindings.map((b) => (b.roleId === roleId ? { ...b, [key]: value } : b))
+        : [...d.bindings, { roleId, email: '', [key]: value }];
+      return { ...d, bindings };
+    }, `binding:${roleId}:${key}`);
 
   return (
     <div className="space-y-4">

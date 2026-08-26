@@ -8,14 +8,7 @@
 
 import { useMemo, type CSSProperties } from 'react';
 import { cn, Input } from '@email-platform/ui';
-import {
-  Columns2,
-  Columns3,
-  Minus,
-  Plus,
-  Square,
-  Table as TableIcon,
-} from 'lucide-react';
+import { Columns2, Columns3, Minus, Plus, Square, Table as TableIcon } from 'lucide-react';
 import type {
   Block,
   HeadingBlock,
@@ -70,7 +63,15 @@ function headingStyle(level: 1 | 2 | 3, theme: DocumentTheme | null): CSSPropert
 
 // ── Dispatch ─────────────────────────────────────────────────────────────────
 
-export function BlockView({ block, index, nested }: { block: Block; index: number; nested?: boolean }) {
+export function BlockView({
+  block,
+  index,
+  nested,
+}: {
+  block: Block;
+  index: number;
+  nested?: boolean;
+}) {
   const prefix =
     block.type === 'heading' ? (
       <HeadingPrefix block={block} />
@@ -200,7 +201,11 @@ function ImageBody({ block }: { block: ImageBlock }) {
             <Input
               value={block.alt}
               onChange={(e) =>
-                change(block.id, (b) => ({ ...(b as ImageBlock), alt: e.target.value }), `alt:${block.id}`)
+                change(
+                  block.id,
+                  (b) => ({ ...(b as ImageBlock), alt: e.target.value }),
+                  `alt:${block.id}`,
+                )
               }
               placeholder="Alt text"
               className="h-7 flex-1 text-xs"
@@ -211,7 +216,11 @@ function ImageBody({ block }: { block: ImageBlock }) {
               max={100}
               value={Math.round(block.width * 100)}
               onChange={(e) =>
-                change(block.id, (b) => ({ ...(b as ImageBlock), width: Number(e.target.value) / 100 }), `w:${block.id}`)
+                change(
+                  block.id,
+                  (b) => ({ ...(b as ImageBlock), width: Number(e.target.value) / 100 }),
+                  `w:${block.id}`,
+                )
               }
               aria-label="Image width"
             />
@@ -247,7 +256,10 @@ function TablePrefix({ block }: { block: TableBlock }) {
       <ToolbarButton
         label="Add row"
         onClick={() =>
-          mutate((b) => ({ ...b, rows: [...b.rows, Array.from({ length: cols }, () => [{ text: '' }])] }))
+          mutate((b) => ({
+            ...b,
+            rows: [...b.rows, Array.from({ length: cols }, () => [{ text: '' }])],
+          }))
         }
       >
         <Plus className="size-3" aria-hidden="true" />R
@@ -260,7 +272,9 @@ function TablePrefix({ block }: { block: TableBlock }) {
       </ToolbarButton>
       <ToolbarButton
         label="Add column"
-        onClick={() => mutate((b) => ({ ...b, rows: b.rows.map((row) => [...row, [{ text: '' }]]) }))}
+        onClick={() =>
+          mutate((b) => ({ ...b, rows: b.rows.map((row) => [...row, [{ text: '' }]]) }))
+        }
       >
         <Plus className="size-3" aria-hidden="true" />C
       </ToolbarButton>
@@ -268,7 +282,9 @@ function TablePrefix({ block }: { block: TableBlock }) {
         label="Remove last column"
         onClick={() =>
           mutate((b) =>
-            (b.rows[0]?.length ?? 0) > 1 ? { ...b, rows: b.rows.map((row) => row.slice(0, -1)) } : b,
+            (b.rows[0]?.length ?? 0) > 1
+              ? { ...b, rows: b.rows.map((row) => row.slice(0, -1)) }
+              : b,
           )
         }
       >

@@ -12,10 +12,7 @@ import type {
   RecipientBinding,
   RecipientRole,
 } from '@email-platform/doc-authoring/domain/recipients';
-import type {
-  VariableDef,
-  VariableValues,
-} from '@email-platform/doc-authoring/domain/variables';
+import type { VariableDef, VariableValues } from '@email-platform/doc-authoring/domain/variables';
 import type { DocumentTheme } from '@email-platform/doc-authoring/domain/theme';
 import { saveDocument, type SaveDocumentPatch } from '../../authoring-actions';
 
@@ -73,28 +70,25 @@ export function useEditorDoc(options: UseEditorDocOptions): EditorDocApi {
   const syncSizes = () =>
     setHistorySizes({ past: past.current.length, future: future.current.length });
 
-  const apply = useCallback(
-    (updater: (d: EditorDoc) => EditorDoc, coalesceKey?: string) => {
-      setDoc((prev) => {
-        const next = updater(prev);
-        if (next === prev) return prev;
-        const now = Date.now();
-        const coalesced =
-          coalesceKey !== undefined &&
-          lastCoalesce.current?.key === coalesceKey &&
-          now - lastCoalesce.current.at < COALESCE_MS;
-        if (!coalesced) {
-          past.current.push(prev);
-          if (past.current.length > MAX_HISTORY) past.current.shift();
-        }
-        lastCoalesce.current = coalesceKey !== undefined ? { key: coalesceKey, at: now } : null;
-        future.current = [];
-        return next;
-      });
-      syncSizes();
-    },
-    [],
-  );
+  const apply = useCallback((updater: (d: EditorDoc) => EditorDoc, coalesceKey?: string) => {
+    setDoc((prev) => {
+      const next = updater(prev);
+      if (next === prev) return prev;
+      const now = Date.now();
+      const coalesced =
+        coalesceKey !== undefined &&
+        lastCoalesce.current?.key === coalesceKey &&
+        now - lastCoalesce.current.at < COALESCE_MS;
+      if (!coalesced) {
+        past.current.push(prev);
+        if (past.current.length > MAX_HISTORY) past.current.shift();
+      }
+      lastCoalesce.current = coalesceKey !== undefined ? { key: coalesceKey, at: now } : null;
+      future.current = [];
+      return next;
+    });
+    syncSizes();
+  }, []);
 
   const undo = useCallback(() => {
     setDoc((current) => {

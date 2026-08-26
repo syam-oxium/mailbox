@@ -17,11 +17,7 @@ const text = (value: string): NodeLike => ({
   nodeValue: value,
   childNodes: [],
 });
-const el = (
-  name: string,
-  children: NodeLike[],
-  attrs: Record<string, string> = {},
-): NodeLike => ({
+const el = (name: string, children: NodeLike[], attrs: Record<string, string> = {}): NodeLike => ({
   nodeType: 1,
   nodeName: name,
   childNodes: children,

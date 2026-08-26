@@ -56,9 +56,15 @@ describe('draft revisions', () => {
   it('restore is append-only: snapshots the head, replaces state, labels the head', async () => {
     const { service, clock } = setup();
     const doc = await service.createBlank(OWNER, 'Draft');
-    await service.updateDocument(OWNER, doc.id, { content: [text('a', 'old')], title: 'Old title' });
+    await service.updateDocument(OWNER, doc.id, {
+      content: [text('a', 'old')],
+      title: 'Old title',
+    });
     clock.advance(REVISION_INTERVAL_MS + 1000);
-    await service.updateDocument(OWNER, doc.id, { content: [text('a', 'new')], title: 'New title' });
+    await service.updateDocument(OWNER, doc.id, {
+      content: [text('a', 'new')],
+      title: 'New title',
+    });
 
     let current = await service.getDocument(OWNER, doc.id);
     const target = current.revisions![1]!; // the pre-'new' snapshot (old content)

@@ -91,8 +91,8 @@ export function InfoPanel({ meta }: { meta: EditorMeta }) {
         ) : (
           <p className="text-xs leading-relaxed text-muted-foreground">
             Sending renders the document to a PDF and opens a signature envelope. Signers receive
-            secure links in role order; the completed PDF is certificate-stamped and sealed with
-            the platform&apos;s RSA key, with a full audit trail.
+            secure links in role order; the completed PDF is certificate-stamped and sealed with the
+            platform&apos;s RSA key, with a full audit trail.
           </p>
         )}
       </section>

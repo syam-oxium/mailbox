@@ -49,7 +49,10 @@ export function Canvas() {
       className="flex-1 overflow-auto scrollbar-soft bg-muted/50 px-6 py-6"
       onMouseDown={() => select(null)}
     >
-      <div className="mx-auto flex w-full max-w-[860px] flex-col gap-5 pb-24" style={pageFontStyle(doc.theme)}>
+      <div
+        className="mx-auto flex w-full max-w-[860px] flex-col gap-5 pb-24"
+        style={pageFontStyle(doc.theme)}
+      >
         {empty ? (
           <PageSheet pageNumber={1} pageCount={1}>
             <div
@@ -95,10 +98,7 @@ export function Canvas() {
               </PageSheet>
               {page.breakBlock && !present && (
                 <div className="mx-auto w-full max-w-[560px]">
-                  <BlockView
-                    block={page.breakBlock.block}
-                    index={page.breakBlock.index}
-                  />
+                  <BlockView block={page.breakBlock.block} index={page.breakBlock.index} />
                 </div>
               )}
             </Fragment>

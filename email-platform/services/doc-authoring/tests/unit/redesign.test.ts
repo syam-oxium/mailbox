@@ -49,9 +49,9 @@ describe('choice-field validation', () => {
   });
 
   it('rejects options on non-choice fields', () => {
-    expect(() =>
-      assertBlockDocument([field({ fieldType: 'signature', options: ['x'] })]),
-    ).toThrow(/options/);
+    expect(() => assertBlockDocument([field({ fieldType: 'signature', options: ['x'] })])).toThrow(
+      /options/,
+    );
   });
 
   it('rejects empty, oversized and overlong option lists', () => {
@@ -140,7 +140,12 @@ describe('wrapIntoColumns', () => {
   });
 
   it('is a no-op for unknown ids and non-leaf targets', () => {
-    const section: SectionBlock = { id: 's', type: 'section', style: { padding: 0 }, columns: [[]] };
+    const section: SectionBlock = {
+      id: 's',
+      type: 'section',
+      style: { padding: 0 },
+      columns: [[]],
+    };
     const doc: BlockDocument = [section];
     expect(wrapIntoColumns(doc, 'missing', text('n'), 'left', 'x')).toBe(doc);
     expect(wrapIntoColumns(doc, 's', text('n'), 'left', 'x')).toBe(doc);

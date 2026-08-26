@@ -19,12 +19,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import {
-  commitDrop,
-  payloadFitsColumn,
-  type DragPayload,
-  type DropTarget,
-} from './block-ops';
+import { commitDrop, payloadFitsColumn, type DragPayload, type DropTarget } from './block-ops';
 import type { EditorDoc, EditorDocApi } from './editor-state';
 import type { VariableDisplay } from './run-text';
 
@@ -77,7 +72,12 @@ export interface EditorContextValue {
    * Begin a drag from a palette tile or a block handle. `onTap` runs instead of a drop when the
    * pointer never travelled past the drag threshold (palette tiles use it as click-to-insert).
    */
-  startDrag: (payload: DragPayload, label: string, e: ReactPointerEvent, onTap?: () => void) => void;
+  startDrag: (
+    payload: DragPayload,
+    label: string,
+    e: ReactPointerEvent,
+    onTap?: () => void,
+  ) => void;
 }
 
 const EditorContext = createContext<EditorContextValue | null>(null);
@@ -124,45 +124,48 @@ export function EditorProvider({
   );
 
   /** Resolve the drop target under the pointer from the DOM's data attributes. */
-  const resolveTarget = useCallback((payload: DragPayload, x: number, y: number): DropTarget | null => {
-    const el = document.elementFromPoint(x, y);
-    if (!el) return null;
-    const content = contentRef.current;
-    const fitsColumn = payloadFitsColumn(content, payload);
+  const resolveTarget = useCallback(
+    (payload: DragPayload, x: number, y: number): DropTarget | null => {
+      const el = document.elementFromPoint(x, y);
+      if (!el) return null;
+      const content = contentRef.current;
+      const fitsColumn = payloadFitsColumn(content, payload);
 
-    const colEl = el.closest<HTMLElement>('[data-col-drop]');
-    if (colEl && fitsColumn) {
-      const sectionId = colEl.dataset.sectionId!;
-      const col = Number(colEl.dataset.col);
-      const children = Array.from(colEl.querySelectorAll<HTMLElement>(':scope [data-child-id]'));
-      let index = children.length;
-      for (let i = 0; i < children.length; i++) {
-        const rect = children[i]!.getBoundingClientRect();
-        if (y < rect.top + rect.height / 2) {
-          index = i;
-          break;
+      const colEl = el.closest<HTMLElement>('[data-col-drop]');
+      if (colEl && fitsColumn) {
+        const sectionId = colEl.dataset.sectionId!;
+        const col = Number(colEl.dataset.col);
+        const children = Array.from(colEl.querySelectorAll<HTMLElement>(':scope [data-child-id]'));
+        let index = children.length;
+        for (let i = 0; i < children.length; i++) {
+          const rect = children[i]!.getBoundingClientRect();
+          if (y < rect.top + rect.height / 2) {
+            index = i;
+            break;
+          }
         }
+        return { kind: 'column', sectionId, col, index };
       }
-      return { kind: 'column', sectionId, col, index };
-    }
 
-    const blockEl = el.closest<HTMLElement>('[data-top-block]');
-    if (blockEl) {
-      const blockId = blockEl.dataset.topBlock!;
-      const index = Number(blockEl.dataset.index);
-      const rect = blockEl.getBoundingClientRect();
-      const isLeaf = blockEl.dataset.leaf === '1';
-      if (isLeaf && fitsColumn) {
-        const edge = Math.min(120, rect.width * 0.18);
-        if (x < rect.left + edge) return { kind: 'side', blockId, side: 'left' };
-        if (x > rect.right - edge) return { kind: 'side', blockId, side: 'right' };
+      const blockEl = el.closest<HTMLElement>('[data-top-block]');
+      if (blockEl) {
+        const blockId = blockEl.dataset.topBlock!;
+        const index = Number(blockEl.dataset.index);
+        const rect = blockEl.getBoundingClientRect();
+        const isLeaf = blockEl.dataset.leaf === '1';
+        if (isLeaf && fitsColumn) {
+          const edge = Math.min(120, rect.width * 0.18);
+          if (x < rect.left + edge) return { kind: 'side', blockId, side: 'left' };
+          if (x > rect.right - edge) return { kind: 'side', blockId, side: 'right' };
+        }
+        return { kind: 'top', index: y < rect.top + rect.height / 2 ? index : index + 1 };
       }
-      return { kind: 'top', index: y < rect.top + rect.height / 2 ? index : index + 1 };
-    }
 
-    if (el.closest('[data-canvas]')) return { kind: 'top', index: content.length };
-    return null;
-  }, []);
+      if (el.closest('[data-canvas]')) return { kind: 'top', index: content.length };
+      return null;
+    },
+    [],
+  );
 
   const startDrag = useCallback(
     (payload: DragPayload, label: string, e: ReactPointerEvent, onTap?: () => void) => {
@@ -188,9 +191,7 @@ export function EditorProvider({
           const state = dragRef.current;
           if (!state) return;
           setDrag(state);
-          const next = state.active
-            ? resolveTarget(state.payload, state.x, state.y)
-            : null;
+          const next = state.active ? resolveTarget(state.payload, state.x, state.y) : null;
           targetRef.current = next;
           setDropTarget(next);
         });

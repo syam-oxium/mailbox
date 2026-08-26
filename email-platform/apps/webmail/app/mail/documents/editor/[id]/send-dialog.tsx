@@ -116,9 +116,7 @@ export function SendDialog({
                 {i + 1}
               </span>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">
-                  {signer.name || signer.role.name}
-                </p>
+                <p className="truncate text-sm font-medium">{signer.name || signer.role.name}</p>
                 <p className="truncate text-xs text-muted-foreground">
                   {signer.email || 'No email — will be skipped'}
                 </p>
@@ -159,15 +157,29 @@ export function SendDialog({
             Lifecycle
           </legend>
           <label className="flex flex-wrap items-center gap-1.5 text-sm">
-            <input type="checkbox" checked={expires} onChange={(e) => setExpires(e.target.checked)} />
+            <input
+              type="checkbox"
+              checked={expires}
+              onChange={(e) => setExpires(e.target.checked)}
+            />
             Expire the request in
-            <DayInput value={expiresInDays} onChange={setExpiresInDays} disabled={!expires} max={365} />
+            <DayInput
+              value={expiresInDays}
+              onChange={setExpiresInDays}
+              disabled={!expires}
+              max={365}
+            />
             days.
           </label>
           <label className="flex flex-wrap items-center gap-1.5 text-sm">
             <input type="checkbox" checked={remind} onChange={(e) => setRemind(e.target.checked)} />
             Send the first reminder after
-            <DayInput value={firstAfterDays} onChange={setFirstAfterDays} disabled={!remind} max={60} />
+            <DayInput
+              value={firstAfterDays}
+              onChange={setFirstAfterDays}
+              disabled={!remind}
+              max={60}
+            />
             days,
           </label>
           <label className="ml-6 flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">

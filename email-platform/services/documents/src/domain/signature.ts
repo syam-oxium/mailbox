@@ -62,14 +62,18 @@ export interface ReminderSettings {
 export const MAX_EXPIRES_IN_DAYS = 365;
 export const MAX_REMINDER_DAYS = 60;
 
-export function assertReminderSettings(value: ReminderSettings | undefined): ReminderSettings | undefined {
+export function assertReminderSettings(
+  value: ReminderSettings | undefined,
+): ReminderSettings | undefined {
   if (value === undefined) return undefined;
   const { firstAfterDays, repeatEveryDays } = value;
   if (!Number.isInteger(firstAfterDays) || firstAfterDays < 1 || firstAfterDays > MAX_REMINDER_DAYS)
     throw new ValidationError(`the first reminder must be 1..${MAX_REMINDER_DAYS} days out`);
   if (
     repeatEveryDays !== undefined &&
-    (!Number.isInteger(repeatEveryDays) || repeatEveryDays < 1 || repeatEveryDays > MAX_REMINDER_DAYS)
+    (!Number.isInteger(repeatEveryDays) ||
+      repeatEveryDays < 1 ||
+      repeatEveryDays > MAX_REMINDER_DAYS)
   )
     throw new ValidationError(`the repeat cadence must be 1..${MAX_REMINDER_DAYS} days`);
   return repeatEveryDays === undefined ? { firstAfterDays } : { firstAfterDays, repeatEveryDays };

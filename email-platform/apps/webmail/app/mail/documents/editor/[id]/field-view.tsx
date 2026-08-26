@@ -6,13 +6,7 @@
  * placeholders here — recipients fill them from the public sign page.
  */
 
-import {
-  Calendar,
-  ChevronDown,
-  CircleDot,
-  PenLine,
-  Type as TypeIcon,
-} from 'lucide-react';
+import { Calendar, ChevronDown, CircleDot, PenLine, Type as TypeIcon } from 'lucide-react';
 import type { FieldBlock } from '@email-platform/doc-authoring/domain/blocks';
 import { fieldTypeLabel } from './block-ops';
 import { useEditor } from './editor-context';
@@ -109,10 +103,7 @@ function FieldBody({ block, color }: { block: FieldBlock; color: string }) {
       );
     case 'dropdown':
       return (
-        <div
-          className="flex h-9 w-56 items-center justify-between rounded-md px-2.5"
-          style={frame}
-        >
+        <div className="flex h-9 w-56 items-center justify-between rounded-md px-2.5" style={frame}>
           <span className="truncate text-xs text-muted-foreground">
             {block.placeholder || 'Select an option'}
           </span>
