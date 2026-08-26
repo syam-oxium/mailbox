@@ -25,7 +25,9 @@ function titlebarHeight(): number {
 
 /** Where the shell asks macOS to draw the traffic lights. */
 function trafficLightY(): number {
-  return Number(windowManager.match(/trafficLightPosition:\s*\{\s*x:\s*\d+,\s*y:\s*(\d+)\s*\}/)?.[1]);
+  return Number(
+    windowManager.match(/trafficLightPosition:\s*\{\s*x:\s*\d+,\s*y:\s*(\d+)\s*\}/)?.[1],
+  );
 }
 
 describe('macOS desktop title bar inset', () => {
@@ -38,14 +40,22 @@ describe('macOS desktop title bar inset', () => {
 
   it('reserves a strip and takes it back off the viewport-height utilities', () => {
     expect(titlebarHeight()).toBeGreaterThan(0);
-    expect(css).toMatch(/\[data-desktop='mac'\]\s*body\s*\{[^}]*padding-top:\s*var\(--tbx-titlebar\)/);
+    expect(css).toMatch(
+      /\[data-desktop='mac'\]\s*body\s*\{[^}]*padding-top:\s*var\(--tbx-titlebar\)/,
+    );
     // Without these the app renders taller than the window and the list is cut off at the bottom.
-    expect(css).toMatch(/\[data-desktop='mac'\]\s*\.h-screen\s*\{[^}]*calc\(100vh - var\(--tbx-titlebar\)\)/);
-    expect(css).toMatch(/\[data-desktop='mac'\]\s*\.min-h-screen\s*\{[^}]*calc\(100vh - var\(--tbx-titlebar\)\)/);
+    expect(css).toMatch(
+      /\[data-desktop='mac'\]\s*\.h-screen\s*\{[^}]*calc\(100vh - var\(--tbx-titlebar\)\)/,
+    );
+    expect(css).toMatch(
+      /\[data-desktop='mac'\]\s*\.min-h-screen\s*\{[^}]*calc\(100vh - var\(--tbx-titlebar\)\)/,
+    );
   });
 
   it('leaves the strip draggable, since hiddenInset removes the native grab area', () => {
-    expect(css).toMatch(/\[data-desktop='mac'\]\s*body::before\s*\{[^}]*-webkit-app-region:\s*drag/);
+    expect(css).toMatch(
+      /\[data-desktop='mac'\]\s*body::before\s*\{[^}]*-webkit-app-region:\s*drag/,
+    );
   });
 
   it('keeps the drag strip below dialogs, which a drag region would make unclickable', () => {
