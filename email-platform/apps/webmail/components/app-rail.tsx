@@ -84,6 +84,10 @@ export function AppRail({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <nav
       aria-label="Workspace modules"
+      // `data-app-rail` is the hook the macOS desktop shell styles against: it hosts the window's
+      // traffic lights, the way WhatsApp and Slack put them above their icon rail. Nothing else in
+      // the app should claim this attribute.
+      data-app-rail=""
       className="flex h-full w-14 shrink-0 flex-col gap-1 border-r border-sidebar-border bg-sidebar p-1.5 text-sidebar-foreground"
     >
       <div className="flex flex-col gap-1">{TOP.map(renderItem)}</div>

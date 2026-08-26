@@ -323,55 +323,53 @@
   }
 
   /*
-   * macOS desktop shell — reserve the traffic-light strip.
+   * macOS desktop shell — give the window's traffic lights a home in the rail.
    *
-   * The desktop window uses `titleBarStyle: 'hiddenInset'`, which hides the title bar but still
-   * draws the close/minimise/zoom buttons over the top-left of the page. Without a reserved strip
-   * they land on top of the app rail's first icon and the account switcher — the buttons are drawn
-   * by the OS, so the app cannot simply paint over them or move them out of the way.
+   * The window uses `titleBarStyle: 'hiddenInset'`, so macOS draws the close/minimise/zoom buttons
+   * over the top-left of the page and the app has to keep that corner clear. Reserving a full-width
+   * strip does that, but it costs 36px across the whole window and throws the layout off balance in
+   * a non-maximised window.
    *
-   * Scoped entirely to `[data-desktop='mac']`, which only the desktop shell's user agent sets, so a
-   * browser tab and the Windows build (which keeps its native frame) are untouched.
+   * So the buttons live INSIDE the icon rail instead, above the module icons — the arrangement
+   * WhatsApp and Slack use. Only the rail is affected: the folder sidebar, the message list and the
+   * reading pane all keep the full height of the window.
+   *
+   * Scoped to `[data-desktop='mac']`, which only the desktop shell's user agent sets, so a browser
+   * tab and the Windows build (which keeps its native frame) are untouched.
    */
   [data-desktop='mac'] {
-
-    /* Clears lights drawn at y=18..30 in the shipped 0.1.0 shell and at y=12..24 in later builds. */
+    /* Clears lights drawn at y=12..24; the icons start below them. */
     --tbx-titlebar: 36px;
+    /*
+     * The three buttons span 52px (12px each, 20px apart) starting at x=16, so they end at x=68.
+     * The rail's usual 56px (`w-14`) would let them spill onto the account switcher, so it widens
+     * just enough to contain them with a margin. Keep this >= 68px + breathing room, and in step
+     * with `trafficLightPosition` in the desktop shell's window-manager.
+     */
+    --tbx-rail-width: 76px;
   }
 
-  [data-desktop='mac'] body {
+  [data-desktop='mac'] [data-app-rail] {
+    width: var(--tbx-rail-width);
     padding-top: var(--tbx-titlebar);
   }
 
   /*
-   * The strip itself: draggable, so the window can still be moved. `hiddenInset` leaves no native
-   * title bar to grab, and without an app-region the window would be stuck in place.
+   * The drag region. `hiddenInset` leaves no native title bar, so without one the window cannot be
+   * moved. Deliberately only as wide as the rail: a drag region is not clickable, so a full-width
+   * strip would swallow clicks along the top of the message list, which now reaches y=0.
    *
-   * z-index stays at 1 deliberately. A drag region is not clickable, so it must never sit above a
-   * dialog — dialogs are `position: fixed` and ignore the body padding, so their top edge would
-   * otherwise fall inside an inert strip.
+   * z-index stays at 1 so it never covers a dialog — dialogs are `position: fixed` and would
+   * otherwise have their top-left corner land inside an inert strip.
    */
   [data-desktop='mac'] body::before {
     content: '';
     position: fixed;
     top: 0;
     left: 0;
-    right: 0;
+    width: var(--tbx-rail-width);
     height: var(--tbx-titlebar);
-    background: hsl(var(--background));
     -webkit-app-region: drag;
     z-index: 1;
-  }
-
-  /*
-   * Viewport-height utilities must lose the reserved strip, or the app renders 36px taller than the
-   * window and the bottom of the mail list is cut off. Specificity (0,2,0) beats Tailwind's (0,1,0).
-   */
-  [data-desktop='mac'] .h-screen {
-    height: calc(100vh - var(--tbx-titlebar));
-  }
-
-  [data-desktop='mac'] .min-h-screen {
-    min-height: calc(100vh - var(--tbx-titlebar));
   }
 }

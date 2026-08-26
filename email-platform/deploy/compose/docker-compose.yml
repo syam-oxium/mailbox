@@ -32,6 +32,9 @@ x-app-env: &app-env
   # inbound attachments are deliverable and survive restarts (webmail is the sole store/serve path).
   ATTACHMENT_STORE_DIR: /data/attachments
   INBOUND_SECRET: ${INBOUND_SECRET:?set INBOUND_SECRET in .env}
+  # Both SIDES of the /api/protocol contract must agree: the protocol daemon sends this secret
+  # and webmail (via this anchor) verifies it. Optional — unset, both fall back to INBOUND_SECRET.
+  PROTOCOL_SECRET: ${PROTOCOL_SECRET:-}
   # HMAC secret binding a chat-attachment upload to its (conversation, uploader). MUST be a STABLE env
   # value: Next.js bundles the upload route handler and the send server-action separately, so a
   # module-level per-process default would differ between them and every upload token would fail to
@@ -42,6 +45,9 @@ x-app-env: &app-env
   SMTP_PORT: '587'
   # DNS-record issuance (what the admin console tells the customer to publish).
   MAIL_PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-}
+  # The hostname users type into their phone/desktop mail app (POP3S/SMTP submission — the
+  # `protocol` container). Webmail shows it in Settings → "Use in other mail apps".
+  MAIL_CLIENT_HOSTNAME: ${MAIL_HOSTNAME:-mail.${PLATFORM_DOMAIN:-localhost}}
   MAIL_MX: ${MAIL_MX:-}
   MAIL_SPF_MECHANISM: ${MAIL_SPF_MECHANISM:-}
   MAIL_DKIM_SELECTOR: grovia
@@ -87,6 +93,9 @@ services:
       WEBMAIL_DOMAIN: ${WEBMAIL_DOMAIN:?set WEBMAIL_DOMAIN in .env}
       ADMIN_DOMAIN: ${ADMIN_DOMAIN:?set ADMIN_DOMAIN in .env}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+      # Caddy also obtains the mail hostname's certificate (site block in the Caddyfile); the
+      # `protocol` daemon reads it from caddy_data to terminate POP3S/SMTPS itself.
+      MAIL_CERT_DOMAIN: ${MAIL_HOSTNAME:-mail.${PLATFORM_DOMAIN:-localhost}}
     volumes:
       - ../docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -206,6 +215,41 @@ services:
       - '25:25'
     depends_on:
       - webmail
+
+  # User-facing mail-protocol edge: POP3S :995 + authenticated SMTP submission :465/:587 — what a
+  # phone's mail app (Settings → Mail → Other → POP) connects to. Stateless like `inbound`: every
+  # durable operation goes over HTTP to webmail's secret-gated /api/protocol endpoints (webmail is
+  # the sole mailbox writer). TLS is terminated here with the certificate Caddy obtains for
+  # MAIL_HOSTNAME via its mail-host site block (caddy_data mounted READ-ONLY); the daemon waits for
+  # first issuance and hot-swaps renewals. These three host ports also need Accept rules in the
+  # Hostinger VPS panel firewall (default-deny) — see deploy/DEPLOY.md.
+  protocol:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.protocol
+    <<: *public-dns
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      NODE_ENV: production
+      POP3S_PORT: '995'
+      SUBMISSION_TLS_PORT: '465'
+      SUBMISSION_STARTTLS_PORT: '587'
+      WEBMAIL_PROTOCOL_URL: http://webmail:3000
+      # Defaults to INBOUND_SECRET in code; set PROTOCOL_SECRET to give this daemon its own.
+      PROTOCOL_SECRET: ${PROTOCOL_SECRET:-}
+      INBOUND_SECRET: ${INBOUND_SECRET:?set INBOUND_SECRET in .env}
+      MAIL_CLIENT_HOSTNAME: ${MAIL_HOSTNAME:-mail.${PLATFORM_DOMAIN:-localhost}}
+      PROTOCOL_TLS_CADDY_DIR: /caddy-certs/caddy/certificates
+    volumes:
+      - caddy_data:/caddy-certs:ro
+    ports:
+      - '995:995'
+      - '465:465'
+      - '587:587'
+    depends_on:
+      - webmail
+      - caddy
 
   postfix:
     build:

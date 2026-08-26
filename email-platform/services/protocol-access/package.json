@@ -16,6 +16,14 @@
   },
   "dependencies": {
     "@email-platform/contracts": "workspace:*",
-    "@email-platform/domain-core": "workspace:*"
+    "@email-platform/domain-core": "workspace:*",
+    "mailparser": "^3.9.12",
+    "smtp-server": "^3.19.1"
+  },
+  "devDependencies": {
+    "@types/mailparser": "^3.4.6",
+    "@types/smtp-server": "^3.5.13",
+    "nodemailer": "^9.0.3",
+    "@types/nodemailer": "^8.0.1"
   }
 }

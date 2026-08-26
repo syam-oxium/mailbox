@@ -18,3 +18,12 @@
 	encode gzip
 	reverse_proxy admin:3000
 }
+
+# The mail-protocol hostname (POP3S/SMTP submission). Caddy cannot proxy raw TCP, but this site
+# block makes it OBTAIN + RENEW the Let's Encrypt certificate for the host; the `protocol` daemon
+# mounts caddy_data read-only and terminates :995/:465/:587 TLS with that certificate itself.
+# The HTTP site just bounces browsers to webmail. (mail.localhost default → Caddy's internal CA,
+# so a local `docker compose up` never spams ACME.)
+{$MAIL_CERT_DOMAIN:mail.localhost} {
+	redir https://{$WEBMAIL_DOMAIN}{uri}
+}

@@ -297,6 +297,15 @@ describe('mailbox / compose send (SYS-MBX-002)', () => {
     );
   });
 
+  it('accepts Cc-only and Bcc-only sends (undisclosed recipients are valid mail)', async () => {
+    const { service, outbound } = setup();
+    await service.sendComposed({ to: [], cc: ['cc@x.com'], subject: 'cc only', body: 'y' });
+    await service.sendComposed({ to: [], bcc: ['bcc@x.com'], subject: 'bcc only', body: 'y' });
+    expect(outbound.sent).toHaveLength(2);
+    expect(outbound.sent[0]?.cc).toEqual(['cc@x.com']);
+    expect(outbound.sent[1]?.bcc).toEqual(['bcc@x.com']);
+  });
+
   it('starts its own thread and never subject-matches into an existing conversation', async () => {
     const { service } = setup();
     await service.receive({

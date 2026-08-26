@@ -1,182 +1,144 @@
 # protocol-access — Deep Dive
 
-> Classic mail-protocol client access, modeled: authenticated SMTP **submission** policy validation (anti-spoof From-alignment, recipient/size caps) and a line-driven, socket-free **POP3** retrieval session. README labels it **CAP-MBX §4.14 (client access)** with acceptance criterion **SYS-MBX-007**; the code self-identifies as **SYS-PROTO-001/002/003** — ids that do not exist in the traceability matrix (§8.5). Package: `@email-platform/protocol-access`, at `services/protocol-access/`.
-
-**Wiring status up front:** nothing outside `services/protocol-access/` imports this package (grep-verified across `apps/`, `services/`, `packages/`, `tests/`). There is no socket server, no TLS, and no IMAP despite the README. The product's actual "client access" is the webmail HTTP surface; the actual submission enforcement is the webmail server actions + mailbox service. See §6.
-
----
-
-## 1. Source map
-
-All paths relative to `/Users/syamraju/Projects/Mailbox/email-platform/services/protocol-access/`.
-
-### `src/domain/submission.ts` (45 lines) — SMTP submission validation
-
-| Lines | Item | Account |
-| --- | --- | --- |
-| 1 | imports | `EmailAddress`, `ok`/`err`, `ValidationError`, `Result` from `@email-platform/domain-core` — validation is Result-typed, never thrown. |
-| 4–9 | `SubmissionPolicy` | `recipientsPerMessageCap`, `maxMessageBytes`, `enforceFromAlignment` (if true, the From domain must equal the authenticated user's domain — the anti-spoofing rule, comment 7). |
-| 11–16 | `SubmissionEnvelope` | `authenticatedUser` (full email of the submitting principal), `from`, `to[]`, `sizeBytes`. |
-| 18–45 | `validateSubmission(env, policy)` | Sequential gates, first failure wins, each an `err(new ValidationError(...))`: <br>1. `from` must parse (22–23: `'Invalid From address'`). <br>2. `authenticatedUser` must parse (25–26: `'Invalid authenticated user'`). <br>3. At least one recipient (28: `'No recipients'`). <br>4. `to.length <= recipientsPerMessageCap` (29–31: `'Too many recipients'`). <br>5. Every recipient must parse (32–34: `` `Invalid recipient ${r}` ``). <br>6. `sizeBytes <= maxMessageBytes` (35–37: `'Message exceeds size limit'`). <br>7. If `enforceFromAlignment`: lower-cased From-domain must equal the authenticated user's domain (38–43: `'From domain not aligned with authenticated user'`). <br>Success → `ok(true)` (44). Note alignment is **domain-level**, not full-address — `alice@acme.com` may submit as `ceo@acme.com` (§8.4). |
-
-### `src/application/pop3.ts` (93 lines) — the POP3 session machine
-
-| Lines | Item | Account |
-| --- | --- | --- |
-| 3 | `Phase` | `'authorization' \| 'transaction' \| 'closed'` — the RFC 1939 states (UPDATE is collapsed into QUIT, and nothing durable happens there, §8.1). |
-| 10–20 | `Pop3Session` | Socket-free by design: "Drive it line-by-line; it returns the response string the transport adapter would write back" (comment 5–9). Supports USER/PASS/STAT/LIST/RETR/DELE/RSET/QUIT. State: `phase`, `user`, `mailboxId`, `messages[]` (loaded once at login), `deleted: Set<uid>` (session-local deletion marks). Deps: `MailStorePort` + `Authenticator` (17–20). |
-| 22–24 | `greeting()` | `'+OK POP3 server ready'` — the banner a transport adapter would emit on connect. |
-| 26–88 | `command(line)` | Tokenizes on whitespace; verb upper-cased (27–28). **AUTHORIZATION** (30–48): `USER` stores the name and answers `+OK` (31–34 — never validated at this step, per protocol); `PASS` calls `auth.verify(user, pass)` — `null` → `-ERR invalid credentials`, else stores the mailboxId, **loads the full message list once** via `store.list(id)` (39), enters TRANSACTION and reports the count (36–42); `QUIT` closes (43–46); anything else `-ERR command not allowed in AUTHORIZATION` (47). **TRANSACTION** (50–85): computes `live = messages minus deleted` fresh per command (51 — the source of the renumbering divergence, §8.2), then: `STAT` → `+OK <count> <octets>` (53–56); `LIST` → multi-line `n size` listing terminated by `.` (57–62); `RETR n` → `+OK <size> octets\r\n<raw>\r\n.` or `-ERR no such message` (63–68); `DELE n` → adds the message's **uid** to the deleted set, `+OK marked for deletion` (69–74); `RSET` → clears the set (76–77); `QUIT` → closes with `+OK <n> messages deleted, bye` — **without deleting anything from the store** (79–81, §8.1); unknown → `-ERR unknown command` (82–83). **CLOSED**: everything → `-ERR session closed` (87). |
-| 90–92 | `isClosed()` | Phase check for a transport loop's disconnect condition. |
-
-### `src/ports/outbound/store.ts` (15 lines) — ports
-
-| Lines | Item | Account |
-| --- | --- | --- |
-| 1–5 | `StoredMessage` | The POP3 view of a message: `uid: number`, `sizeBytes: number`, `raw: string` (full RFC 822 text). Deliberately unrelated to the mailbox service's richer `StoredMessage`. |
-| 8–10 | `MailStorePort` | **Read-only**: `list(mailboxId): Promise<StoredMessage[]>`. Comment says "used by the POP3/IMAP adapters (Doc-1 SYS-PROTO-002/003)" — no IMAP consumer exists. **There is no delete method**, which is why DELE can never be durable (§8.1). |
-| 13–15 | `Authenticator` | `verify(user, pass): Promise<string \| null>` — returns the resolved mailbox id. |
-
-### `src/adapters/outbound/in-memory.ts` (24 lines) — the only adapters
-
-| Lines | Item | Account |
-| --- | --- | --- |
-| 3–12 | `InMemoryMailStore` | `Map<mailboxId, StoredMessage[]>` with a chainable `seed()`; `list` returns a shallow copy. |
-| 14–24 | `InMemoryAuthenticator` | `Map<lower-cased user, {pass, mailboxId}>` with chainable `add()`; `verify` is a **plain-text string comparison** (22) — a test fake, not a credential store (§8.6). |
-
-### `src/index.ts` (4 lines)
-
-Re-exports the domain, the session, the port types, and both fakes — the complete public surface.
-
-### Tests
-
-`tests/unit/protocol.test.ts` (76 lines) — see §7.
-
-### Other files
-
-`README.md` — claims CAP-MBX §4.14 (client access), acceptance criterion SYS-MBX-007, and "IMAP/POP/authenticated SMTP submission policy gating"; §8.5 details every way that diverges from the code. `package.json` / `tsconfig.json` / `vitest.config.ts` — standard.
+> Real mail-protocol client access: a **POP3S retrieval server** (:995) and **authenticated SMTP
+> submission** (:465 implicit TLS / :587 STARTTLS) so any standard mail app — iOS Mail
+> ("Other → **POP**"), Outlook, Thunderbird — can read and send a platform mailbox with the user's
+> normal address + password. Users get their settings from webmail **Settings → "Use in other mail
+> apps"**. Capability **CAP-MBX §4.14**; code ids SYS-PROTO-001 (submission) / SYS-PROTO-002 (POP3).
+> IMAP is **not** implemented (SYS-PROTO-003 remains future work).
+>
+> Package `@email-platform/protocol-access` — `services/protocol-access/`. Deps: `smtp-server`,
+> `mailparser`, `@email-platform/domain-core` (+ dev `nodemailer` for the submission tests).
+> Deployed as the compose service **`protocol`** (`deploy/docker/Dockerfile.protocol` → tsx
+> `src/daemon.ts`).
 
 ---
 
-## 2. Domain model
+## 1. Architecture in one paragraph
 
-### SubmissionPolicy / SubmissionEnvelope (`domain/submission.ts:4–16`)
+The daemon is a **stateless protocol edge**, deliberately the same shape as the :25 inbound MX
+daemon: it terminates TLS and speaks POP3/SMTP, but every durable operation — credential checks,
+maildrop listings, message bytes, deletions, sends — is an HTTP POST to webmail's secret-gated
+`/api/protocol/*` endpoints (header `x-protocol-secret`, value `PROTOCOL_SECRET` falling back to
+`INBOUND_SECRET`). Webmail stays the **sole mailbox writer** (its `FileMailboxRepo` is load-once
+per process; a second writer would race whole-file rewrites), and it is the only process that can
+rebuild RFC 822 wire text, because raw inbound bytes are never retained — only parsed
+`StoredMessage`s + the attachment blob store.
 
-| Field | Type | Invariant / meaning |
-| --- | --- | --- |
-| `recipientsPerMessageCap` | `number` | Hard per-message recipient ceiling. |
-| `maxMessageBytes` | `number` | Hard size ceiling (caller-measured; the function trusts `sizeBytes`). |
-| `enforceFromAlignment` | `boolean` | Domain-level From ↔ authenticated-user alignment (anti-spoof). |
-| `authenticatedUser` | `string` | Must itself be a valid address — a malformed principal fails validation (25–26). |
-| `from` / `to[]` | `string` | All must pass `EmailAddress.parse` (length, control-char, structure rules — `packages/domain-core/src/email-address.ts:16–35`). |
-| `sizeBytes` | `number` | Compared raw; no encoding-overhead math here (that lives in the MTA attachment policy). |
+```
+mail app ──POP3S :995 / SMTP :465/:587 (TLS)──▶ protocol daemon ──HTTP + x-protocol-secret──▶ webmail
+                                                                    /api/protocol/auth        (credential check)
+                                                                    /api/protocol/pop3/list   (maildrop + sizes)
+                                                                    /api/protocol/pop3/message(RFC822 synthesis)
+                                                                    /api/protocol/pop3/delete (DELE commit → Trash)
+                                                                    /api/protocol/submit      (sendComposed/reply)
+```
 
-Result type: `Result<true, ValidationError>` — composable, no exceptions.
+## 2. Source map — daemon side (`services/protocol-access/`)
 
-### Pop3Session state (`application/pop3.ts:11–15`)
+| File                                        | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/domain/submission.ts`                  | Unchanged Result-typed submission policy: From parses, auth user parses, ≥1 recipient, recipient cap, per-recipient parse, size cap, **domain-level From/auth alignment** (anti-spoof).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `src/application/pop3.ts`                   | `Pop3Session` — socket-free, line-driven, RFC 1939-conformant: message numbers are 1-based positions in the **login snapshot and never renumber**; deleted numbers answer `-ERR message deleted`; `CAPA` (TOP, USER, UIDL, RESP-CODES, PIPELINING) in both phases; `LIST [n]`/`UIDL [n]`/`STAT`/`RETR`/`TOP n k`/`DELE`/`RSET`/`NOOP`; RETR/TOP are **byte-stuffed**; PASS acquires the per-maildrop `MaildropLocks` lock (`-ERR [IN-USE]` when held); **QUIT runs a real UPDATE phase** — `store.deleteMany(markedIds)` before goodbye; `release()` frees the lock and MUST be called by the transport on every close path.                                                                    |
+| `src/ports/outbound/store.ts`               | `MaildropMessage { id (= UIDL, 1–70 printable ASCII), sizeBytes }`; `MailStorePort { list, fetch(→ RFC822 text \| null), deleteMany }`; `Authenticator { verify(user, pass) → mailboxId \| null }`; `MaildropLocks`; `ParsedSubmission` (to/cc/bcc bucketed from envelope + headers, html/text, inReplyTo, base64 attachments); `SubmitPort`; `SubmissionRejectedError` (→ SMTP 5xx, no retry).                                                                                                                                                                                                                                                                                                 |
+| `src/adapters/inbound/pop3-server.ts`       | `createPop3Server(deps, opts)` — net/tls line server: buffered CRLF framing with a max-line guard, strictly **in-order command processing** (what makes advertising PIPELINING safe), idle timeout, connection cap, per-IP `AuthThrottle` (growing tarpit after failed PASS; hard block after 8 fails/15 min — even a correct password is refused while blocked), `updateTls()` → `tls.Server.setSecureContext` for cert renewals, lock release on socket close.                                                                                                                                                                                                                                |
+| `src/adapters/inbound/submission-server.ts` | `createSubmissionServer(deps, opts)` — `smtp-server` with **mandatory AUTH** (PLAIN/LOGIN; no `authOptional`; insecure auth only via the dev flag), `size` advertised from the policy, recipient cap enforced at RCPT (452), oversize → 552; onData parses with `simpleParser`, validates via `validateSubmission` (550 on policy failure, incl. From misalignment), buckets **envelope recipients** (authoritative) by the To/Cc headers → `{to, cc, bcc}` (envelope-only = bcc; header-only addresses are display-only and never sent to), then `SubmitPort.submit`; `SubmissionRejectedError` → 550, anything else → 451 (client retries). `updateTls()` → `SMTPServer.updateSecureContext`. |
+| `src/adapters/inbound/tls-material.ts`      | TLS source ladder: explicit `PROTOCOL_TLS_KEY/CERT` paths → **Caddy's ACME storage** (`PROTOCOL_TLS_CADDY_DIR` = the `caddy/certificates` root of the read-only `caddy_data` mount; issuer dir scanned, host = `PROTOCOL_TLS_HOST ?? MAIL_CLIENT_HOSTNAME`) → null. `watchTlsMaterial` polls (6 h) and hands renewed certs to the listeners' in-place update. `ensureSelfSignedCert` shells out to openssl for the dev/test cert — **no private key is ever committed**.                                                                                                                                                                                                                        |
+| `src/adapters/inbound/auth-throttle.ts`     | The shared per-address failure ledger (scrypt verifies cost ~45 ms CPU each — unthrottled brute force is also CPU exhaustion).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `src/adapters/outbound/webmail-gateway.ts`  | `WebmailGateway` implements `MailStorePort + Authenticator + SubmitPort` over `fetch` with the shared secret; webmail 4xx (≠401) on submit → `SubmissionRejectedError`; reads throw on non-2xx (a webmail outage must NOT look like an empty mailbox — POP3 clients that see an empty maildrop may forget UIDLs).                                                                                                                                                                                                                                                                                                                                                                               |
+| `src/adapters/outbound/in-memory.ts`        | Test fakes: `InMemoryMailStore` (seeded raw RFC822, durable deleteMany), `InMemoryAuthenticator`, `InMemoryMaildropLocks`, `CapturingSubmitPort`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `src/daemon.ts`                             | Composition root: env → `WebmailGateway` + shared locks + policy; resolves TLS (waits in a loop when the Caddy dir is configured but the first cert hasn't been issued yet); binds POP3S + both submission listeners (each disableable via port `0`); logs one greppable `[protocol]` line per event; renewal watcher hot-swaps certs. `PROTOCOL_INSECURE_DEV=true` = local dev: generated self-signed cert + `allowInsecureAuth`.                                                                                                                                                                                                                                                              |
 
-| Field | Type | Invariant |
-| --- | --- | --- |
-| `phase` | `Phase` | Monotonic: authorization → transaction → closed (QUIT from either active phase). |
-| `user` | `string` | Whatever USER supplied; meaningful only until PASS. |
-| `mailboxId` | `string \| null` | Set on successful PASS. |
-| `messages` | `StoredMessage[]` | Snapshot loaded **once** at PASS (39); mail arriving mid-session is invisible (correct POP3 semantics). |
-| `deleted` | `Set<number>` | Marks by **uid** (not by list position), so RSET and re-listing are stable; cleared by RSET; consulted by every TRANSACTION command via `live` (51). Never flushed to the store (§8.1). |
+## 3. Source map — webmail side (`apps/webmail/`)
 
-### Port-level StoredMessage (`ports/outbound/store.ts:1–5`)
+| File                                                                         | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lib/protocol-secret.ts`                                                     | `authorizeProtocolRequest(request)` — constant-time (`safeEqual`) check of `x-protocol-secret` against `PROTOCOL_SECRET \|\| INBOUND_SECRET`; false when unset.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `lib/protocol-rfc822.ts`                                                     | `synthesizeRfc822(msg, blobs)` — rebuilds wire text with nodemailer's `MailComposer`: From/To/Subject/Date(`receivedAt`)/`Message-ID`(wrapped `messageIdHeader`)/References + In-Reply-To (last reference); HTML bodies (sniffed) become multipart/alternative with a stripped text part; attachments hydrate from the blob store (a missing blob is skipped, never fatal). **Deterministic**: `baseBoundary` is derived from the message id, so the same message always rebuilds to the same bytes — that is the invariant that lets LIST/STAT sizes stay byte-exact for a later RETR across cache evictions, restarts, and processes. |
+| `lib/protocol-maildrop.ts`                                                   | The maildrop view: Inbox messages only, oldest-first, capped at `POP3_MAILDROP_LIMIT` (default 500) newest, ids UIDL-charset-guarded. Per-(owner,id) size cache (messages are immutable once filed) + a 32 MiB byte-bounded raw LRU. `deleteMaildropMessages` = `service.trash(id)` per id — **never** `deleteMessage` (that is the recall-guarded Sent-undo path); Trash keeps POP3 deletion reversible in webmail.                                                                                                                                                                                                                    |
+| `lib/protocol-submit.ts`                                                     | `fileProtocolSubmission` — re-checks the account is still ACTIVE, sanitizes HTML (`sanitizeEmailHtml`), validates/caps attachments via the shared `decodeAttachments` (30 MiB), blob-stores them into `AttachmentMeta`s, then `service.reply(original, …)` when the client's In-Reply-To matches a stored `messageIdHeader` (phone replies join the webmail thread) else `service.sendComposed` — which forces From to the mailbox owner, DKIM-signs via the shared outbound, files the Sent copy, and relays. `SubmissionInvalidError{status}` marks permanent rejections.                                                             |
+| `app/api/protocol/{auth,pop3/list,pop3/message,pop3/delete,submit}/route.ts` | The five secret-gated endpoints. `auth` mirrors the login gate (ACTIVE user + password verify) **plus refuses `mustChangePassword` accounts** (temp admin passwords never unlock protocol access), with one uniform `{ok:false}` for every failure. `submit` maps `SubmissionInvalidError`/domain errors → 4xx (permanent) and everything else → 500 (daemon answers SMTP 451, client retries).                                                                                                                                                                                                                                         |
+| `app/mail/settings/mail-apps.tsx` + `page.tsx`                               | The "Use in other mail apps" card: incoming POP3 (host, 995, SSL) / outgoing SMTP (587 STARTTLS or 465), username = email, copy buttons, iPhone walkthrough ("choose the **POP** tab"), and the behavioral notes (Sent copies appear in webmail; app deletions → Trash; temp passwords refused). Host = `MAIL_CLIENT_HOSTNAME` (x-app-env) falling back to the `MAIL_MX` host; without either the card renders a "not enabled on this deployment" state.                                                                                                                                                                                |
 
-`uid` (stable per message), `sizeBytes` (advertised in STAT/LIST/RETR), `raw` (the full text RETR emits). An adapter bridging the real mailbox would need to render `StoredMessage` (mailbox domain) → RFC 822 text; no such adapter exists.
+## 4. Key flows
 
----
+**POP3 read** — client connects (TLS handshake with the Caddy-issued cert) → `USER`/`PASS` →
+gateway `/auth` (scrypt verify webmail-side; tarpit/block on repeated failure) → maildrop lock →
+`/pop3/list` returns `{id, sizeBytes}` rows (webmail synthesizes each new message once to measure
+it, then caches the size forever) → `STAT`/`LIST`/`UIDL` answer from the session snapshot → `RETR n`
+→ `/pop3/message` returns base64 RFC822 (raw LRU or deterministic rebuild) → session dot-stuffs and
+streams it.
 
-## 3. Application logic
+**POP3 delete** — `DELE n` only marks in-session; `RSET` unmarks; **`QUIT`** posts the marked ids to
+`/pop3/delete`, which trashes them via `MailboxService.trash` (webmail's own write path). A dropped
+connection without QUIT deletes nothing (RFC semantics), and the maildrop lock is freed by the
+transport's close handler in every case.
 
-### `validateSubmission(env, policy)` — submission.ts:18–45 (SYS-PROTO-001)
-Gate order and messages as tabled in §1. Design notes / edge cases:
-- **Fail-fast, single error:** a submission with several problems reports only the first gate tripped.
-- **Alignment is domain-level** (38–43): full-address spoofing *within* the domain is allowed by design (shared/service addresses), cross-domain From is blocked when the flag is on. Case-insensitive on both sides.
-- With `enforceFromAlignment: false`, any parseable From passes — the policy object is where a deployment's posture lives.
-- Nothing here rate-limits or checks per-day volume; that belongs to the deliverability service's send-limits model.
+**Submission** — mandatory AUTH (same credentials) → MAIL/RCPT (cap at RCPT time) → DATA parsed →
+policy gates (size, recipients, **From domain must equal the authenticated user's domain**; the
+actual From is then forced to the authenticated mailbox by `sendComposed` regardless) → `/submit`
+files it through the composer pipeline: sanitized body, blob-stored attachments, DKIM-signed relay
+through postfix, Sent copy, reply-threading when In-Reply-To matches. The mail a user sends from
+their phone is indistinguishable from mail sent in webmail — including showing up in webmail Sent.
 
-### `Pop3Session` — pop3.ts:10–93 (SYS-PROTO-002)
-Full command-by-command behavior in §1. The semantics worth calling out:
+## 5. TLS strategy
 
-- **Message numbering is 1-based over the `live` list, recomputed per command** (51, 64, 70). After `DELE 1`, the former message 2 becomes message 1 for subsequent RETR/DELE/LIST/STAT. RFC 1939 instead keeps message numbers **stable** for the whole session and merely marks them deleted — this implementation diverges (§8.2). The unit test bakes the divergent behavior in (`STAT` → `+OK 1 20` after deleting message 1, protocol.test.ts:65–66).
-- **DELE marks by uid** (73), so the marks themselves are immune to renumbering, and `RSET` restores everything exactly (76–77).
-- **QUIT does not enter a real UPDATE phase:** it reports how many messages were marked (`+OK ${deleted.size} messages deleted, bye`, 81) but `MailStorePort` has no delete, so the marks evaporate with the session object — deletion is non-durable by construction (§8.1).
-- **Errors are protocol-shaped**, never thrown: bad credentials, out-of-range indices, wrong-phase commands, and unknown verbs all return `-ERR …` strings, so a transport adapter can pipe responses verbatim.
-- **Multi-line responses** (LIST, RETR) are CRLF-joined and dot-terminated per protocol (57–62, 67); byte-stuffing of lines beginning with `.` in RETR bodies is **not** implemented (§8.3).
-- Missing entirely: `TOP`, `UIDL`, `NOOP`, `APOP`/`AUTH`, `CAPA`, `STLS` (§8.3).
+Caddy cannot proxy raw TCP (no layer4 plugin), so the daemon terminates TLS itself — but Caddy
+still **owns certificate lifecycle**: the Caddyfile gained a site block for
+`{$MAIL_CERT_DOMAIN}` (= `MAIL_HOSTNAME`, default `mail.<PLATFORM_DOMAIN>` — the MX target, whose A
+record already exists) that just redirects browsers to webmail; its real job is making Caddy obtain
+and renew the Let's Encrypt certificate. The daemon mounts `caddy_data` **read-only**, scans
+`caddy/certificates/<issuer>/<host>/<host>.{crt,key}`, waits at startup until the first issuance
+lands, and re-reads every 6 h, hot-swapping via `setSecureContext`/`updateSecureContext` without
+dropping listeners. Local compose defaults resolve to `mail.localhost`, which Caddy signs with its
+internal CA (no ACME spam).
 
----
+## 6. Deployment & ops
 
-## 4. Ports & adapters
-
-### Ports (`src/ports/outbound/store.ts`)
-
-| Port | Lines | Methods | Purpose |
-| --- | --- | --- | --- |
-| `MailStorePort` | 8–10 | `list(mailboxId): Promise<StoredMessage[]>` | Read-only mailbox access for retrieval sessions. **No delete / no write** — the port cannot express POP3 UPDATE semantics. |
-| `Authenticator` | 13–15 | `verify(user, pass): Promise<string \| null>` | Credential check resolving to a mailbox id. |
-
-(The submission validator takes plain values and needs no port.)
-
-### Adapters — **in-memory only**
-
-| Adapter | Lines (in-memory.ts) | Implements | Notes |
-| --- | --- | --- | --- |
-| `InMemoryMailStore` | 3–12 | `MailStorePort` | Seedable map; shallow-copy list. Test fake. |
-| `InMemoryAuthenticator` | 14–24 | `Authenticator` | Plain-text password map, case-insensitive usernames. Test fake — never a production credential store. |
-
-No socket/TLS transport adapter, no adapter over the real mailbox service or its `FileMailboxRepo`, no bridge to the identity-directory credential store (`FileCredentialStore`). Every one of those would be required before this package could serve a real POP3 client.
-
----
-
-## 5. Persistence ("DB") schema
-
-**This platform has no database — and this service has no durable adapter at all; only in-memory fakes exist.** There is no store file path pattern, no env var, no record on disk, no atomic-write machinery. `InMemoryMailStore`'s map and `InMemoryAuthenticator`'s credential map live for the process lifetime only, and the `Pop3Session`'s `deleted` set is even shorter-lived (per session object).
-
-Where the equivalent durable data actually lives in the product:
-
-- **Messages** — per-user mailbox JSON documents written by `FileMailboxRepo` (`<MAILBOX_STORE_DIR>/<safeName(email)>.json`; see `docs/deep-dive/mailbox.md` §5). A real `MailStorePort` adapter would `list()` from there (rendering raw RFC 822 text from `StoredMessage` fields) — and the port would need a `delete`/`markDeleted` extension for DELE to mean anything.
-- **Credentials** — the identity store's `credentials.json` (`FileCredentialStore`, wired at `apps/webmail/lib/platform.ts:294–296`). A real `Authenticator` would verify against it (hashed, not plain-text).
-
-Production vs tests: there is no production composition; the unit test composes `Pop3Session` over the two fakes directly (protocol.test.ts:52–58).
-
----
-
-## 6. UI flow — where this service is (NOT) wired
-
-**`@email-platform/protocol-access` has zero importers outside its own package** (grep across the repo). Concretely:
-
-- **No POP3 (or IMAP) endpoint exists in any deployment artifact.** `deploy/compose/docker-compose.prod.yml` exposes webmail (HTTP), the inbound SMTP daemon (:25 via the `inbound` container, lines 88–96) and Postfix for outbound — no 110/995/143/993 listener anywhere. `Pop3Session` has no transport adapter to run behind even if a port were opened.
-- **No SMTP submission endpoint uses `validateSubmission`.** The product's only "submission" surfaces are webmail server actions (`sendMail`/`submitReply` in `apps/webmail/lib/mail-actions.ts:102–184`), which enforce their own rules (auth via session, non-empty recipients, sanitized HTML body, 25 MB encoded attachment cap) and call `MailboxService.sendComposed`/`reply` directly. From-spoofing is structurally prevented there by a different mechanism: the sender is always `platform.mailbox`'s owner — the session cookie's email (`apps/webmail/lib/platform.ts:590–597`, `services/mailbox/src/application/mailbox-service.ts:310, 443`) — so there is no client-supplied From at all. The MSA-style policy knobs modeled here (recipient caps, message-size caps, alignment toggle) have no production counterpart.
-- **The inbound daemon** (`services/inbound-security/src/daemon.ts`) is a *server-to-server* MX listener, not authenticated submission; it does not consult this package either.
-- Retrieval in the product is the webmail read path: `app/mail/[folder]/page.tsx` → `platform.mailbox.listFolder/getThread` (see `docs/deep-dive/mailbox.md` §6) — not POP3.
-
-So: this package is the specified protocol-access *model* (per ADR-0003's labeled-fakes convention); the deployed client access is HTTPS webmail only. Standing up real POP3 would require: a socket/TLS server adapter driving `Pop3Session` line-by-line, a `MailStorePort` adapter over the mailbox store (+ a delete extension), an `Authenticator` over `FileCredentialStore`, and a compose/firewall port opening.
-
----
+- Compose service `protocol` in `deploy/compose/docker-compose.yml` (the ACTIVE deploy file;
+  `docker-compose.prod.yml` carries a parity entry): builds `Dockerfile.protocol`, publishes
+  `995/465/587`, mounts `caddy_data:/caddy-certs:ro`, no other volume; `depends_on` webmail+caddy;
+  standard `*public-dns` + `*default-logging` anchors.
+- **Hostinger panel firewall is default-deny**: `995/tcp`, `587/tcp`, `465/tcp` need explicit
+  Accept rules or clients are silently dropped (see `deploy/DEPLOY.md` → "Mail-app protocol
+  firewall"). No new DNS: clients use the MX hostname.
+- Env: see the service README table. `PROTOCOL_SECRET` is optional (`INBOUND_SECRET` fallback);
+  `MAIL_CLIENT_HOSTNAME` reaches webmail via the x-app-env anchor so the settings card and the
+  daemon agree.
+- Logs: one `[protocol]` line per connect/disconnect/submission/error; auth failures increment
+  `protocol_auth_failed_total` webmail-side (plus `protocol_submitted_total`,
+  `protocol_pop3_deleted_total`).
 
 ## 7. Tests & enforced invariants
 
-| Test file | Invariants locked in |
-| --- | --- |
-| `tests/unit/protocol.test.ts` (76) | **Submission (SYS-PROTO-001)** — policy `{cap 3, 1000 bytes, alignment on}`: an aligned, in-cap submission passes (13–24); a spoofed From (`ceo@bank.com` from `alice@acme.com`) is rejected, and a 4-recipient submission over the cap of 3 is rejected (26–48). **POP3 (SYS-PROTO-002)** (51–69): greeting is `+OK`; USER/PASS against the seeded store logs in and reports `2 messages`; `STAT` returns exact count+octets (`+OK 2 32`); `RETR 1` returns the message text; `DELE 1` marks; a following `STAT` shows `+OK 1 20` — **locking in both the session-local deletion view and the renumbering behavior**; QUIT closes and `isClosed()` flips (67–68). Bad credentials → `-ERR` (71–75). |
+Daemon package (`tests/unit/`): `pop3-session.test.ts` (stable numbering after DELE, RSET, UIDL/
+TOP/CAPA forms, byte-stuffing incl. `..double`, durable QUIT vs no-mark QUIT, maildrop lock
+exclusion + release, phase gating); `pop3-server.test.ts` (real-socket full session, strict
+pipelining order, tarpit → hard block even for the right password, overlong-line drop, real TLS
+handshake against a generated cert); `submission-server.test.ts` (nodemailer end-to-end: bucketing
+envelope-only → bcc, base64-intact attachments, 535 wrong password, unauthenticated refusal, 550
+spoofed From, 452 over-cap recipient, 552 oversize, 550 vs 451 error mapping);
+`webmail-gateway.test.ts` (endpoint/header/payload contract, base64 decode, 4xx→
+`SubmissionRejectedError` vs 401/5xx→plain error, reads throw on outage); `submission.test.ts`
+(policy gates). Webmail: `test/protocol-rfc822.test.ts` (byte-determinism, threading headers,
+multipart/alternative, attachment inclusion + missing-blob tolerance).
 
-Not covered (and therefore unprotected): RSET restoring marks, RETR/DELE out-of-range errors, wrong-phase command rejection, QUIT-from-authorization, the closed-phase response, the size-limit and invalid-recipient submission gates, and — most importantly — any durability of DELE (there is none to test).
+## 8. Risks / gaps / future work
 
-Traceability note: `docs/traceability/matrix.yaml` contains **no SYS-PROTO-*** entries at all (grep confirms); this package's evidence hangs off SYS-MBX-007 per its README, which the matrix backs with *mailbox* settings/signature tests instead. See §8.5.
-
----
-
-## 8. Risks, gaps, TODOs
-
-1. **POP3 DELE is session-local only — never durable.** `DELE` adds to an in-object `Set` (pop3.ts:73); `QUIT` prints a count and discards the session (79–81); `MailStorePort` has no delete method to flush to (store.ts:8–10). A client that "deletes" mail sees it reappear next session. Fixing this needs a port extension (`delete(mailboxId, uids)` or `commit(deleted)`), an UPDATE step in `QUIT`, and a durable adapter.
-2. **Message renumbering diverges from RFC 1939.** `live` is recomputed per command (51), so message numbers shift after a DELE within the same session; the RFC keeps numbers stable and merely marks deleted messages unavailable. A real client interleaving `LIST`/`DELE n`/`RETR n` can retrieve or delete the wrong message. The unit test currently *asserts* the divergent behavior (protocol.test.ts:65–66), so fixing it means updating the test too.
-3. **Protocol surface is minimal:** no `UIDL` (clients rely on it for "leave mail on server" dedupe), no `TOP`, `NOOP`, `CAPA`, `APOP`/`AUTH`, `STLS`; RETR does not dot-stuff body lines beginning with `.` (67) — a message containing a bare `.` line would prematurely terminate the response at a real client.
-4. **Submission alignment is domain-level only** (submission.ts:38–43): any authenticated user can submit as any *other address in their own domain*. Deliberate (shared addresses) but worth flagging as policy: full-address alignment would need an extra flag.
-5. **README / traceability mismatches:** README claims **IMAP** support ("IMAP/POP/authenticated SMTP submission", README.md:5) — no IMAP code exists; claims acceptance criterion **SYS-MBX-007** — which the matrix ties to mailbox signatures/settings, not protocols; while the code annotates **SYS-PROTO-001/002/003** (submission.ts:3, pop3.ts:6, store.ts:7) — an id family absent from `docs/traceability/matrix.yaml` entirely. SYS-PROTO-003 (presumably IMAP) has no implementation anywhere. The README's hexagonal boilerplate is also inaccurate in the small (the ports live in `src/ports/outbound/store.ts`, and the "e.g. `Storage`, `Index`, `SenderPort`" list is template text).
-6. **`InMemoryAuthenticator` is a plain-text credential map** (in-memory.ts:20–23). Fine as a labeled fake (ADR-0003), but it must never be promoted; a real adapter must delegate to the identity credential store's hashed verification.
-7. **Not wired into the product** (§6): no socket server, no port exposed, no adapter over real stores. Everything here is spec-model + tests; treat any "we support POP3" claim as false until the integration work in §6's last paragraph is done.
-8. Minor: `USER` accepts any name and `PASS` failure leaves the session in AUTHORIZATION for unlimited retries — no lockout/back-off exists at this layer (a transport adapter would need to add rate-limiting); `LIST n` (single-message form) is unsupported and falls through to the multi-line listing of everything.
+1. **No IMAP** — POP3 semantics only: Inbox-only, no folder sync, no server-side read state (RETR
+   deliberately does not mark read; iOS fetching everything would otherwise mark the whole inbox
+   read). The settings card says "choose the POP tab" explicitly.
+2. **Maildrop cap** — `POP3_MAILDROP_LIMIT` (500 newest Inbox messages) bounds first-login
+   synthesis cost; older mail is invisible to POP3 (webmail unaffected).
+3. **Password = account password** — no app-passwords yet; a leaked device credential is the
+   account credential. (Future: per-device app passwords as a parallel verifier store; the
+   `mustChangePassword` refusal already keeps temp passwords out.)
+4. **Locks/throttle are in-process** — correct while one daemon instance exists (compose runs
+   exactly one); horizontal scaling would need shared state.
+5. **Size cache is per-webmail-process** — a webmail restart re-synthesizes on first list (cost,
+   not correctness — synthesis is deterministic).
+6. **Caddy storage layout is an implicit contract** — the issuer-dir scan tolerates LE/ZeroSSL,
+   but a Caddy storage-format change would break cert pickup (the daemon then waits, logging, and
+   listeners with an old cert keep serving it).
+7. `services/mta` / `services/transport-routing` remain dead code; production submission relays via
+   the shared outbound → postfix exactly like webmail sends.
