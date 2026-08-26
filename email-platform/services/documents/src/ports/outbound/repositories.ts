@@ -29,6 +29,8 @@ export interface SignatureRequestRepo {
   /** Token lookup for the public /sign surface. */
   getByToken(token: string): Promise<{ request: SignatureRequest; signer: Signer } | null>;
   listByDocument(documentId: string): Promise<SignatureRequest[]>;
+  /** Every still-pending envelope (the reminder pass's work list). */
+  listOpen(): Promise<SignatureRequest[]>;
 }
 
 export interface AuditLog {

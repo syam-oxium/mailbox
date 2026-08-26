@@ -104,9 +104,12 @@ import {
 } from '@email-platform/documents';
 import {
   createAuthoring,
+  createLibrary,
   AuthoringService,
+  LibraryService,
   FileTemplateRepo,
   FileAuthoredDocumentRepo,
+  FileLibraryItemRepo,
   PdfLibRenderer,
 } from '@email-platform/doc-authoring';
 import {
@@ -175,6 +178,7 @@ interface Shared {
   meetings: MeetingRepo;
   documents: DocumentsService;
   authoring: AuthoringService;
+  library: LibraryService;
   estamping: EStampingService;
   drive: DriveService;
   quarantine: QuarantineOwnership;
@@ -406,6 +410,10 @@ function buildShared(): Shared {
   const quarantineDays = Number(process.env.QUARANTINE_DAYS ?? 30);
   const reminderPump = setInterval(() => {
     void cal.service.fireDueReminders(['email']).catch(() => undefined);
+    // 4. Envelope reminder pass (SYS-DOC-003): nudges the active signer of pending signature
+    //    requests per their reminder settings (idempotent via lastReminderAt). `docs` is declared
+    //    below — safe: the first tick is a minute after buildShared finished.
+    void docs.service.runReminderPass().catch(() => undefined);
     for (const mb of mailboxes.values()) {
       void mb.service.processOutbox().catch(() => undefined);
     }
@@ -576,6 +584,11 @@ function buildShared(): Shared {
         }
       : {}),
   });
+  // Content library (SYS-DAU-008): named, reusable block bundles saved from documents. Durable in
+  // the same doc-authoring store dir; in-memory in demo/local with no data dir.
+  const library = createLibrary({
+    ...(authoringStoreDir ? { items: new FileLibraryItemRepo(authoringStoreDir) } : {}),
+  });
   // India e-stamping (docs/adr/e-stamping-plan.md). The provider gateway goes live only when
   // ESTAMP_API_URL + ESTAMP_CLIENT_ID + ESTAMP_CLIENT_SECRET are set (same dormant-until-env
   // convention as the calendar connectors); otherwise stamps are issued by the clearly-marked
@@ -670,6 +683,7 @@ function buildShared(): Shared {
     meetings,
     documents: docs.service,
     authoring: authoring.service,
+    library: library.service,
     estamping: est.service,
     drive: drv.service,
     quarantine,
@@ -745,6 +759,7 @@ interface Platform {
   meetings: MeetingRepo;
   documents: DocumentsService;
   authoring: AuthoringService;
+  library: LibraryService;
   estamping: EStampingService;
   drive: DriveService;
   quarantine: QuarantineOwnership;
@@ -778,6 +793,7 @@ export const platform: Platform = {
   meetings: shared.meetings,
   documents: shared.documents,
   authoring: shared.authoring,
+  library: shared.library,
   estamping: shared.estamping,
   drive: shared.drive,
   quarantine: shared.quarantine,

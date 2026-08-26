@@ -26,8 +26,11 @@ import {
 import {
   ArrowLeft,
   Braces,
+  Download,
+  History,
   Info,
   LayoutTemplate,
+  Library,
   MoreHorizontal,
   Palette,
   Plus,
@@ -54,9 +57,11 @@ import { ContentPanel } from './panel-content';
 import { DesignPanel } from './panel-design';
 import { FieldPanel } from './panel-field';
 import { InfoPanel, type EditorMeta } from './panel-info';
+import { LibraryPanel } from './panel-library';
 import { RecipientsPanel } from './panel-recipients';
 import { VariablesPanel } from './panel-variables';
-import { SendDialog } from './send-dialog';
+import { SendDialog, type SendOptions } from './send-dialog';
+import { VersionsDialog } from './versions-dialog';
 
 export interface DocumentEditorProps {
   id: string;
@@ -146,6 +151,7 @@ function EditorShell({
   const router = useRouter();
   const { doc, api, readOnly, selectedId, panel, setPanel } = useEditorShellState();
   const [sendOpen, setSendOpen] = useState(false);
+  const [versionsOpen, setVersionsOpen] = useState(false);
 
   // Global model undo/redo (⌘Z / ⇧⌘Z) — skipped inside native inputs, which keep their own.
   useEffect(() => {
@@ -161,7 +167,7 @@ function EditorShell({
     return () => window.removeEventListener('keydown', onKey);
   }, [api]);
 
-  const doSend = async (message: string) => {
+  const doSend = async (message: string, options: SendOptions) => {
     setSending(true);
     setError(null);
     try {
@@ -170,7 +176,7 @@ function EditorShell({
       const res = await fetch(`/api/documents/authoring/${meta.id}/send`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ patch: api.patch(), message }),
+        body: JSON.stringify({ patch: api.patch(), message, options }),
       });
       const result = (await res.json()) as {
         ok?: boolean;
@@ -217,6 +223,7 @@ function EditorShell({
         onDelete={doDelete}
         onOpenSend={() => setSendOpen(true)}
         onOpenInfo={() => setPanel('info')}
+        onOpenVersions={() => setVersionsOpen(true)}
       />
       <ContextToolbar present={present} onTogglePresent={() => setPresent(!present)} />
 
@@ -250,6 +257,12 @@ function EditorShell({
       </div>
 
       <SendDialog open={sendOpen} onOpenChange={setSendOpen} sending={sending} onSend={doSend} />
+      <VersionsDialog
+        documentId={meta.id}
+        open={versionsOpen}
+        onOpenChange={setVersionsOpen}
+        saveBusy={api.saveState === 'saving'}
+      />
     </div>
   );
 }
@@ -268,6 +281,8 @@ function PanelBody({ panel, meta }: { panel: PanelId; meta: EditorMeta }) {
       return <RecipientsPanel />;
     case 'variables':
       return <VariablesPanel />;
+    case 'library':
+      return <LibraryPanel />;
     case 'design':
       return <DesignPanel />;
     case 'info':
@@ -279,6 +294,7 @@ const RAIL_ITEMS: { id: PanelId; label: string; icon: typeof Plus }[] = [
   { id: 'content', label: 'Content', icon: Plus },
   { id: 'recipients', label: 'Recipients', icon: Users },
   { id: 'variables', label: 'Variables', icon: Braces },
+  { id: 'library', label: 'Library', icon: Library },
   { id: 'design', label: 'Design', icon: Palette },
   { id: 'info', label: 'Document info', icon: Info },
 ];
@@ -326,6 +342,7 @@ function TopBar({
   onDelete,
   onOpenSend,
   onOpenInfo,
+  onOpenVersions,
 }: {
   meta: EditorMeta;
   saveState: SaveState;
@@ -333,6 +350,7 @@ function TopBar({
   onDelete: () => void;
   onOpenSend: () => void;
   onOpenInfo: () => void;
+  onOpenVersions: () => void;
 }) {
   const { doc, api, readOnly } = useEditor();
   const savedText =
@@ -400,6 +418,16 @@ function TopBar({
           <DropdownMenuItem onSelect={onSaveTemplate} disabled={readOnly}>
             <LayoutTemplate className="mr-2 size-4" aria-hidden="true" />
             Save as template
+          </DropdownMenuItem>
+          <DropdownMenuItem asChild>
+            <a href={`/api/documents/authoring/${meta.id}/pdf?download=1`}>
+              <Download className="mr-2 size-4" aria-hidden="true" />
+              Download PDF
+            </a>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onOpenVersions} disabled={readOnly}>
+            <History className="mr-2 size-4" aria-hidden="true" />
+            Version history
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem

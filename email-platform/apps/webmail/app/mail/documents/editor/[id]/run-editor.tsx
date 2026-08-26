@@ -23,10 +23,25 @@ interface RunEditorProps {
 }
 
 export function RunEditor({ blockId, runs, className, placeholder, onRunsChange }: RunEditorProps) {
-  const { display, readOnly, present, setFocusedText } = useEditor();
+  const { display, readOnly, present, setFocusedText, focusRequestId, requestFocus } = useEditor();
   const elRef = useRef<HTMLDivElement | null>(null);
   const lastRuns = useRef<Run[] | null>(null);
   const focused = useRef(false);
+
+  // Insert-then-type: a freshly inserted block asks for the caret via the one-shot focus request.
+  useEffect(() => {
+    if (focusRequestId !== blockId) return;
+    requestFocus(null);
+    const el = elRef.current;
+    if (!el) return;
+    el.focus();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  }, [blockId, focusRequestId, requestFocus]);
 
   // Substituted, inert rendering for present mode — no chips, no editing chrome.
   const editable = !readOnly && !present;

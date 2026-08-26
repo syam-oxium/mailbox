@@ -38,6 +38,8 @@ export interface SignViewProps {
   signerEmail: string;
   signerName: string | null;
   isActive: boolean;
+  /** The envelope's offer lapsed — signing is refused server-side too. */
+  expired: boolean;
   totalSigners: number;
   signedCount: number;
   fields: SignFieldView[];
@@ -126,7 +128,7 @@ export function SignView(props: SignViewProps) {
           </div>
         </object>
 
-        {props.isActive && props.requestStatus === 'pending' && (
+        {props.isActive && props.requestStatus === 'pending' && !props.expired && (
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
@@ -365,6 +367,17 @@ function StatusBanner(props: SignViewProps) {
         <XCircle className="size-4 text-red-500" aria-hidden="true" />
         <AlertTitle>Request cancelled</AlertTitle>
         <AlertDescription>The sender cancelled this signature request.</AlertDescription>
+      </Alert>
+    );
+  }
+  if (props.expired) {
+    return (
+      <Alert>
+        <XCircle className="size-4 text-amber-500" aria-hidden="true" />
+        <AlertTitle>This request has expired</AlertTitle>
+        <AlertDescription>
+          The signing window closed before everyone signed. Ask the sender to send a new request.
+        </AlertDescription>
       </Alert>
     );
   }

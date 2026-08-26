@@ -3,6 +3,7 @@ import type { VariableDef, VariableValues } from '../../domain/variables';
 import type { RecipientRole } from '../../domain/recipients';
 import type { Template } from '../../domain/template';
 import type { AuthoredDocument } from '../../domain/document';
+import type { LibraryItem } from '../../domain/library-item';
 import type { DocumentStampInfo } from '../../domain/stamp-info';
 import type { DocumentTheme } from '../../domain/theme';
 
@@ -25,6 +26,13 @@ export interface AuthoredDocumentRepo {
   save(doc: AuthoredDocument): Promise<void>;
   get(id: string): Promise<AuthoredDocument | null>;
   listByOwner(ownerId: string): Promise<AuthoredDocument[]>;
+  delete(id: string): Promise<void>;
+}
+
+export interface LibraryItemRepo {
+  save(item: LibraryItem): Promise<void>;
+  get(id: string): Promise<LibraryItem | null>;
+  listByOwner(ownerId: string): Promise<LibraryItem[]>;
   delete(id: string): Promise<void>;
 }
 

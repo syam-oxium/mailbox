@@ -129,7 +129,7 @@ function PaletteTile({
   payload: DragPayload;
   accent?: string;
 }) {
-  const { startDrag, api, doc, selectedId, select } = useEditor();
+  const { startDrag, api, doc, selectedId, select, requestFocus } = useEditor();
 
   const topIndexOf = (sectionId: string): number => {
     const at = doc.content.findIndex((b) => b.id === sectionId);
@@ -148,7 +148,10 @@ function PaletteTile({
     if (!next) return;
     api.apply((d) => ({ ...d, content: next }));
     const inserted = next[Math.min(index, next.length - 1)];
-    if (inserted) select(inserted.id);
+    if (inserted) {
+      select(inserted.id);
+      if (inserted.type === 'text' || inserted.type === 'heading') requestFocus(inserted.id);
+    }
   };
 
   return (

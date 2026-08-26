@@ -1,7 +1,7 @@
 import { NotFoundError, PermissionDeniedError, ValidationError } from '@email-platform/domain-core';
 import { allFields, assertBlockDocument, type BlockDocument } from '../domain/blocks';
 import { assertTitle, assertUniqueVariables, type Template } from '../domain/template';
-import type { AuthoredDocument } from '../domain/document';
+import type { AuthoredDocument, DocumentRevision } from '../domain/document';
 import {
   normalizeEmail,
   roleColorFor,
@@ -53,6 +53,54 @@ export interface ContentPatch {
   stamp?: DocumentStampInfo | null;
   /** Style bundle; explicit null reverts to the default theme. */
   theme?: DocumentTheme | null;
+}
+
+// ── Draft revisions (SYS-DAU-009) ────────────────────────────────────────────
+
+/** At most one snapshot per interval keeps the history meaningful, not per-keystroke. */
+export const REVISION_INTERVAL_MS = 5 * 60_000;
+export const MAX_REVISIONS = 20;
+/** Byte budget over the serialized history — image-heavy docs shed oldest snapshots first. */
+export const MAX_REVISIONS_BYTES = 1_000_000;
+
+function snapshotOf(doc: AuthoredDocument, at: string, restoredFrom?: string): DocumentRevision {
+  return {
+    at,
+    title: doc.title,
+    content: structuredClone(doc.content),
+    variables: structuredClone(doc.variables),
+    variableValues: { ...doc.variableValues },
+    roles: structuredClone(doc.roles),
+    bindings: structuredClone(doc.bindings),
+    theme: doc.theme ? { ...doc.theme } : null,
+    ...(restoredFrom ? { restoredFrom } : {}),
+  };
+}
+
+/** Append `snapshot`, then trim oldest-first to the count and byte budgets. */
+function pushRevision(
+  revisions: DocumentRevision[] | undefined,
+  snapshot: DocumentRevision,
+): DocumentRevision[] {
+  let next = [...(revisions ?? []), snapshot];
+  if (next.length > MAX_REVISIONS) next = next.slice(next.length - MAX_REVISIONS);
+  let sizes = next.map((r) => JSON.stringify(r).length);
+  while (next.length > 1 && sizes.reduce((a, b) => a + b, 0) > MAX_REVISIONS_BYTES) {
+    next = next.slice(1);
+    sizes = sizes.slice(1);
+  }
+  // A single snapshot bigger than the whole budget is not worth keeping.
+  if (next.length === 1 && sizes[0]! > MAX_REVISIONS_BYTES) return [];
+  return next;
+}
+
+/** Snapshot the pre-edit state when the last snapshot is old enough (or none exists). */
+function withDueSnapshot(doc: AuthoredDocument, now: string): DocumentRevision[] | undefined {
+  const last = doc.revisions?.[doc.revisions.length - 1];
+  if (last && new Date(now).getTime() - new Date(last.at).getTime() < REVISION_INTERVAL_MS) {
+    return doc.revisions;
+  }
+  return pushRevision(doc.revisions, snapshotOf(doc, now));
 }
 
 /** Two default roles so a fresh document can place fields immediately. */
@@ -206,8 +254,12 @@ export class AuthoringService {
       throw new PermissionDeniedError('you cannot edit this document');
     if (doc.status === 'sent') throw new ValidationError('a sent document can no longer be edited');
     if (patch.variables) assertUniqueVariables(patch.variables);
+    const now = this.deps.clock.now().toISOString();
     const updated: AuthoredDocument = {
       ...doc,
+      // Interval-gated pre-edit snapshot; an edit also clears the "restored from" head label.
+      revisions: withDueSnapshot(doc, now),
+      restoredFrom: undefined,
       title: patch.title !== undefined ? assertTitle(patch.title) : doc.title,
       // Runtime shape check: a forged patch can't smuggle nested sections, absurd fan-outs or
       // hostile style values past the TypeScript-only types (SYS-DAU-001).
@@ -256,6 +308,38 @@ export class AuthoringService {
     if (!this.owns(doc.ownerId, actor))
       throw new PermissionDeniedError('you cannot delete this document');
     await this.deps.documents.delete(id);
+  }
+
+  // ── Draft revisions (SYS-DAU-009) ───────────────────────────────────────────
+
+  /**
+   * Restore the draft to the revision taken at `revisionAt`. Append-only: the current head is
+   * snapshotted first, then replaced by the chosen revision's state — no history is lost, and
+   * the head remembers what it was restored from until the next edit.
+   */
+  async restoreRevision(actor: Actor, id: string, revisionAt: string): Promise<AuthoredDocument> {
+    const doc = await this.requireDocument(id);
+    if (!this.owns(doc.ownerId, actor))
+      throw new PermissionDeniedError('you cannot edit this document');
+    if (doc.status === 'sent') throw new ValidationError('a sent document can no longer be edited');
+    const revision = doc.revisions?.find((r) => r.at === revisionAt);
+    if (!revision) throw new NotFoundError('that version no longer exists');
+    const now = this.deps.clock.now().toISOString();
+    const updated: AuthoredDocument = {
+      ...doc,
+      revisions: pushRevision(doc.revisions, snapshotOf(doc, now, revisionAt)),
+      title: revision.title,
+      content: structuredClone(revision.content),
+      variables: structuredClone(revision.variables),
+      variableValues: { ...revision.variableValues },
+      roles: structuredClone(revision.roles),
+      bindings: structuredClone(revision.bindings),
+      theme: revision.theme ? { ...revision.theme } : null,
+      restoredFrom: revision.at,
+      updatedAt: now,
+    };
+    await this.deps.documents.save(updated);
+    return updated;
   }
 
   // ── Rendering ────────────────────────────────────────────────────────────────

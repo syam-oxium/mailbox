@@ -38,7 +38,12 @@ function signerFieldSpecs(fields: FieldBlock[]): SignerFieldSpec[] {
 export async function sendAuthoredForSignature(
   actor: Actor,
   authoredDocId: string,
-  opts: { message?: string; linkBase: string },
+  opts: {
+    message?: string;
+    linkBase: string;
+    expiresInDays?: number;
+    reminders?: { firstAfterDays: number; repeatEveryDays?: number };
+  },
 ): Promise<{ signingDocumentId: string; requestCreated: boolean }> {
   const authoringActor: AuthoringActor = {
     email: actor.email,
@@ -105,6 +110,8 @@ export async function sendAuthoredForSignature(
       })),
       message: opts.message,
       linkBase: opts.linkBase,
+      expiresInDays: opts.expiresInDays,
+      reminders: opts.reminders,
     });
     requestCreated = true;
   }

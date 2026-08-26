@@ -51,6 +51,60 @@ export interface Signer {
 
 export type SignatureRequestStatus = 'pending' | 'completed' | 'declined' | 'cancelled';
 
+/** Automatic nudges to the active signer, day-granular (charted: "until completed or expired"). */
+export interface ReminderSettings {
+  /** Days after the envelope was created (or the last reminder) before the first nudge. */
+  firstAfterDays: number;
+  /** Repeat cadence after the first reminder; absent = remind once. */
+  repeatEveryDays?: number;
+}
+
+export const MAX_EXPIRES_IN_DAYS = 365;
+export const MAX_REMINDER_DAYS = 60;
+
+export function assertReminderSettings(value: ReminderSettings | undefined): ReminderSettings | undefined {
+  if (value === undefined) return undefined;
+  const { firstAfterDays, repeatEveryDays } = value;
+  if (!Number.isInteger(firstAfterDays) || firstAfterDays < 1 || firstAfterDays > MAX_REMINDER_DAYS)
+    throw new ValidationError(`the first reminder must be 1..${MAX_REMINDER_DAYS} days out`);
+  if (
+    repeatEveryDays !== undefined &&
+    (!Number.isInteger(repeatEveryDays) || repeatEveryDays < 1 || repeatEveryDays > MAX_REMINDER_DAYS)
+  )
+    throw new ValidationError(`the repeat cadence must be 1..${MAX_REMINDER_DAYS} days`);
+  return repeatEveryDays === undefined ? { firstAfterDays } : { firstAfterDays, repeatEveryDays };
+}
+
+export function assertExpiresInDays(value: number | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  if (!Number.isInteger(value) || value < 1 || value > MAX_EXPIRES_IN_DAYS)
+    throw new ValidationError(`expiration must be 1..${MAX_EXPIRES_IN_DAYS} days`);
+  return value;
+}
+
+/** A pending envelope whose offer has lapsed — signing is refused, the record stays intact. */
+export function isExpired(
+  request: Pick<SignatureRequest, 'status' | 'expiresAt'>,
+  nowIso: string,
+): boolean {
+  return request.status === 'pending' && !!request.expiresAt && nowIso > request.expiresAt;
+}
+
+/** Whether the active signer is due a reminder at `nowIso` (idempotent via lastReminderAt). */
+export function reminderDue(request: SignatureRequest, nowIso: string): boolean {
+  if (request.status !== 'pending' || !request.reminders) return false;
+  if (isExpired(request, nowIso)) return false;
+  const day = 24 * 60 * 60 * 1000;
+  const now = new Date(nowIso).getTime();
+  if (!request.lastReminderAt) {
+    return now >= new Date(request.createdAt).getTime() + request.reminders.firstAfterDays * day;
+  }
+  if (request.reminders.repeatEveryDays === undefined) return false;
+  return (
+    now >= new Date(request.lastReminderAt).getTime() + request.reminders.repeatEveryDays * day
+  );
+}
+
 export interface SealInfo {
   algorithm: string;
   /** Base64 signature over the final PDF's SHA-256 hex. */
@@ -79,6 +133,12 @@ export interface SignatureRequest {
   linkBase: string;
   status: SignatureRequestStatus;
   signers: Signer[];
+  /** ISO instant after which a still-pending envelope lapses (signing is refused). */
+  expiresAt?: string;
+  /** Automatic nudge settings; absent = no reminders. */
+  reminders?: ReminderSettings;
+  /** When the last reminder went out (the reminder pass's idempotence marker). */
+  lastReminderAt?: string;
   completed?: CompletionInfo;
   cancelledAt?: string;
   /**
@@ -180,12 +240,14 @@ export function signerByToken(request: SignatureRequest, token: string): Signer 
   return request.signers.find((s) => s.token === token) ?? null;
 }
 
-function assertActionable(request: SignatureRequest, token: string): Signer {
+function assertActionable(request: SignatureRequest, token: string, at: string): Signer {
   if (request.status === 'cancelled')
     throw new ConflictError('this signature request was cancelled');
   if (request.status === 'declined') throw new ConflictError('this signature request was declined');
   if (request.status === 'completed')
     throw new ConflictError('this document is already fully signed');
+  if (isExpired(request, at))
+    throw new ConflictError('this signature request has expired — ask the sender to resend it');
   const signer = signerByToken(request, token);
   if (!signer) throw new ValidationError('unknown signer token');
   if (signer.status === 'signed') throw new ConflictError('you have already signed this document');
@@ -249,7 +311,7 @@ export function applySignature(
   data: SignatureData,
   at: string,
 ): SignatureRequest {
-  const signer = assertActionable(request, token);
+  const signer = assertActionable(request, token, at);
   const typedName = data.typedName.trim();
   if (!typedName) throw new ValidationError('type your full name to sign');
   const fieldValues = cleanFieldValues(signer.fields, data.fieldValues);
@@ -285,7 +347,7 @@ export function applyDecline(
   reason: string | undefined,
   at: string,
 ): SignatureRequest {
-  assertActionable(request, token);
+  assertActionable(request, token, at);
   const signers = request.signers.map((s) =>
     s.token === token
       ? {

@@ -22,6 +22,13 @@ import { AlertTriangle, Send } from 'lucide-react';
 import { allFields } from '@email-platform/doc-authoring/domain/blocks';
 import { useEditor } from './editor-context';
 
+export interface SendOptions {
+  /** Days until a still-pending envelope lapses; undefined = never expires. */
+  expiresInDays?: number;
+  /** Automatic nudges to the active signer. */
+  reminders?: { firstAfterDays: number; repeatEveryDays?: number };
+}
+
 export function SendDialog({
   open,
   onOpenChange,
@@ -31,10 +38,30 @@ export function SendDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   sending: boolean;
-  onSend: (message: string) => void;
+  onSend: (message: string, options: SendOptions) => void;
 }) {
   const { doc } = useEditor();
   const [message, setMessage] = useState('');
+  const [expires, setExpires] = useState(true);
+  const [expiresInDays, setExpiresInDays] = useState(60);
+  const [remind, setRemind] = useState(false);
+  const [firstAfterDays, setFirstAfterDays] = useState(5);
+  const [repeatEvery, setRepeatEvery] = useState(true);
+  const [repeatEveryDays, setRepeatEveryDays] = useState(7);
+
+  const clamp = (value: number, max: number) =>
+    Math.max(1, Math.min(max, Math.round(Number.isFinite(value) ? value : 1)));
+  const options = (): SendOptions => ({
+    ...(expires ? { expiresInDays: clamp(expiresInDays, 365) } : {}),
+    ...(remind
+      ? {
+          reminders: {
+            firstAfterDays: clamp(firstAfterDays, 60),
+            ...(repeatEvery ? { repeatEveryDays: clamp(repeatEveryDays, 60) } : {}),
+          },
+        }
+      : {}),
+  });
 
   const summary = useMemo(() => {
     const fields = allFields(doc.content);
@@ -126,8 +153,43 @@ export function SendDialog({
           />
         </div>
 
+        {/* Lifecycle settings, sentence-style (the charted automation grammar). */}
+        <fieldset className="space-y-2 rounded-lg border border-border p-3">
+          <legend className="px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            Lifecycle
+          </legend>
+          <label className="flex flex-wrap items-center gap-1.5 text-sm">
+            <input type="checkbox" checked={expires} onChange={(e) => setExpires(e.target.checked)} />
+            Expire the request in
+            <DayInput value={expiresInDays} onChange={setExpiresInDays} disabled={!expires} max={365} />
+            days.
+          </label>
+          <label className="flex flex-wrap items-center gap-1.5 text-sm">
+            <input type="checkbox" checked={remind} onChange={(e) => setRemind(e.target.checked)} />
+            Send the first reminder after
+            <DayInput value={firstAfterDays} onChange={setFirstAfterDays} disabled={!remind} max={60} />
+            days,
+          </label>
+          <label className="ml-6 flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={repeatEvery}
+              disabled={!remind}
+              onChange={(e) => setRepeatEvery(e.target.checked)}
+            />
+            then repeat every
+            <DayInput
+              value={repeatEveryDays}
+              onChange={setRepeatEveryDays}
+              disabled={!remind || !repeatEvery}
+              max={60}
+            />
+            days until signed or expired.
+          </label>
+        </fieldset>
+
         <DialogFooter>
-          <Button onClick={() => onSend(message)} disabled={sending || blocked}>
+          <Button onClick={() => onSend(message, options())} disabled={sending || blocked}>
             <Send className="mr-1.5 size-4" aria-hidden="true" />
             {sending
               ? 'Rendering & sending…'
@@ -138,5 +200,30 @@ export function SendDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function DayInput({
+  value,
+  onChange,
+  disabled,
+  max,
+}: {
+  value: number;
+  onChange: (value: number) => void;
+  disabled: boolean;
+  max: number;
+}) {
+  return (
+    <input
+      type="number"
+      min={1}
+      max={max}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(Number(e.target.value))}
+      aria-label="Days"
+      className="h-7 w-16 rounded-md border border-input bg-transparent px-1.5 text-center text-sm tabular-nums disabled:opacity-50"
+    />
   );
 }

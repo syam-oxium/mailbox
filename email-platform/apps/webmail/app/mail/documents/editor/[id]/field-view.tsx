@@ -32,7 +32,7 @@ export function FieldView({ block }: { block: FieldBlock }) {
   const color = role?.color ?? UNASSIGNED_COLOR;
 
   return (
-    <div className="relative py-0.5">
+    <div className="py-0.5">
       <p
         className="mb-0.5 truncate text-[10px] font-semibold uppercase tracking-wide"
         style={{ color }}
@@ -40,14 +40,16 @@ export function FieldView({ block }: { block: FieldBlock }) {
         {role?.name ?? 'Assign a recipient'} · {block.label}
         {block.required && ' *'}
       </p>
-      <FieldBody block={block} color={color} />
-      {block.required && (
-        <span
-          aria-hidden="true"
-          className="absolute right-0 top-4 border-l-[10px] border-t-[10px] border-l-transparent"
-          style={{ borderTopColor: '#e8833a' }}
-        />
-      )}
+      <div className="relative inline-block max-w-full align-top">
+        <FieldBody block={block} color={color} />
+        {block.required && (
+          <span
+            aria-hidden="true"
+            className="absolute right-0 top-0 border-l-[10px] border-t-[10px] border-l-transparent"
+            style={{ borderTopColor: '#e8833a' }}
+          />
+        )}
+      </div>
     </div>
   );
 }

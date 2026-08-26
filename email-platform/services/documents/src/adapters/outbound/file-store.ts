@@ -118,6 +118,9 @@ export class FileSignatureRequestRepo implements SignatureRequestRepo {
   async listByDocument(documentId: string): Promise<SignatureRequest[]> {
     return (await this.store.values()).filter((r) => r.documentId === documentId);
   }
+  async listOpen(): Promise<SignatureRequest[]> {
+    return (await this.store.values()).filter((r) => r.status === 'pending');
+  }
 }
 
 /** Durable append-only audit log: <dir>/audit.json keyed by event id. */

@@ -28,7 +28,7 @@ import {
 import type { EditorDoc, EditorDocApi } from './editor-state';
 import type { VariableDisplay } from './run-text';
 
-export type PanelId = 'content' | 'recipients' | 'variables' | 'design' | 'info';
+export type PanelId = 'content' | 'recipients' | 'variables' | 'library' | 'design' | 'info';
 
 export interface FocusedText {
   blockId: string;
@@ -57,6 +57,10 @@ export interface EditorContextValue {
 
   selectedId: string | null;
   select: (id: string | null) => void;
+
+  /** One-shot focus handoff: set after inserting a text-bearing block; the RunEditor consumes it. */
+  focusRequestId: string | null;
+  requestFocus: (id: string | null) => void;
 
   activeRoleId: string;
   setActiveRoleId: (id: string) => void;
@@ -101,6 +105,7 @@ export function EditorProvider({
 }) {
   const { doc } = api;
   const [selectedId, select] = useState<string | null>(null);
+  const [focusRequestId, requestFocus] = useState<string | null>(null);
   const [activeRoleId, setActiveRoleId] = useState(initialRoleId);
   const [panel, setPanel] = useState<PanelId>('content');
   const [focusedText, setFocusedText] = useState<FocusedText | null>(null);
@@ -245,6 +250,8 @@ export function EditorProvider({
     display,
     selectedId,
     select,
+    focusRequestId,
+    requestFocus,
     activeRoleId,
     setActiveRoleId,
     panel,
