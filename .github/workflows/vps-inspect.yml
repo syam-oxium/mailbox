@@ -1,8 +1,8 @@
 name: vps-inspect
 
-# Read-only. Runs the REAL runPipeline from the deployed build, inside the running container, with
-# the daemon's actual environment — proving the DMARC allowlist is wired end to end, and (crucially)
-# that it cannot be used to spoof.
+# Read-only. Has any NEW Esri mail arrived, and how was it dispositioned? The mailbox and quarantine
+# are durable; the container log is not (every deploy recreates the container), so the mailbox is the
+# authoritative record here.
 
 on:
   workflow_dispatch:
@@ -17,65 +17,49 @@ jobs:
     runs-on: [self-hosted, hostinger]
     timeout-minutes: 20
     steps:
-      - name: Locate the pipeline in the deployed image
+      - name: Esri delivery status
         run: |
           set +e
-          echo "=== /repo ==="
-          docker exec email-platform-inbound-1 sh -c 'ls -la /repo' | head -20
-          echo "=== inbound-security build output ==="
-          docker exec email-platform-inbound-1 sh -c 'ls -la /repo/services/inbound-security 2>/dev/null; ls -la /repo/services/inbound-security/dist 2>/dev/null' | head -25
-          echo "=== how is the daemon started? ==="
-          docker inspect email-platform-inbound-1 --format '{{json .Config.Cmd}} {{json .Config.Entrypoint}}'
-          exit 0
-
-      - name: Run the real pipeline on Esri-shaped messages
-        run: |
-          set +e
-          cat > /tmp/allowlist-check.mts <<'JS'
-          // Import the pipeline exactly as the daemon does, so this exercises the DEPLOYED build
-          // and the DEPLOYED env — not a copy of the source from the runner's checkout.
-          // The image runs the daemon with tsx (Dockerfile.daemon CMD), so the TypeScript source IS
-          // the deployed artefact — there is no dist/. Run this the same way, via tsx, so we import
-          // exactly the code the daemon is executing.
-          const mod = await import('/repo/services/inbound-security/src/index.ts');
-          const { runPipeline, DEFAULT_PIPELINE_CONFIG, dmarcAllowlistFromEnv } = mod;
-
-          const cfg = {
-            ...DEFAULT_PIPELINE_CONFIG,
-            dmarcAllowlist: dmarcAllowlistFromEnv(process.env),
-          };
-          console.log('allowlist the daemon would use:', JSON.stringify(cfg.dmarcAllowlist));
-
-          const base = {
-            id: 'probe', to: ['syamraju@oxiumev.com'],
-            subject: 'Do You Want to Be a Catalyst for Transformation?',
-            body: 'training', attachments: [],
-          };
-
-          const esriReal = runPipeline({
-            ...base, from: 'GISTraining@esri.com',
-            auth: { spf: 'pass', dkim: 'none', dmarc: 'fail', arc: 'none', dmarcDisposition: 'reject' },
-          }, cfg);
-
-          const esriForged = runPipeline({
-            ...base, from: 'GISTraining@esri.com',
-            auth: { spf: 'fail', dkim: 'fail', dmarc: 'fail', arc: 'none', dmarcDisposition: 'reject' },
-          }, cfg);
-
-          const lookalike = runPipeline({
-            ...base, from: 'GISTraining@esri.com.attacker.test',
-            auth: { spf: 'pass', dkim: 'none', dmarc: 'fail', arc: 'none', dmarcDisposition: 'reject' },
-          }, cfg);
-
-          console.log('');
-          console.log('REAL Esri (SPF pass, misaligned)   ->', esriReal.disposition,
-                      '   expected banner   ', esriReal.disposition === 'banner' ? 'PASS' : 'FAIL');
-          console.log('FORGED esri.com (nothing passed)   ->', esriForged.disposition,
-                      '   expected quarantine', esriForged.disposition === 'quarantine' ? 'PASS' : 'FAIL');
-          console.log('LOOKALIKE esri.com.attacker.test   ->', lookalike.disposition,
-                      '   expected quarantine', lookalike.disposition === 'quarantine' ? 'PASS' : 'FAIL');
-          JS
-          docker cp /tmp/allowlist-check.mts email-platform-inbound-1:/tmp/allowlist-check.mts
-          docker exec -w /repo email-platform-inbound-1 pnpm exec tsx /tmp/allowlist-check.mts 2>&1 | tail -20
-          docker exec email-platform-inbound-1 rm -f /tmp/allowlist-check.mts
+          D=$(docker volume inspect email-platform_appdata --format '{{.Mountpoint}}')
+          DATA="$D" python3 <<'PY'
+          import json, os, re, collections
+          d = os.environ['DATA']
+          mb = os.path.join(d, 'mailboxes')
+          esri, newest = [], []
+          for n in sorted(os.listdir(mb)):
+              if not n.endswith('.json') or n.endswith('.bodies.json'): continue
+              try: doc = json.load(open(os.path.join(mb, n)))
+              except Exception: continue
+              for m in doc.get('messages', []):
+                  frm = (m.get('from') or '').lower()
+                  if 'esri.com' in frm:
+                      esri.append((m.get('receivedAt') or '', n[:-5], m.get('folder'), (m.get('subject') or '')[:54]))
+                  if (m.get('receivedAt') or '') >= '2026-08-25':
+                      newest.append((m.get('receivedAt') or '', n[:-5], (m.get('from') or '')[:36], (m.get('subject') or '')[:44]))
+          esri.sort(); newest.sort()
+          print('=== Esri messages across all mailboxes: %d ===' % len(esri))
+          for e in esri[-8:]:
+              print('  %s  %-24s %-8s %s' % (e[0][:19], e[1][:24], e[2], e[3]))
+          print()
+          print('=== everything received since 2026-08-25 (%d) ===' % len(newest))
+          for m in newest[-20:]:
+              print('  %s  %-24s %-36s %s' % (m[0][:19], m[1][:24], m[2], m[3]))
+          PY
+          echo
+          echo "=== quarantine ====="
+          DATA="$D" python3 <<'PY'
+          import json, os
+          d = os.environ['DATA']
+          rows = json.load(open(os.path.join(d, 'quarantine', 'quarantine.json')))
+          print('  %d entr(ies)' % len(rows))
+          for e in rows[-5:]:
+              print('    %s from=%s state=%s reason=%r' % ((e.get('quarantinedAt') or '')[:19],
+                    e.get('from'), e.get('state'), (e.get('reason') or '')[:40]))
+          PY
+          echo
+          echo "=== inbound log (wiped on each deploy — recent traffic only) ====="
+          docker logs email-platform-inbound-1 2>&1 | grep -E "^\[inbound\] (connect|processed)" | tail -10
+          echo
+          echo "=== allowlist still armed? ====="
+          docker exec email-platform-inbound-1 sh -c 'echo "INBOUND_DMARC_ALLOWLIST=[$INBOUND_DMARC_ALLOWLIST]"'
           exit 0
