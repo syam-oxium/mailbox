@@ -27,6 +27,7 @@ const TEMPLATE: Template = {
   content: [{ id: 'h', type: 'heading', level: 1, runs: [{ text: 'NDA' }] }],
   variables: [{ name: 'Client.Co', label: 'Company' }],
   roles: [{ id: 'r1', name: 'Client', color: '#2563eb' }],
+  theme: null,
   createdAt: '2026-07-14T10:00:00.000Z',
   updatedAt: '2026-07-14T10:00:00.000Z',
 };
@@ -56,6 +57,7 @@ describe('file stores', () => {
       roles: [],
       bindings: [],
       stamp: null,
+      theme: null,
       status: 'draft',
       signingDocumentId: null,
       createdAt: '2026-07-14T10:00:00.000Z',

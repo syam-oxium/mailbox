@@ -8,6 +8,7 @@ import type { BlockDocument } from './blocks';
 import type { VariableDef, VariableValues } from './variables';
 import type { RecipientBinding, RecipientRole } from './recipients';
 import type { DocumentStampInfo } from './stamp-info';
+import type { DocumentTheme } from './theme';
 
 export type AuthoredDocumentStatus = 'draft' | 'sent';
 
@@ -24,6 +25,8 @@ export interface AuthoredDocument {
   bindings: RecipientBinding[];
   /** e-Stamp snapshot for stamped agreements (SYS-DAU-006); null for plain documents. */
   stamp: DocumentStampInfo | null;
+  /** Resolved style bundle (SYS-DAU-007); null renders with the default theme. */
+  theme: DocumentTheme | null;
   status: AuthoredDocumentStatus;
   /** Set once sent: the services/documents document id the rendered PDF became. */
   signingDocumentId: string | null;

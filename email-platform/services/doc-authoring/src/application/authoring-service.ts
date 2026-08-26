@@ -10,6 +10,7 @@ import {
 } from '../domain/recipients';
 import type { VariableDef, VariableValues } from '../domain/variables';
 import { assertStampInfo, type DocumentStampInfo } from '../domain/stamp-info';
+import { assertTheme, type DocumentTheme } from '../domain/theme';
 import type {
   AuthoredDocumentRepo,
   Clock,
@@ -38,6 +39,7 @@ export interface TemplateInput {
   content?: BlockDocument;
   variables?: VariableDef[];
   roles?: RecipientRole[];
+  theme?: DocumentTheme | null;
 }
 
 export interface ContentPatch {
@@ -49,6 +51,8 @@ export interface ContentPatch {
   bindings?: RecipientBinding[];
   /** e-Stamp snapshot; explicit null detaches the stamp. */
   stamp?: DocumentStampInfo | null;
+  /** Style bundle; explicit null reverts to the default theme. */
+  theme?: DocumentTheme | null;
 }
 
 /** Two default roles so a fresh document can place fields immediately. */
@@ -81,6 +85,7 @@ export class AuthoringService {
       content: input.content ? assertBlockDocument(input.content) : [],
       variables,
       roles: input.roles ?? defaultRoles(this.deps.ids),
+      theme: input.theme ? assertTheme(input.theme) : null,
       createdAt: now,
       updatedAt: now,
     };
@@ -100,6 +105,12 @@ export class AuthoringService {
       content: patch.content ? assertBlockDocument(patch.content) : template.content,
       variables: patch.variables ?? template.variables,
       roles: patch.roles ?? template.roles,
+      theme:
+        patch.theme !== undefined
+          ? patch.theme === null
+            ? null
+            : assertTheme(patch.theme)
+          : (template.theme ?? null),
       updatedAt: this.deps.clock.now().toISOString(),
     };
     await this.deps.templates.save(updated);
@@ -134,6 +145,7 @@ export class AuthoringService {
       content: doc.content,
       variables: doc.variables,
       roles: doc.roles,
+      theme: doc.theme,
     });
   }
 
@@ -146,6 +158,7 @@ export class AuthoringService {
       content: [],
       variables: [],
       roles: defaultRoles(this.deps.ids),
+      theme: null,
     });
   }
 
@@ -159,12 +172,16 @@ export class AuthoringService {
       content: structuredClone(template.content),
       variables: structuredClone(template.variables),
       roles: structuredClone(template.roles),
+      theme: template.theme ? structuredClone(template.theme) : null,
     });
   }
 
   private async persistNewDocument(
     actor: Actor,
-    seed: Pick<AuthoredDocument, 'title' | 'templateId' | 'content' | 'variables' | 'roles'>,
+    seed: Pick<
+      AuthoredDocument,
+      'title' | 'templateId' | 'content' | 'variables' | 'roles' | 'theme'
+    >,
   ): Promise<AuthoredDocument> {
     const now = this.deps.clock.now().toISOString();
     const doc: AuthoredDocument = {
@@ -205,6 +222,12 @@ export class AuthoringService {
             ? null
             : assertStampInfo(patch.stamp)
           : (doc.stamp ?? null),
+      theme:
+        patch.theme !== undefined
+          ? patch.theme === null
+            ? null
+            : assertTheme(patch.theme)
+          : (doc.theme ?? null),
       updatedAt: this.deps.clock.now().toISOString(),
     };
     await this.deps.documents.save(updated);
@@ -248,6 +271,7 @@ export class AuthoringService {
       variableValues: doc.variableValues,
       roles: doc.roles,
       stamp: doc.stamp ?? null,
+      theme: doc.theme ?? null,
     };
     return { bytes: await this.deps.renderer.render(input), title: doc.title };
   }

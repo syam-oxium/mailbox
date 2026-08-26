@@ -10,7 +10,17 @@ import { ValidationError } from '@email-platform/domain-core/errors';
 export type Run =
   { text: string; bold?: boolean; italic?: boolean; underline?: boolean } | { variable: string };
 
-export type FieldType = 'signature' | 'initials' | 'text' | 'date' | 'checkbox';
+export type FieldType =
+  | 'signature'
+  | 'initials'
+  | 'text'
+  | 'date'
+  | 'checkbox'
+  | 'dropdown'
+  | 'radio';
+
+/** Field types whose value is a choice among `options` (options are mandatory for these). */
+export const CHOICE_FIELD_TYPES: readonly FieldType[] = ['dropdown', 'radio'];
 
 export interface HeadingBlock {
   id: string;
@@ -63,6 +73,10 @@ export interface FieldBlock {
   roleId: string;
   label: string;
   required: boolean;
+  /** Choice values for `dropdown`/`radio` fields (mandatory there, absent elsewhere). */
+  options?: string[];
+  /** Ghost text shown in the empty field (text/dropdown). */
+  placeholder?: string;
 }
 
 /** Visual treatment of a section container (the editor's "coloured div"). */
@@ -114,6 +128,8 @@ export const FIELD_TYPES: readonly FieldType[] = [
   'text',
   'date',
   'checkbox',
+  'dropdown',
+  'radio',
 ];
 
 export const BLOCK_TYPES: readonly BlockType[] = [
@@ -309,11 +325,55 @@ export function updateRunsById(doc: BlockDocument, id: string, runs: Run[]): Blo
   return changed ? next : doc;
 }
 
+/**
+ * Deep copy of a block with every id re-minted (section children included) — the "duplicate"
+ * editor action. `nextId` is injected so the domain stays free of crypto/uuid concerns.
+ */
+export function cloneBlockWithNewIds(block: Block, nextId: () => string): Block {
+  if (block.type === 'section') {
+    return {
+      ...block,
+      id: nextId(),
+      style: { ...block.style },
+      columns: block.columns.map((col) => col.map((c) => ({ ...c, id: nextId() }) as SectionChild)),
+    };
+  }
+  return { ...block, id: nextId() };
+}
+
+/** Block types that may live inside a section column (mirrors `SectionChild`). */
+export function isSectionChildType(type: BlockType): boolean {
+  return type !== 'section' && type !== 'page-break';
+}
+
+/**
+ * The "drop at a block's side" gesture: replace the top-level leaf `targetId` with a transparent
+ * two-column section holding the target and the dropped block side by side. `side` says which
+ * column the dropped block takes. No-op (same reference) when the target is absent or not a leaf.
+ */
+export function wrapIntoColumns(
+  doc: BlockDocument,
+  targetId: string,
+  dropped: SectionChild,
+  side: 'left' | 'right',
+  sectionId: string,
+): BlockDocument {
+  const index = doc.findIndex((b) => b.id === targetId);
+  const target = doc[index];
+  if (!target || !isSectionChildType(target.type)) return doc;
+  const targetChild = target as SectionChild;
+  const columns: SectionChild[][] =
+    side === 'left' ? [[dropped], [targetChild]] : [[targetChild], [dropped]];
+  const section: SectionBlock = { id: sectionId, type: 'section', style: { padding: 0 }, columns };
+  return doc.map((b, i) => (i === index ? section : b));
+}
+
 // ── Runtime boundary validation ──────────────────────────────────────────────
 
 /** Bounds that keep a hostile payload from becoming an unrenderable or DoS-scale document. */
 export const MAX_BLOCKS = 1000;
 export const MAX_SECTION_PADDING = 48;
+export const MAX_FIELD_OPTIONS = 20;
 const MAX_TABLE_ROWS = 200;
 const MAX_TABLE_COLS = 20;
 const MAX_COLUMN_CHILDREN = 200;
@@ -386,14 +446,36 @@ function checkBlock(value: unknown, path: string, insideSection: boolean): void 
     case 'page-break':
       if (insideSection) fail(path, 'a page break cannot live inside a section');
       return;
-    case 'field':
+    case 'field': {
       if (!FIELD_TYPES.includes(value.fieldType as FieldType)) fail(path, 'unknown field type');
       if (typeof value.roleId !== 'string' || value.roleId.length > 128)
         fail(path, 'bad field roleId');
       if (typeof value.label !== 'string' || value.label.length > 300)
         fail(path, 'bad field label');
       if (typeof value.required !== 'boolean') fail(path, 'field required must be a boolean');
+      const isChoice = CHOICE_FIELD_TYPES.includes(value.fieldType as FieldType);
+      if (value.options !== undefined) {
+        if (!isChoice) fail(path, 'options are only valid on dropdown/radio fields');
+        if (
+          !Array.isArray(value.options) ||
+          value.options.length === 0 ||
+          value.options.length > MAX_FIELD_OPTIONS
+        )
+          fail(path, `field options must be a non-empty array of at most ${MAX_FIELD_OPTIONS}`);
+        value.options.forEach((opt, i) => {
+          if (typeof opt !== 'string' || opt.length === 0 || opt.length > 120)
+            fail(`${path}.options[${i}]`, 'option must be a short non-empty string');
+        });
+      } else if (isChoice) {
+        fail(path, 'dropdown/radio fields need at least one option');
+      }
+      if (
+        value.placeholder !== undefined &&
+        (typeof value.placeholder !== 'string' || value.placeholder.length > 200)
+      )
+        fail(path, 'bad field placeholder');
       return;
+    }
     case 'section': {
       if (insideSection) fail(path, 'sections cannot nest');
       if (!isRecord(value.style)) fail(path, 'section style must be an object');

@@ -4,6 +4,7 @@ export * from './domain/recipients';
 export * from './domain/template';
 export * from './domain/document';
 export * from './domain/stamp-info';
+export * from './domain/theme';
 export * from './application/authoring-service';
 export type {
   AuthoredDocumentRepo,
