@@ -30,9 +30,14 @@ import {
   applyDecline,
   applySignature,
   createSigners,
+  assertExpiresInDays,
+  assertReminderSettings,
+  reminderDue,
+  type ReminderSettings,
   type SignatureData,
   type SignatureRequest,
   type Signer,
+  type SignerFieldSpec,
 } from '../domain/signature';
 import type { AuditAction, AuditEvent } from '../domain/audit';
 import type {
@@ -502,7 +507,15 @@ export class DocumentsService {
   createSignatureRequest(
     actor: DocumentActor,
     documentId: string,
-    input: { signers: Array<{ email: string; name?: string }>; message?: string; linkBase: string },
+    input: {
+      signers: Array<{ email: string; name?: string; fields?: SignerFieldSpec[] }>;
+      message?: string;
+      linkBase: string;
+      /** Days until a still-pending envelope lapses (1..365). */
+      expiresInDays?: number;
+      /** Automatic nudges to the active signer. */
+      reminders?: ReminderSettings;
+    },
   ): Promise<SignatureRequest> {
     return this.serialized(documentId, () =>
       this.createSignatureRequestLocked(actor, documentId, input),
@@ -512,7 +525,15 @@ export class DocumentsService {
   private async createSignatureRequestLocked(
     actor: DocumentActor,
     documentId: string,
-    input: { signers: Array<{ email: string; name?: string }>; message?: string; linkBase: string },
+    input: {
+      signers: Array<{ email: string; name?: string; fields?: SignerFieldSpec[] }>;
+      message?: string;
+      linkBase: string;
+      /** Days until a still-pending envelope lapses (1..365). */
+      expiresInDays?: number;
+      /** Automatic nudges to the active signer. */
+      reminders?: ReminderSettings;
+    },
   ): Promise<SignatureRequest> {
     const doc = await this.requireDocument(documentId);
     if (!canManage(doc, actor)) {
@@ -555,6 +576,7 @@ export class DocumentsService {
       throw new ValidationError('invalid link base');
     }
     const now = this.deps.clock.now().toISOString();
+    const expiresInDays = assertExpiresInDays(input.expiresInDays);
     const request: SignatureRequest = {
       id: this.deps.ids.next('sigreq'),
       documentId,
@@ -565,6 +587,14 @@ export class DocumentsService {
       message: input.message?.trim() || undefined,
       linkBase,
       status: 'pending',
+      ...(expiresInDays
+        ? {
+            expiresAt: new Date(
+              this.deps.clock.now().getTime() + expiresInDays * 24 * 60 * 60 * 1000,
+            ).toISOString(),
+          }
+        : {}),
+      ...(input.reminders ? { reminders: assertReminderSettings(input.reminders) } : {}),
       signers: createSigners(input.signers, () => this.deps.tokens.mint()),
     };
     await this.deps.requests.save(request);
@@ -878,6 +908,48 @@ export class DocumentsService {
     );
   }
 
+  /**
+   * Background reminder pass (idempotent — call as often as you like): for every pending envelope
+   * with reminder settings whose nudge is due, email the active signer their signing link and
+   * stamp `lastReminderAt`. Failures on one envelope never block the rest.
+   */
+  async runReminderPass(): Promise<{ sent: number }> {
+    const open = await this.deps.requests.listOpen();
+    const nowIso = this.deps.clock.now().toISOString();
+    let sent = 0;
+    for (const candidate of open) {
+      if (!reminderDue(candidate, nowIso)) continue;
+      try {
+        await this.serialized(candidate.documentId, async () => {
+          // Re-read inside the lock — a concurrent sign/cancel must win over a reminder.
+          const request = await this.deps.requests.get(candidate.id);
+          const at = this.deps.clock.now().toISOString();
+          if (!request || !reminderDue(request, at)) return;
+          const signer = activeSigner(request);
+          if (!signer) return;
+          const link = `${request.linkBase}/sign/${signer.token}`;
+          await this.deps.notifier.send({
+            from: request.createdBy,
+            to: [signer.email],
+            subject: `Reminder: ${request.title} is waiting for your signature`,
+            html: `<p>A reminder from <b>${esc(request.createdBy)}</b> — “${esc(request.title)}” is still waiting for your signature.</p><p><a href="${esc(link)}">Review &amp; sign the document</a></p>`,
+          });
+          await this.deps.requests.save({ ...request, lastReminderAt: at });
+          await this.record(
+            request.documentId,
+            'platform',
+            'reminder_sent',
+            `to ${signer.email}`,
+          ).catch(() => undefined);
+          sent += 1;
+        });
+      } catch {
+        // Best-effort: one bad envelope (or a transient notifier failure) must not stop the pass.
+      }
+    }
+    return { sent };
+  }
+
   private async notifySigner(request: SignatureRequest, signer: Signer | null): Promise<void> {
     if (!signer) return;
     const link = `${request.linkBase}/sign/${signer.token}`;
@@ -911,6 +983,10 @@ export class DocumentsService {
         typedName: s.typedName ?? '',
         ip: s.ip,
         signatureImage: s.signatureImage,
+        // Responses in spec order — the legally meaningful record of what each party answered.
+        responses: (s.fields ?? [])
+          .filter((f) => s.fieldValues?.[f.id] !== undefined)
+          .map((f) => ({ label: f.label, value: s.fieldValues![f.id]! })),
       })),
     });
     const stored = await this.deps.blobs.put(stamped, {

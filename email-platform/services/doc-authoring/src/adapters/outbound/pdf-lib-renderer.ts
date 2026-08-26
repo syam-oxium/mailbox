@@ -1,12 +1,24 @@
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import {
+  PDFDocument,
+  StandardFonts,
+  rgb,
+  type PDFFont,
+  type PDFImage,
+  type PDFPage,
+} from 'pdf-lib';
+import {
+  flattenBlocks,
+  isVariableRun,
   paginate,
   runsToPlainText,
   type Block,
+  type FieldBlock,
+  type Run,
   type SectionBlock,
   type TableCell,
 } from '../../domain/blocks';
 import { substituteRuns } from '../../domain/variables';
+import { DEFAULT_THEME, type DocumentTheme, type ThemeFontFamily } from '../../domain/theme';
 import type { PdfRenderer, RenderInput } from '../../ports/outbound/repositories';
 
 // A4 portrait, points.
@@ -17,6 +29,7 @@ const CONTENT_W = PAGE_W - MARGIN * 2;
 const INK = rgb(0.12, 0.14, 0.18);
 const MUTED = rgb(0.42, 0.45, 0.5);
 const RULE = rgb(0.84, 0.86, 0.89);
+const LINE_FACTOR = 1.4;
 
 /** Strict hex → rgb, or null when the value isn't a 6-digit hex colour. */
 function hexColorOrNull(hex: string): ReturnType<typeof rgb> | null {
@@ -39,13 +52,14 @@ const TYPOGRAPHIC: Record<string, string> = {
   '–': '-',
   '—': '-',
   '…': '...',
-  ' ': ' ',
+  ' ': ' ',
 };
 
 /**
- * Helvetica (WinAnsi) cannot encode code points outside Latin-1 — drawText would THROW mid-render
- * on Devanagari/CJK party names, emoji, or a typed ₹ (same crash class fixed in the documents
- * service's stamper). Replace anything unencodable with '?'; a Unicode-embedded font is phase 2.
+ * The standard 14 fonts (WinAnsi) cannot encode code points outside Latin-1 — drawText would THROW
+ * mid-render on Devanagari/CJK party names, emoji, or a typed ₹ (same crash class fixed in the
+ * documents service's stamper). Replace anything unencodable with '?'; a Unicode-embedded font is
+ * phase 2.
  */
 function winAnsiSafe(text: string): string {
   let out = '';
@@ -122,6 +136,175 @@ function fitText(text: string, font: PDFFont, size: number, maxWidth: number): s
 interface Fonts {
   regular: PDFFont;
   bold: PDFFont;
+  oblique: PDFFont;
+  boldOblique: PDFFont;
+}
+
+const FONT_NAMES: Record<
+  ThemeFontFamily,
+  {
+    regular: StandardFonts;
+    bold: StandardFonts;
+    oblique: StandardFonts;
+    boldOblique: StandardFonts;
+  }
+> = {
+  helvetica: {
+    regular: StandardFonts.Helvetica,
+    bold: StandardFonts.HelveticaBold,
+    oblique: StandardFonts.HelveticaOblique,
+    boldOblique: StandardFonts.HelveticaBoldOblique,
+  },
+  times: {
+    regular: StandardFonts.TimesRoman,
+    bold: StandardFonts.TimesRomanBold,
+    oblique: StandardFonts.TimesRomanItalic,
+    boldOblique: StandardFonts.TimesRomanBoldItalic,
+  },
+  courier: {
+    regular: StandardFonts.Courier,
+    bold: StandardFonts.CourierBold,
+    oblique: StandardFonts.CourierOblique,
+    boldOblique: StandardFonts.CourierBoldOblique,
+  },
+};
+
+// ── Rich (styled-run) line layout — shared by MEASURE and DRAW so they can't desync ──
+
+interface StyledWord {
+  text: string;
+  font: PDFFont;
+  width: number;
+  underline: boolean;
+}
+
+interface RichLine {
+  words: StyledWord[];
+}
+
+function fontForMarks(fonts: Fonts, bold: boolean, italic: boolean): PDFFont {
+  if (bold && italic) return fonts.boldOblique;
+  if (bold) return fonts.bold;
+  if (italic) return fonts.oblique;
+  return fonts.regular;
+}
+
+/**
+ * Word-wrap a run list at `size` into lines of styled words. Variables must already be
+ * substituted (a variable run measures/draws as plain text here as a safety net).
+ */
+function layoutRuns(runs: Run[], fonts: Fonts, size: number, maxWidth: number): RichLine[] {
+  interface Token {
+    text: string;
+    font: PDFFont;
+    underline: boolean;
+    newlineBefore: boolean;
+  }
+  const tokens: Token[] = [];
+  for (const run of runs) {
+    const text = isVariableRun(run) ? `[${run.variable}]` : run.text;
+    const font = isVariableRun(run)
+      ? fonts.regular
+      : fontForMarks(fonts, run.bold === true, run.italic === true);
+    const underline = !isVariableRun(run) && run.underline === true;
+    const paragraphs = text.split('\n');
+    paragraphs.forEach((paragraph, p) => {
+      const words = winAnsiSafe(paragraph)
+        .split(/\s+/)
+        .filter(Boolean)
+        .flatMap((w) =>
+          font.widthOfTextAtSize(w, size) > maxWidth ? breakWord(w, font, size, maxWidth) : [w],
+        );
+      words.forEach((w, i) =>
+        tokens.push({ text: w, font, underline, newlineBefore: p > 0 && i === 0 }),
+      );
+      // A newline inside a run with no following word still forces a break.
+      if (p > 0 && words.length === 0)
+        tokens.push({ text: '', font, underline, newlineBefore: true });
+    });
+  }
+  if (tokens.length === 0) return [{ words: [] }];
+
+  const spaceW = fonts.regular.widthOfTextAtSize(' ', size);
+  const lines: RichLine[] = [{ words: [] }];
+  let lineWidth = 0;
+  for (const token of tokens) {
+    const width = token.font.widthOfTextAtSize(token.text, size);
+    const current = lines[lines.length - 1]!;
+    const needed = current.words.length > 0 ? spaceW + width : width;
+    if (token.newlineBefore || (current.words.length > 0 && lineWidth + needed > maxWidth)) {
+      lines.push({
+        words: token.text
+          ? [{ text: token.text, font: token.font, width, underline: token.underline }]
+          : [],
+      });
+      lineWidth = width;
+    } else {
+      if (token.text)
+        current.words.push({
+          text: token.text,
+          font: token.font,
+          width,
+          underline: token.underline,
+        });
+      lineWidth += needed;
+    }
+  }
+  return lines;
+}
+
+function richLineCount(runs: Run[], fonts: Fonts, size: number, maxWidth: number): number {
+  return layoutRuns(runs, fonts, size, maxWidth).length;
+}
+
+// ── Embedded images (pre-pass keeps measure/draw synchronous) ─────────────────
+
+interface EmbeddedImage {
+  image: PDFImage;
+  /** width / height. */
+  ratio: number;
+}
+
+type ImageMap = Map<string, EmbeddedImage>;
+
+const DATA_URL = /^data:image\/(png|jpe?g);base64,(.+)$/s;
+
+/**
+ * Decode and embed every data-URL PNG/JPEG once, keyed by block id. Unsupported or malformed
+ * sources are skipped — those blocks degrade to the `[image]` placeholder rather than failing
+ * the whole render.
+ */
+async function embedImages(doc: PDFDocument, content: Block[]): Promise<ImageMap> {
+  const map: ImageMap = new Map();
+  for (const block of flattenBlocks(content)) {
+    if (block.type !== 'image') continue;
+    const m = DATA_URL.exec(block.src);
+    if (!m) continue;
+    try {
+      const bytes = Uint8Array.from(Buffer.from(m[2]!, 'base64'));
+      const image = m[1] === 'png' ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
+      map.set(block.id, { image, ratio: image.width / image.height });
+    } catch {
+      // Corrupt payload → placeholder; never abort the render for one bad image.
+    }
+  }
+  return map;
+}
+
+/** Drawn image size at strip width `w` (mirrored by measure): fraction of width, page-capped. */
+function imageDims(
+  embedded: EmbeddedImage,
+  widthFraction: number,
+  w: number,
+): { w: number; h: number } {
+  const maxH = PAGE_H - MARGIN * 2 - 20;
+  let drawW = Math.max(20, Math.min(1, widthFraction) * w);
+  let drawH = drawW / embedded.ratio;
+  if (drawH > maxH) {
+    drawH = maxH;
+    drawW = drawH * embedded.ratio;
+  }
+  return { w: drawW, h: drawH };
 }
 
 /**
@@ -137,6 +320,7 @@ class Layout {
   constructor(
     private readonly doc: PDFDocument,
     readonly fonts: Fonts,
+    readonly theme: DocumentTheme,
   ) {
     this.page = doc.addPage([PAGE_W, PAGE_H]);
     this.y = PAGE_H - MARGIN;
@@ -194,9 +378,9 @@ class Layout {
     text: string,
     opts: { size?: number; bold?: boolean; color?: ReturnType<typeof rgb>; gap?: number } = {},
   ): void {
-    const size = opts.size ?? 11;
+    const size = opts.size ?? this.theme.bodySize;
     const font = opts.bold ? this.fonts.bold : this.fonts.regular;
-    const lineHeight = size * 1.4;
+    const lineHeight = size * LINE_FACTOR;
     for (const line of wrapText(text, font, size, this.w)) {
       this.ensure(lineHeight);
       this.page.drawText(line, {
@@ -211,6 +395,40 @@ class Layout {
     this.y -= opts.gap ?? 6;
   }
 
+  /** Styled-run paragraph: per-run bold/italic fonts and underline, wrapped as one flow. */
+  richParagraph(
+    runs: Run[],
+    opts: { size?: number; color?: ReturnType<typeof rgb>; gap?: number } = {},
+  ): void {
+    const size = opts.size ?? this.theme.bodySize;
+    const lineHeight = size * LINE_FACTOR;
+    const spaceW = this.fonts.regular.widthOfTextAtSize(' ', size);
+    for (const line of layoutRuns(runs, this.fonts, size, this.w)) {
+      this.ensure(lineHeight);
+      let x = this.x0;
+      for (const word of line.words) {
+        this.page.drawText(word.text, {
+          x,
+          y: this.y - size,
+          size,
+          font: word.font,
+          color: opts.color ?? INK,
+        });
+        if (word.underline) {
+          this.page.drawLine({
+            start: { x, y: this.y - size - 1.5 },
+            end: { x: x + word.width, y: this.y - size - 1.5 },
+            thickness: Math.max(0.6, size / 16),
+            color: opts.color ?? INK,
+          });
+        }
+        x += word.width + spaceW;
+      }
+      this.y -= lineHeight;
+    }
+    this.y -= opts.gap ?? 6;
+  }
+
   divider(): void {
     this.ensure(14);
     this.page.drawLine({
@@ -220,6 +438,13 @@ class Layout {
       color: RULE,
     });
     this.y -= 18;
+  }
+
+  image(embedded: EmbeddedImage, widthFraction: number): void {
+    const { w, h } = imageDims(embedded, widthFraction, this.w);
+    this.ensure(h + 8);
+    this.page.drawImage(embedded.image, { x: this.x0, y: this.y - h, width: w, height: h });
+    this.y -= h + 8;
   }
 
   table(rows: string[][], header: boolean): void {
@@ -263,6 +488,7 @@ class Layout {
     this.y -= 10;
   }
 
+  /** Role-coloured caption above a bordered fill box (signature/initials/text/date). */
   field(
     roleName: string,
     label: string,
@@ -272,6 +498,134 @@ class Layout {
   ): void {
     const boxH = 34;
     this.ensure(boxH + 16);
+    this.fieldCaption(roleName, label, required, color);
+    this.page.drawRectangle({
+      x: this.x0,
+      y: this.y - boxH,
+      width: this.w,
+      height: boxH,
+      borderColor: color,
+      borderWidth: 1,
+    });
+    this.page.drawText(fitText(placeholder, this.fonts.regular, 10, this.w - 16), {
+      x: this.x0 + 8,
+      y: this.y - boxH / 2 - 4,
+      size: 10,
+      font: this.fonts.regular,
+      color: MUTED,
+    });
+    this.y -= boxH + 12;
+  }
+
+  /** A single 12pt checkbox square with its label on one line. */
+  checkboxField(
+    roleName: string,
+    label: string,
+    required: boolean,
+    color: ReturnType<typeof rgb>,
+  ): void {
+    this.ensure(28);
+    const box = 12;
+    this.page.drawRectangle({
+      x: this.x0,
+      y: this.y - box - 4,
+      width: box,
+      height: box,
+      borderColor: color,
+      borderWidth: 1.2,
+    });
+    this.page.drawText(
+      fitText(
+        `${label}${required ? ' *' : ''} — ${roleName}`,
+        this.fonts.regular,
+        10,
+        this.w - box - 8,
+      ),
+      {
+        x: this.x0 + box + 8,
+        y: this.y - box - 1,
+        size: 10,
+        font: this.fonts.regular,
+        color: INK,
+      },
+    );
+    this.y -= 28;
+  }
+
+  /** Caption + one circle per option (radio group). */
+  radioField(
+    roleName: string,
+    label: string,
+    required: boolean,
+    options: string[],
+    color: ReturnType<typeof rgb>,
+  ): void {
+    this.ensure(14 + options.length * 16 + 8);
+    this.fieldCaption(roleName, label, required, color);
+    for (const option of options) {
+      this.page.drawEllipse({
+        x: this.x0 + 6,
+        y: this.y - 8,
+        xScale: 5,
+        yScale: 5,
+        borderColor: color,
+        borderWidth: 1.2,
+      });
+      this.page.drawText(fitText(option, this.fonts.regular, 10, this.w - 24), {
+        x: this.x0 + 18,
+        y: this.y - 11,
+        size: 10,
+        font: this.fonts.regular,
+        color: INK,
+      });
+      this.y -= 16;
+    }
+    this.y -= 8;
+  }
+
+  /** Caption + a 24pt select-style box showing the placeholder. */
+  dropdownField(
+    roleName: string,
+    label: string,
+    required: boolean,
+    placeholder: string,
+    color: ReturnType<typeof rgb>,
+  ): void {
+    const boxH = 24;
+    this.ensure(14 + boxH + 10);
+    this.fieldCaption(roleName, label, required, color);
+    this.page.drawRectangle({
+      x: this.x0,
+      y: this.y - boxH,
+      width: this.w,
+      height: boxH,
+      borderColor: color,
+      borderWidth: 1,
+    });
+    this.page.drawText(fitText(placeholder, this.fonts.regular, 9, this.w - 30), {
+      x: this.x0 + 8,
+      y: this.y - boxH / 2 - 3.5,
+      size: 9,
+      font: this.fonts.regular,
+      color: MUTED,
+    });
+    // Chevron glyph on the right edge of the box.
+    this.page.drawText('v', {
+      x: this.x0 + this.w - 14,
+      y: this.y - boxH / 2 - 3.5,
+      size: 9,
+      font: this.fonts.bold,
+      color: MUTED,
+    });
+    this.y -= boxH + 10;
+  }
+
+  private fieldCaption(
+    roleName: string,
+    label: string,
+    required: boolean,
+    color: ReturnType<typeof rgb>,
+  ): void {
     // Ellipsize — a long role/label combination must not draw across a neighbouring column.
     this.page.drawText(
       fitText(
@@ -289,22 +643,6 @@ class Layout {
       },
     );
     this.y -= 14;
-    this.page.drawRectangle({
-      x: this.x0,
-      y: this.y - boxH,
-      width: this.w,
-      height: boxH,
-      borderColor: color,
-      borderWidth: 1,
-    });
-    this.page.drawText(placeholder, {
-      x: this.x0 + 8,
-      y: this.y - boxH / 2 - 4,
-      size: 10,
-      font: this.fonts.regular,
-      color: MUTED,
-    });
-    this.y -= boxH + 12;
   }
 
   /** Bordered e-stamp certificate block on the current (fresh) page. */
@@ -399,26 +737,22 @@ const FIELD_PLACEHOLDER: Record<string, string> = {
   text: 'Text field',
   date: 'Date',
   checkbox: 'Checkbox',
+  dropdown: 'Select an option',
+  radio: 'Choose one',
 };
 
-const HEADING_SIZE: Record<1 | 2 | 3, number> = { 1: 22, 2: 16, 3: 13 };
+const BASE_HEADING_SIZE: Record<1 | 2 | 3, number> = { 1: 22, 2: 16, 3: 13 };
 
 /** Horizontal gap between section columns, and the flow gap under a section. */
 const SECTION_COLUMN_GAP = 12;
 const SECTION_AFTER_GAP = 10;
 
-function cellText(cell: TableCell, input: RenderInput): string {
-  return runsToPlainText(substituteRuns(cell, input.variableValues, input.variables)) || ' ';
+function headingSize(level: 1 | 2 | 3, theme: DocumentTheme): number {
+  return Math.round(BASE_HEADING_SIZE[level] * theme.headingScale * 10) / 10;
 }
 
-function measureParagraph(
-  text: string,
-  font: PDFFont,
-  size: number,
-  width: number,
-  gap: number,
-): number {
-  return wrapText(text, font, size, width).length * (size * 1.4) + gap;
+function cellText(cell: TableCell, input: RenderInput): string {
+  return runsToPlainText(substituteRuns(cell, input.variableValues, input.variables)) || ' ';
 }
 
 function measureTable(rows: string[][], header: boolean, fonts: Fonts, width: number): number {
@@ -435,29 +769,44 @@ function measureTable(rows: string[][], header: boolean, fonts: Fonts, width: nu
   return h + 10;
 }
 
+function measureField(block: FieldBlock): number {
+  switch (block.fieldType) {
+    case 'checkbox':
+      return 28;
+    case 'radio':
+      return 14 + (block.options?.length ?? 1) * 16 + 8;
+    case 'dropdown':
+      return 14 + 24 + 10;
+    default:
+      return 60; // 14 caption + 34 box + 12 after
+  }
+}
+
 /**
  * Height a block will consume when drawn at `width` — MUST mirror the Layout drawing math above
- * (paragraph: lines×size×1.4 + gap; divider: 18; table rows: maxLines×13 + 10, +10 after; field:
- * 14 label + 34 box + 12 after). Sections use this to pre-fit themselves onto a page.
+ * (rich paragraph: layoutRuns lines × size×1.4 + gap; divider: 18; image: dims.h + 8; table rows:
+ * maxLines×13 + 10, +10 after; fields per measureField). Sections use this to pre-fit themselves
+ * onto a page. `layoutRuns` is shared with the draw path so text can never desync.
  */
-function measureBlock(block: Block, input: RenderInput, fonts: Fonts, width: number): number {
+function measureBlock(
+  block: Block,
+  input: RenderInput,
+  fonts: Fonts,
+  theme: DocumentTheme,
+  images: ImageMap,
+  width: number,
+): number {
   switch (block.type) {
-    case 'heading':
-      return measureParagraph(
-        runsToPlainText(substituteRuns(block.runs, input.variableValues, input.variables)),
-        fonts.bold,
-        HEADING_SIZE[block.level],
-        width,
-        8,
-      );
-    case 'text':
-      return measureParagraph(
-        runsToPlainText(substituteRuns(block.runs, input.variableValues, input.variables)),
-        fonts.regular,
-        11,
-        width,
-        8,
-      );
+    case 'heading': {
+      const size = headingSize(block.level, theme);
+      const runs = substituteRuns(block.runs, input.variableValues, input.variables);
+      return richLineCount(runs, fonts, size, width) * (size * LINE_FACTOR) + 8;
+    }
+    case 'text': {
+      const size = theme.bodySize;
+      const runs = substituteRuns(block.runs, input.variableValues, input.variables);
+      return richLineCount(runs, fonts, size, width) * (size * LINE_FACTOR) + 8;
+    }
     case 'divider':
       return 18;
     case 'table':
@@ -468,9 +817,13 @@ function measureBlock(block: Block, input: RenderInput, fonts: Fonts, width: num
         width,
       );
     case 'field':
-      return 60;
-    case 'image':
-      return measureParagraph('[image]', fonts.regular, 9, width, 6);
+      return measureField(block);
+    case 'image': {
+      const embedded = images.get(block.id);
+      if (!embedded)
+        return wrapText('[image]', fonts.regular, 9, width).length * (9 * LINE_FACTOR) + 6;
+      return imageDims(embedded, block.width, width).h + 8;
+    }
     case 'section':
     case 'page-break':
       return 0; // neither can appear inside a section column
@@ -481,17 +834,23 @@ function measureBlock(block: Block, input: RenderInput, fonts: Fonts, width: num
  * Browserless block-document → PDF renderer built on pdf-lib (frameworks live only in adapters).
  * Chosen over react-pdf because pdf-lib runs cleanly inside the Next server runtime (react-pdf's
  * reconciler breaks against Next's vendored React). Pages split at every `page-break`; variables
- * are substituted; fields render as labelled, role-coloured boxes. Field-coordinate anchoring in
- * the signed PDF is phase 2.
+ * are substituted; run marks draw with the theme family's bold/oblique faces; data-URL PNG/JPEG
+ * images embed for real; fields render as labelled, role-coloured boxes. Field-coordinate
+ * anchoring in the signed PDF is phase 2.
  */
 export class PdfLibRenderer implements PdfRenderer {
   async render(input: RenderInput): Promise<Uint8Array> {
     const doc = await PDFDocument.create();
     doc.setTitle(input.title || 'Document');
+    const theme = input.theme ?? DEFAULT_THEME;
+    const names = FONT_NAMES[theme.fontFamily] ?? FONT_NAMES.helvetica;
     const fonts: Fonts = {
-      regular: await doc.embedFont(StandardFonts.Helvetica),
-      bold: await doc.embedFont(StandardFonts.HelveticaBold),
+      regular: await doc.embedFont(names.regular),
+      bold: await doc.embedFont(names.bold),
+      oblique: await doc.embedFont(names.oblique),
+      boldOblique: await doc.embedFont(names.boldOblique),
     };
+    const images = await embedImages(doc, input.content);
     // SYS-DAU-006 — a stamped agreement opens with the e-stamp certificate page, and the stamp
     // identifiers land in the PDF metadata (the pragmatic stand-in for the reference doc's custom
     // XMP namespace, which pdf-lib cannot author).
@@ -506,7 +865,7 @@ export class PdfLibRenderer implements PdfRenderer {
         input.stamp.payableState,
       ]);
     }
-    const layout = new Layout(doc, fonts);
+    const layout = new Layout(doc, fonts, theme);
     // When the user uploaded their actual e-stamp paper, THAT PDF is the legal artifact and the
     // bridge prepends it as page 1 — drawing a generated certificate page too would duplicate it.
     if (input.stamp && !input.stamp.hasUploadedDoc) {
@@ -517,7 +876,7 @@ export class PdfLibRenderer implements PdfRenderer {
 
     pages.forEach((blocks, pageIndex) => {
       if (pageIndex > 0) layout.newPage();
-      for (const block of blocks) this.renderBlock(layout, block, input);
+      for (const block of blocks) this.renderBlock(layout, block, input, images);
     });
 
     return doc.save();
@@ -552,25 +911,20 @@ export class PdfLibRenderer implements PdfRenderer {
     });
   }
 
-  private renderBlock(layout: Layout, block: Block, input: RenderInput): void {
+  private renderBlock(layout: Layout, block: Block, input: RenderInput, images: ImageMap): void {
+    const theme = layout.theme;
     switch (block.type) {
       case 'heading':
-        layout.paragraph(
-          runsToPlainText(substituteRuns(block.runs, input.variableValues, input.variables)),
-          {
-            size: HEADING_SIZE[block.level],
-            bold: true,
-            gap: 8,
-          },
-        );
+        layout.richParagraph(substituteRuns(block.runs, input.variableValues, input.variables), {
+          size: headingSize(block.level, theme),
+          color: hexColor(theme.accentColor),
+          gap: 8,
+        });
         break;
       case 'text':
-        layout.paragraph(
-          runsToPlainText(substituteRuns(block.runs, input.variableValues, input.variables)),
-          {
-            gap: 8,
-          },
-        );
+        layout.richParagraph(substituteRuns(block.runs, input.variableValues, input.variables), {
+          gap: 8,
+        });
         break;
       case 'divider':
         layout.divider();
@@ -581,27 +935,57 @@ export class PdfLibRenderer implements PdfRenderer {
           block.header,
         );
         break;
-      case 'field': {
-        const role = input.roles.find((r) => r.id === block.roleId);
-        layout.field(
-          role?.name ?? 'Recipient',
-          block.label,
-          block.required,
-          FIELD_PLACEHOLDER[block.fieldType] ?? block.fieldType,
-          hexColor(role?.color ?? '#6b7280'),
-        );
+      case 'field':
+        this.renderField(layout, block, input);
+        break;
+      case 'image': {
+        const embedded = images.get(block.id);
+        if (embedded) layout.image(embedded, block.width);
+        else layout.paragraph('[image]', { color: MUTED, size: 9, gap: 6 });
         break;
       }
-      case 'image':
-        // Images are embedded from data URLs by the app-side renderer path; a browserless base
-        // layout skips them for v1 rather than block on binary decoding.
-        layout.paragraph('[image]', { color: MUTED, size: 9, gap: 6 });
-        break;
       case 'section':
-        this.renderSection(layout, block, input);
+        this.renderSection(layout, block, input, images);
         break;
       case 'page-break':
         break; // handled by pagination
+    }
+  }
+
+  private renderField(layout: Layout, block: FieldBlock, input: RenderInput): void {
+    const role = input.roles.find((r) => r.id === block.roleId);
+    const roleName = role?.name ?? 'Recipient';
+    const color = hexColor(role?.color ?? '#6b7280');
+    switch (block.fieldType) {
+      case 'checkbox':
+        layout.checkboxField(roleName, block.label, block.required, color);
+        return;
+      case 'radio':
+        layout.radioField(
+          roleName,
+          block.label,
+          block.required,
+          block.options ?? [FIELD_PLACEHOLDER.radio!],
+          color,
+        );
+        return;
+      case 'dropdown':
+        layout.dropdownField(
+          roleName,
+          block.label,
+          block.required,
+          block.placeholder || FIELD_PLACEHOLDER.dropdown!,
+          color,
+        );
+        return;
+      default:
+        layout.field(
+          roleName,
+          block.label,
+          block.required,
+          block.placeholder || FIELD_PLACEHOLDER[block.fieldType] || block.fieldType,
+          color,
+        );
     }
   }
 
@@ -611,7 +995,12 @@ export class PdfLibRenderer implements PdfRenderer {
    * its own fixed-width region. A section taller than a full page degrades to normal stacked
    * flow (no background) — content is never dropped, only the decoration.
    */
-  private renderSection(layout: Layout, section: SectionBlock, input: RenderInput): void {
+  private renderSection(
+    layout: Layout,
+    section: SectionBlock,
+    input: RenderInput,
+    images: ImageMap,
+  ): void {
     // Boundary validation (assertBlockDocument) enforces these on every write path; the clamps
     // and the leaf filter below are defence in depth for data persisted before it existed.
     const pad = Math.min(Math.max(0, section.style.padding), 96);
@@ -626,13 +1015,16 @@ export class PdfLibRenderer implements PdfRenderer {
     const innerW = CONTENT_W - pad * 2;
     const colW = (innerW - SECTION_COLUMN_GAP * (cols - 1)) / cols;
     const heights = columns.map((column) =>
-      column.reduce((h, child) => h + measureBlock(child, input, layout.fonts, colW), 0),
+      column.reduce(
+        (h, child) => h + measureBlock(child, input, layout.fonts, layout.theme, images, colW),
+        0,
+      ),
     );
     const sectionH = Math.max(0, ...heights) + pad * 2;
 
     if (sectionH > PAGE_H - MARGIN * 2) {
       for (const column of columns)
-        for (const child of column) this.renderBlock(layout, child, input);
+        for (const child of column) this.renderBlock(layout, child, input, images);
       return;
     }
 
@@ -656,7 +1048,7 @@ export class PdfLibRenderer implements PdfRenderer {
     columns.forEach((column, i) => {
       const x = MARGIN + pad + i * (colW + SECTION_COLUMN_GAP);
       layout.renderRegion(x, colW, top - pad, () => {
-        for (const child of column) this.renderBlock(layout, child, input);
+        for (const child of column) this.renderBlock(layout, child, input, images);
       });
     });
     layout.setY(top - sectionH - SECTION_AFTER_GAP);

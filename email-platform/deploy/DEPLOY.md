@@ -45,12 +45,12 @@ ports directly reachable. Open these on the Hostinger VPS firewall (host ports; 
 any local `ufw`/`nftables` must allow them). Ranges must match `deploy/compose/.env` — the defaults below
 are the compose defaults.
 
-| Port(s)              | Proto   | Service    | Why                                                                 |
-|----------------------|---------|------------|---------------------------------------------------------------------|
-| `3478`               | UDP+TCP | coturn     | STUN (direct-path discovery) **and** TURN relay control/allocation. |
-| `40000-40100`        | UDP+TCP | huddle-sfu | mediasoup `rtcMinPort`–`rtcMaxPort` (`HUDDLE_RTC_MIN/MAX_PORT`).     |
-| `49160-49200`        | UDP     | coturn     | TURN relay allocation range (`TURN_RELAY_MIN/MAX_PORT`).             |
-| `5349`               | TCP     | coturn     | TURNS (TLS). **Follow-up — not enabled yet** (needs Caddy cert mount). |
+| Port(s)       | Proto   | Service    | Why                                                                    |
+| ------------- | ------- | ---------- | ---------------------------------------------------------------------- |
+| `3478`        | UDP+TCP | coturn     | STUN (direct-path discovery) **and** TURN relay control/allocation.    |
+| `40000-40100` | UDP+TCP | huddle-sfu | mediasoup `rtcMinPort`–`rtcMaxPort` (`HUDDLE_RTC_MIN/MAX_PORT`).       |
+| `49160-49200` | UDP     | coturn     | TURN relay allocation range (`TURN_RELAY_MIN/MAX_PORT`).               |
+| `5349`        | TCP     | coturn     | TURNS (TLS). **Follow-up — not enabled yet** (needs Caddy cert mount). |
 
 Already open from M0: `3478/udp+tcp` (STUN). M1 adds the two ranges above and the TURN relay on 3478.
 `HUDDLE_EXTERNAL_IP` in `.env` MUST be the VPS public IP (`187.127.189.84`) — it is both coturn's
@@ -62,11 +62,11 @@ The `protocol` container serves phone/desktop mail apps directly (Caddy cannot f
 host ports need their own Accept rules in the Hostinger VPS panel firewall (default-deny — traffic to
 an unlisted port is silently dropped, which looks exactly like a broken daemon):
 
-| Port(s) | Proto | Service  | Why                                                                  |
-|---------|-------|----------|----------------------------------------------------------------------|
-| `995`   | TCP   | protocol | POP3S — mail apps fetching the inbox (implicit TLS).                 |
-| `587`   | TCP   | protocol | SMTP submission (STARTTLS) — mail apps sending.                      |
-| `465`   | TCP   | protocol | SMTP submission (implicit TLS) — alternative submission port.        |
+| Port(s) | Proto | Service  | Why                                                           |
+| ------- | ----- | -------- | ------------------------------------------------------------- |
+| `995`   | TCP   | protocol | POP3S — mail apps fetching the inbox (implicit TLS).          |
+| `587`   | TCP   | protocol | SMTP submission (STARTTLS) — mail apps sending.               |
+| `465`   | TCP   | protocol | SMTP submission (implicit TLS) — alternative submission port. |
 
 TLS: Caddy obtains/renews the certificate for `MAIL_HOSTNAME` (mail-host site block in the Caddyfile;
 the A record already exists — it's the MX target) and the daemon reads it from the `caddy_data`

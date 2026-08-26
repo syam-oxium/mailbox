@@ -30,8 +30,19 @@ export default async function SignPage({ params }: { params: { token: string } }
     signerEmail: signer.email,
     signerName: signer.name ?? null,
     isActive,
+    expired:
+      request.status === 'pending' &&
+      !!request.expiresAt &&
+      new Date().toISOString() > request.expiresAt,
     totalSigners: request.signers.length,
     signedCount: request.signers.filter((s) => s.status === 'signed').length,
+    fields: (signer.fields ?? []).map((f) => ({
+      id: f.id,
+      label: f.label,
+      type: f.type,
+      required: f.required,
+      ...(f.options ? { options: f.options } : {}),
+    })),
   };
 
   return <SignView {...props} />;

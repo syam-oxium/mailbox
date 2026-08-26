@@ -9,11 +9,11 @@ only).
 
 ## Capability & traceability
 
-| Field               | Value                                       |
-| ------------------- | ------------------------------------------- |
-| Capability          | CAP-MBX                                     |
-| Spec section        | §4.14 (client access)                       |
-| Acceptance criteria | SYS-MBX-007 (code notes SYS-PROTO-001/002)  |
+| Field               | Value                                      |
+| ------------------- | ------------------------------------------ |
+| Capability          | CAP-MBX                                    |
+| Spec section        | §4.14 (client access)                      |
+| Acceptance criteria | SYS-MBX-007 (code notes SYS-PROTO-001/002) |
 
 Requirement → code → test traceability is tracked in `docs/traceability/matrix.yaml`.
 
@@ -40,15 +40,15 @@ Users find their settings in webmail: **Settings → "Use in other mail apps"**.
 
 ## Environment
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `POP3S_PORT` / `SUBMISSION_TLS_PORT` / `SUBMISSION_STARTTLS_PORT` | `995` / `465` / `587` | Listener ports; `0` disables one. |
-| `WEBMAIL_PROTOCOL_URL` | `http://127.0.0.1:3000` | Webmail origin for the gateway. |
-| `PROTOCOL_SECRET` (falls back to `INBOUND_SECRET`) | — | Shared secret for `/api/protocol/*`. |
-| `MAIL_CLIENT_HOSTNAME` | `localhost` | Advertised hostname (banner, EHLO, cert lookup). |
-| `PROTOCOL_TLS_KEY`/`PROTOCOL_TLS_CERT` or `PROTOCOL_TLS_CADDY_DIR` | — | TLS material source. |
-| `SUBMISSION_MAX_RECIPIENTS` / `SUBMISSION_MAX_BYTES` | `100` / 30 MiB | Submission policy caps. |
-| `PROTOCOL_INSECURE_DEV` | `false` | Dev only: self-signed cert + insecure auth allowed. |
+| Variable                                                           | Default                 | Meaning                                             |
+| ------------------------------------------------------------------ | ----------------------- | --------------------------------------------------- |
+| `POP3S_PORT` / `SUBMISSION_TLS_PORT` / `SUBMISSION_STARTTLS_PORT`  | `995` / `465` / `587`   | Listener ports; `0` disables one.                   |
+| `WEBMAIL_PROTOCOL_URL`                                             | `http://127.0.0.1:3000` | Webmail origin for the gateway.                     |
+| `PROTOCOL_SECRET` (falls back to `INBOUND_SECRET`)                 | —                       | Shared secret for `/api/protocol/*`.                |
+| `MAIL_CLIENT_HOSTNAME`                                             | `localhost`             | Advertised hostname (banner, EHLO, cert lookup).    |
+| `PROTOCOL_TLS_KEY`/`PROTOCOL_TLS_CERT` or `PROTOCOL_TLS_CADDY_DIR` | —                       | TLS material source.                                |
+| `SUBMISSION_MAX_RECIPIENTS` / `SUBMISSION_MAX_BYTES`               | `100` / 30 MiB          | Submission policy caps.                             |
+| `PROTOCOL_INSECURE_DEV`                                            | `false`                 | Dev only: self-signed cert + insecure auth allowed. |
 
 ## Contracts
 

@@ -19,6 +19,15 @@ import {
 import { CheckCircle2, Download, FileSignature, XCircle } from 'lucide-react';
 import { SignaturePad } from '@app/components/signature-pad';
 
+/** Plain, serializable projection of the signer's field specs (from the envelope record). */
+export interface SignFieldView {
+  id: string;
+  label: string;
+  type: 'text' | 'date' | 'checkbox' | 'dropdown' | 'radio';
+  required: boolean;
+  options?: string[];
+}
+
 export interface SignViewProps {
   token: string;
   title: string;
@@ -29,18 +38,30 @@ export interface SignViewProps {
   signerEmail: string;
   signerName: string | null;
   isActive: boolean;
+  /** The envelope's offer lapsed — signing is refused server-side too. */
+  expired: boolean;
   totalSigners: number;
   signedCount: number;
+  fields: SignFieldView[];
 }
 
 export function SignView(props: SignViewProps) {
   const router = useRouter();
   const [typedName, setTypedName] = useState(props.signerName ?? '');
   const [signatureImage, setSignatureImage] = useState<string | null>(null);
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
   const [declineReason, setDeclineReason] = useState('');
   const [declining, setDeclining] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const setFieldValue = (id: string, value: string) =>
+    setFieldValues((prev) => ({ ...prev, [id]: value }));
+  const missingRequired = props.fields.filter((f) => {
+    if (!f.required) return false;
+    const value = fieldValues[f.id]?.trim() ?? '';
+    return f.type === 'checkbox' ? value !== 'Yes' : value === '';
+  });
 
   const post = async (body: Record<string, unknown>) => {
     setBusy(true);
@@ -107,7 +128,7 @@ export function SignView(props: SignViewProps) {
           </div>
         </object>
 
-        {props.isActive && props.requestStatus === 'pending' && (
+        {props.isActive && props.requestStatus === 'pending' && !props.expired && (
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
@@ -116,6 +137,22 @@ export function SignView(props: SignViewProps) {
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
+              {props.fields.length > 0 && (
+                <fieldset className="space-y-3 rounded-lg border border-border p-3">
+                  <legend className="px-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Your fields ({props.fields.length})
+                  </legend>
+                  {props.fields.map((field) => (
+                    <SignField
+                      key={field.id}
+                      field={field}
+                      value={fieldValues[field.id] ?? ''}
+                      disabled={busy}
+                      onChange={(v) => setFieldValue(field.id, v)}
+                    />
+                  ))}
+                </fieldset>
+              )}
               <div className="space-y-1.5">
                 <Label htmlFor="typed-name">Type your full legal name to consent</Label>
                 <Input
@@ -135,17 +172,27 @@ export function SignView(props: SignViewProps) {
               )}
               <div className="flex flex-wrap items-center gap-2">
                 <Button
-                  disabled={busy || !typedName.trim()}
+                  disabled={busy || !typedName.trim() || missingRequired.length > 0}
+                  title={
+                    missingRequired.length > 0
+                      ? `Complete: ${missingRequired.map((f) => f.label).join(', ')}`
+                      : undefined
+                  }
                   onClick={() =>
                     post({
                       action: 'sign',
                       typedName,
                       ...(signatureImage ? { signatureImage } : {}),
+                      ...(Object.keys(fieldValues).length > 0 ? { fieldValues } : {}),
                     })
                   }
                 >
                   <CheckCircle2 className="mr-1.5 size-4" aria-hidden="true" />
-                  {busy ? 'Signing…' : 'Agree & sign'}
+                  {busy
+                    ? 'Signing…'
+                    : missingRequired.length > 0
+                      ? `${missingRequired.length} required field${missingRequired.length === 1 ? '' : 's'} left`
+                      : 'Agree & sign'}
                 </Button>
                 {!declining ? (
                   <Button variant="ghost" disabled={busy} onClick={() => setDeclining(true)}>
@@ -186,6 +233,108 @@ export function SignView(props: SignViewProps) {
   );
 }
 
+function SignField({
+  field,
+  value,
+  disabled,
+  onChange,
+}: {
+  field: SignFieldView;
+  value: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  const label = (
+    <Label htmlFor={`field-${field.id}`}>
+      {field.label}
+      {field.required && <span className="text-destructive"> *</span>}
+    </Label>
+  );
+  switch (field.type) {
+    case 'checkbox':
+      return (
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={value === 'Yes'}
+            disabled={disabled}
+            onChange={(e) => onChange(e.target.checked ? 'Yes' : 'No')}
+          />
+          {field.label}
+          {field.required && <span className="text-destructive">*</span>}
+        </label>
+      );
+    case 'radio':
+      return (
+        <fieldset className="space-y-1">
+          <legend className="text-sm font-medium">
+            {field.label}
+            {field.required && <span className="text-destructive"> *</span>}
+          </legend>
+          {(field.options ?? []).map((option) => (
+            <label key={option} className="flex items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name={`field-${field.id}`}
+                checked={value === option}
+                disabled={disabled}
+                onChange={() => onChange(option)}
+              />
+              {option}
+            </label>
+          ))}
+        </fieldset>
+      );
+    case 'dropdown':
+      return (
+        <div className="space-y-1.5">
+          {label}
+          <select
+            id={`field-${field.id}`}
+            value={value}
+            disabled={disabled}
+            onChange={(e) => onChange(e.target.value)}
+            className="h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm"
+          >
+            <option value="">Select…</option>
+            {(field.options ?? []).map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+        </div>
+      );
+    case 'date':
+      return (
+        <div className="space-y-1.5">
+          {label}
+          <Input
+            id={`field-${field.id}`}
+            type="date"
+            value={value}
+            disabled={disabled}
+            onChange={(e) => onChange(e.target.value)}
+            className="w-56"
+          />
+        </div>
+      );
+    default:
+      return (
+        <div className="space-y-1.5">
+          {label}
+          <Input
+            id={`field-${field.id}`}
+            value={value}
+            disabled={disabled}
+            onChange={(e) => onChange(e.target.value)}
+            maxLength={2000}
+          />
+        </div>
+      );
+  }
+}
+
 function StatusBanner(props: SignViewProps) {
   if (props.requestStatus === 'completed') {
     return (
@@ -218,6 +367,17 @@ function StatusBanner(props: SignViewProps) {
         <XCircle className="size-4 text-red-500" aria-hidden="true" />
         <AlertTitle>Request cancelled</AlertTitle>
         <AlertDescription>The sender cancelled this signature request.</AlertDescription>
+      </Alert>
+    );
+  }
+  if (props.expired) {
+    return (
+      <Alert>
+        <XCircle className="size-4 text-amber-500" aria-hidden="true" />
+        <AlertTitle>This request has expired</AlertTitle>
+        <AlertDescription>
+          The signing window closed before everyone signed. Ask the sender to send a new request.
+        </AlertDescription>
       </Alert>
     );
   }

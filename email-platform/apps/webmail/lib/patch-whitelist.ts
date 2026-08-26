@@ -15,5 +15,6 @@ export function clientContentPatch(patch: ContentPatch): ContentPatch {
     roles: patch.roles,
     variableValues: patch.variableValues,
     bindings: patch.bindings,
+    theme: patch.theme,
   };
 }

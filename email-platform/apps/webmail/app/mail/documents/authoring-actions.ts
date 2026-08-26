@@ -9,6 +9,7 @@ import type { ActionResult } from '@app/lib/action-types';
 import type {
   Actor as AuthoringActor,
   BlockDocument,
+  DocumentTheme,
   RecipientBinding,
   RecipientRole,
   VariableDef,
@@ -60,6 +61,7 @@ export interface SaveDocumentPatch {
   roles?: RecipientRole[];
   variableValues?: VariableValues;
   bindings?: RecipientBinding[];
+  theme?: DocumentTheme | null;
 }
 
 /** Autosave the whole editor state (debounced client-side). */
@@ -86,6 +88,50 @@ export async function saveAsTemplate(documentId: string, title: string): Promise
     );
     revalidatePath('/mail/documents/templates');
     return { ok: true, id: tpl.id, message: 'Saved to your templates.' };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+export interface RevisionSummary {
+  at: string;
+  title: string;
+  blocks: number;
+  restoredFrom?: string;
+}
+
+export interface RevisionsResult extends ActionResult {
+  revisions?: RevisionSummary[];
+  /** What the head was last restored from, if unedited since. */
+  restoredFrom?: string;
+}
+
+/** Draft version history, newest first (summaries only — content stays server-side). */
+export async function listDocumentRevisions(id: string): Promise<RevisionsResult> {
+  const actor = authoringActor();
+  if (!actor) return { ok: false, message: 'Please sign in.' };
+  try {
+    const doc = await platform.authoring.getDocument(actor, id);
+    const revisions = [...(doc.revisions ?? [])].reverse().map((r) => ({
+      at: r.at,
+      title: r.title,
+      blocks: r.content.length,
+      ...(r.restoredFrom ? { restoredFrom: r.restoredFrom } : {}),
+    }));
+    return { ok: true, revisions, restoredFrom: doc.restoredFrom };
+  } catch (error: unknown) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
+/** Append-only restore: snapshots the current head, then replaces it with the chosen revision. */
+export async function restoreDocumentRevision(id: string, at: string): Promise<ActionResult> {
+  const actor = authoringActor();
+  if (!actor) return { ok: false, message: 'Please sign in.' };
+  try {
+    await platform.authoring.restoreRevision(actor, id, at);
+    revalidatePath(`/mail/documents/editor/${id}`);
+    return { ok: true };
   } catch (error: unknown) {
     return { ok: false, message: getErrorMessage(error) };
   }

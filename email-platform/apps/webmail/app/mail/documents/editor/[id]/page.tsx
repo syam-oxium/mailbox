@@ -28,6 +28,9 @@ export default async function DocumentEditorPage({ params }: { params: { id: str
       roles={doc.roles}
       bindings={doc.bindings}
       stamp={doc.stamp ?? null}
+      theme={doc.theme ?? null}
+      createdAt={doc.createdAt}
+      updatedAt={doc.updatedAt}
     />
   );
 }

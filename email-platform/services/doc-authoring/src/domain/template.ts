@@ -7,6 +7,7 @@ import { ValidationError } from '@email-platform/domain-core/errors';
 import type { BlockDocument } from './blocks';
 import type { VariableDef } from './variables';
 import type { RecipientRole } from './recipients';
+import type { DocumentTheme } from './theme';
 
 export interface Template {
   id: string;
@@ -18,6 +19,8 @@ export interface Template {
   content: BlockDocument;
   variables: VariableDef[];
   roles: RecipientRole[];
+  /** Style bundle documents created from this template start with (SYS-DAU-007). */
+  theme: DocumentTheme | null;
   createdAt: string;
   updatedAt: string;
 }

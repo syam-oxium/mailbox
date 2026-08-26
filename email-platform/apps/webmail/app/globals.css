@@ -291,6 +291,37 @@
     }
   }
 
+  /* ── Document editor (PandaDoc-style redesign) ──────────────────────────────── */
+
+  /* Variable chips inside the block editor's rich-text surface. Unresolved tokens read as solid
+     yellow; value-bound tokens read as the value in a thin outlined box (the charted grammar). */
+  .doc-var {
+    display: inline;
+    border-radius: 3px;
+    padding: 0 2px;
+    background: #f7e9b0;
+    color: #4a3c07;
+    font-weight: 500;
+    white-space: pre-wrap;
+  }
+  .dark .doc-var {
+    background: #4a3f14;
+    color: #f2e3a1;
+  }
+  .doc-var--bound {
+    background: transparent;
+    outline: 1px solid #d9b93a;
+    color: inherit;
+    font-weight: 400;
+  }
+
+  /* Placeholder for empty contentEditable blocks. */
+  .doc-run-editor:empty::before {
+    content: attr(data-placeholder);
+    color: hsl(var(--muted-foreground) / 0.6);
+    pointer-events: none;
+  }
+
   /*
    * macOS desktop shell — give the window's traffic lights a home in the rail.
    *

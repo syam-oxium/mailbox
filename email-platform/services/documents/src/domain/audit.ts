@@ -19,6 +19,7 @@ export type AuditAction =
   | 'signed'
   | 'sign_declined'
   | 'signature_cancelled'
+  | 'reminder_sent'
   | 'completed_sealed'
   | 'seal_failed'
   | 'deleted';

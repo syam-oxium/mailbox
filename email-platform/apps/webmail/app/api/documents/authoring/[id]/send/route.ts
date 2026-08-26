@@ -25,12 +25,39 @@ export async function POST(
   const actor = getActor();
   if (!actor) return json({ error: 'Unauthenticated' }, 401);
 
-  let body: { patch?: ContentPatch; message?: string };
+  let body: {
+    patch?: ContentPatch;
+    message?: string;
+    options?: {
+      expiresInDays?: number;
+      reminders?: { firstAfterDays: number; repeatEveryDays?: number };
+    };
+  };
   try {
     body = (await request.json()) as typeof body;
   } catch {
     return json({ error: 'Invalid request body' }, 400);
   }
+
+  // Shape-gate only — the documents service validates ranges (assertExpiresInDays & friends).
+  const options =
+    typeof body.options === 'object' && body.options !== null
+      ? {
+          expiresInDays:
+            typeof body.options.expiresInDays === 'number' ? body.options.expiresInDays : undefined,
+          reminders:
+            typeof body.options.reminders === 'object' &&
+            body.options.reminders !== null &&
+            typeof body.options.reminders.firstAfterDays === 'number'
+              ? {
+                  firstAfterDays: body.options.reminders.firstAfterDays,
+                  ...(typeof body.options.reminders.repeatEveryDays === 'number'
+                    ? { repeatEveryDays: body.options.reminders.repeatEveryDays }
+                    : {}),
+                }
+              : undefined,
+        }
+      : {};
 
   try {
     if (body.patch) {
@@ -44,6 +71,8 @@ export async function POST(
     const result = await sendAuthoredForSignature(actor, params.id, {
       message: typeof body.message === 'string' ? body.message : undefined,
       linkBase: externalOrigin(request),
+      expiresInDays: options.expiresInDays,
+      reminders: options.reminders,
     });
     return json(
       {

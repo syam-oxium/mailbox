@@ -3,7 +3,9 @@ import type { VariableDef, VariableValues } from '../../domain/variables';
 import type { RecipientRole } from '../../domain/recipients';
 import type { Template } from '../../domain/template';
 import type { AuthoredDocument } from '../../domain/document';
+import type { LibraryItem } from '../../domain/library-item';
 import type { DocumentStampInfo } from '../../domain/stamp-info';
+import type { DocumentTheme } from '../../domain/theme';
 
 export interface Clock {
   now(): Date;
@@ -27,6 +29,13 @@ export interface AuthoredDocumentRepo {
   delete(id: string): Promise<void>;
 }
 
+export interface LibraryItemRepo {
+  save(item: LibraryItem): Promise<void>;
+  get(id: string): Promise<LibraryItem | null>;
+  listByOwner(ownerId: string): Promise<LibraryItem[]>;
+  delete(id: string): Promise<void>;
+}
+
 export interface RenderInput {
   title: string;
   content: BlockDocument;
@@ -35,6 +44,8 @@ export interface RenderInput {
   roles: RecipientRole[];
   /** When present, the renderer opens the PDF with the e-stamp certificate page. */
   stamp?: DocumentStampInfo | null;
+  /** Style bundle; null/absent renders with the default theme. */
+  theme?: DocumentTheme | null;
 }
 
 /** Renders a block document to PDF bytes (browserless). Implemented in adapters only. */

@@ -2,8 +2,32 @@ import { platform } from './platform';
 import { documentActor } from './documents-actor';
 import { toStampInfo } from './estamp-snapshot';
 import type { Actor } from './session';
-import { prependPdf, type Actor as AuthoringActor } from '@email-platform/doc-authoring';
+import {
+  fieldsForRole,
+  prependPdf,
+  type Actor as AuthoringActor,
+  type FieldBlock,
+} from '@email-platform/doc-authoring';
+import type { SignerFieldSpec, SignerFieldType } from '@email-platform/documents';
 import { ValidationError } from '@email-platform/domain-core';
+
+/**
+ * Authored field blocks → the envelope's denormalized field specs. Signature/initials are the
+ * signing ceremony itself, not data fields; everything else is collected on the sign page and
+ * printed on the certificate.
+ */
+function signerFieldSpecs(fields: FieldBlock[]): SignerFieldSpec[] {
+  const DATA_TYPES: readonly SignerFieldType[] = ['text', 'date', 'checkbox', 'dropdown', 'radio'];
+  return fields
+    .filter((f) => (DATA_TYPES as readonly string[]).includes(f.fieldType))
+    .map((f) => ({
+      id: f.id,
+      label: f.label,
+      type: f.fieldType as SignerFieldType,
+      required: f.required,
+      ...(f.options ? { options: f.options } : {}),
+    }));
+}
 
 /**
  * App-layer composition of the two document services (they never import each other). Renders an
@@ -14,7 +38,12 @@ import { ValidationError } from '@email-platform/domain-core';
 export async function sendAuthoredForSignature(
   actor: Actor,
   authoredDocId: string,
-  opts: { message?: string; linkBase: string },
+  opts: {
+    message?: string;
+    linkBase: string;
+    expiresInDays?: number;
+    reminders?: { firstAfterDays: number; repeatEveryDays?: number };
+  },
 ): Promise<{ signingDocumentId: string; requestCreated: boolean }> {
   const authoringActor: AuthoringActor = {
     email: actor.email,
@@ -74,9 +103,15 @@ export async function sendAuthoredForSignature(
   let requestCreated = false;
   if (signers.length > 0) {
     await platform.documents.createSignatureRequest(docActor, created.id, {
-      signers: signers.map((s) => ({ email: s.email, name: s.name })),
+      signers: signers.map((s) => ({
+        email: s.email,
+        name: s.name,
+        fields: signerFieldSpecs(fieldsForRole(authored.content, s.roleId)),
+      })),
       message: opts.message,
       linkBase: opts.linkBase,
+      expiresInDays: opts.expiresInDays,
+      reminders: opts.reminders,
     });
     requestCreated = true;
   }

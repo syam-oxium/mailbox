@@ -87,6 +87,9 @@ export class InMemorySignatureRequestRepo implements SignatureRequestRepo {
   async listByDocument(documentId: string): Promise<SignatureRequest[]> {
     return [...this.requests.values()].filter((r) => r.documentId === documentId);
   }
+  async listOpen(): Promise<SignatureRequest[]> {
+    return [...this.requests.values()].filter((r) => r.status === 'pending');
+  }
 }
 
 export class InMemoryAuditLog implements AuditLog {
