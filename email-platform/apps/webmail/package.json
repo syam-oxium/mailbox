@@ -20,6 +20,7 @@
     "@email-platform/contacts": "workspace:*",
     "@email-platform/contracts": "workspace:*",
     "@email-platform/crm": "workspace:*",
+    "@email-platform/crypto": "workspace:*",
     "@email-platform/doc-authoring": "workspace:*",
     "@email-platform/documents": "workspace:*",
     "@email-platform/domain-core": "workspace:*",
@@ -42,11 +43,13 @@
     "lucide-react": "^0.468.0",
     "mediasoup-client": "3.21.0",
     "next": "14.2.35",
+    "nodemailer": "^9.0.3",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
+    "@types/nodemailer": "^8.0.1",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "autoprefixer": "^10.4.20",

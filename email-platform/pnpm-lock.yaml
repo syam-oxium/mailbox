@@ -212,6 +212,9 @@ importers:
       '@email-platform/crm':
         specifier: workspace:*
         version: link:../../services/crm
+      '@email-platform/crypto':
+        specifier: workspace:*
+        version: link:../../packages/crypto
       '@email-platform/doc-authoring':
         specifier: workspace:*
         version: link:../../services/doc-authoring
@@ -278,6 +281,9 @@ importers:
       next:
         specifier: 14.2.35
         version: 14.2.35(@babel/core@7.29.7)(@opentelemetry/api@1.9.1)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      nodemailer:
+        specifier: ^9.0.3
+        version: 9.0.3
       react:
         specifier: ^18.3.1
         version: 18.3.1
@@ -288,6 +294,9 @@ importers:
       '@types/node':
         specifier: ^22.10.2
         version: 22.20.0
+      '@types/nodemailer':
+        specifier: ^8.0.1
+        version: 8.0.1
       '@types/react':
         specifier: ^18.3.12
         version: 18.3.31
@@ -842,6 +851,25 @@ importers:
       '@email-platform/domain-core':
         specifier: workspace:*
         version: link:../../packages/domain-core
+      mailparser:
+        specifier: ^3.9.12
+        version: 3.9.12
+      smtp-server:
+        specifier: ^3.19.1
+        version: 3.19.1
+    devDependencies:
+      '@types/mailparser':
+        specifier: ^3.4.6
+        version: 3.4.6
+      '@types/nodemailer':
+        specifier: ^8.0.1
+        version: 8.0.1
+      '@types/smtp-server':
+        specifier: ^3.5.13
+        version: 3.5.13
+      nodemailer:
+        specifier: ^9.0.3
+        version: 9.0.3
 
   services/reputation:
     dependencies:

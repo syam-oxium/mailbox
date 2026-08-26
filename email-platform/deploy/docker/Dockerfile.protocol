@@ -1,0 +1,21 @@
+# syntax=docker/dockerfile:1.7
+# Protocol-access daemon (services/protocol-access/src/daemon.ts): user-facing POP3S (:995) and
+# authenticated SMTP submission (:465/:587) for phone/desktop mail apps. Stateless edge — reads,
+# deletes, auth, and sends all go over HTTP to webmail's /api/protocol endpoints. Terminates TLS
+# itself with the certificate Caddy obtained for the mail hostname (caddy_data mounted read-only).
+# Binds low ports as root inside the container (no host setcap needed).
+ARG NODE_VERSION=20-alpine
+
+FROM node:${NODE_VERSION} AS base
+RUN apk add --no-cache libc6-compat
+RUN corepack enable
+WORKDIR /repo
+# Alpine/musl image; the workspace includes services/huddle-sfu (mediasoup, allowlisted for its own
+# glibc image) which this daemon never uses and cannot compile here — skip its native build.
+ENV MEDIASOUP_WORKER_BIN=/bin/true
+COPY . .
+RUN pnpm install --frozen-lockfile
+
+ENV NODE_ENV=production
+EXPOSE 995 465 587
+CMD ["pnpm", "exec", "tsx", "services/protocol-access/src/daemon.ts"]
