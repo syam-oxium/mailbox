@@ -15,7 +15,19 @@ interface SignBody {
   action?: unknown;
   typedName?: unknown;
   signatureImage?: unknown;
+  fieldValues?: unknown;
   reason?: unknown;
+}
+
+/** Shape-gate the submitted field values; the domain does the real spec validation. */
+function parseFieldValues(value: unknown): Record<string, string> | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const entries = Object.entries(value as Record<string, unknown>).filter(
+    ([, v]) => typeof v === 'string',
+  ) as Array<[string, string]>;
+  if (entries.length === 0) return undefined;
+  if (entries.length > 60) return undefined;
+  return Object.fromEntries(entries.map(([k, v]) => [k.slice(0, 128), v.slice(0, 2000)]));
 }
 
 /**
@@ -63,6 +75,7 @@ export async function POST(
       const request_ = await platform.documents.signByToken(params.token, {
         typedName,
         signatureImage,
+        fieldValues: parseFieldValues(body.fieldValues),
         ip,
         userAgent,
       });

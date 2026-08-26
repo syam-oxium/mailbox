@@ -32,6 +32,13 @@ export default async function SignPage({ params }: { params: { token: string } }
     isActive,
     totalSigners: request.signers.length,
     signedCount: request.signers.filter((s) => s.status === 'signed').length,
+    fields: (signer.fields ?? []).map((f) => ({
+      id: f.id,
+      label: f.label,
+      type: f.type,
+      required: f.required,
+      ...(f.options ? { options: f.options } : {}),
+    })),
   };
 
   return <SignView {...props} />;

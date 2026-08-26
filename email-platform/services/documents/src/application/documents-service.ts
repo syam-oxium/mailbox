@@ -33,6 +33,7 @@ import {
   type SignatureData,
   type SignatureRequest,
   type Signer,
+  type SignerFieldSpec,
 } from '../domain/signature';
 import type { AuditAction, AuditEvent } from '../domain/audit';
 import type {
@@ -502,7 +503,11 @@ export class DocumentsService {
   createSignatureRequest(
     actor: DocumentActor,
     documentId: string,
-    input: { signers: Array<{ email: string; name?: string }>; message?: string; linkBase: string },
+    input: {
+      signers: Array<{ email: string; name?: string; fields?: SignerFieldSpec[] }>;
+      message?: string;
+      linkBase: string;
+    },
   ): Promise<SignatureRequest> {
     return this.serialized(documentId, () =>
       this.createSignatureRequestLocked(actor, documentId, input),
@@ -512,7 +517,11 @@ export class DocumentsService {
   private async createSignatureRequestLocked(
     actor: DocumentActor,
     documentId: string,
-    input: { signers: Array<{ email: string; name?: string }>; message?: string; linkBase: string },
+    input: {
+      signers: Array<{ email: string; name?: string; fields?: SignerFieldSpec[] }>;
+      message?: string;
+      linkBase: string;
+    },
   ): Promise<SignatureRequest> {
     const doc = await this.requireDocument(documentId);
     if (!canManage(doc, actor)) {
@@ -911,6 +920,10 @@ export class DocumentsService {
         typedName: s.typedName ?? '',
         ip: s.ip,
         signatureImage: s.signatureImage,
+        // Responses in spec order — the legally meaningful record of what each party answered.
+        responses: (s.fields ?? [])
+          .filter((f) => s.fieldValues?.[f.id] !== undefined)
+          .map((f) => ({ label: f.label, value: s.fieldValues![f.id]! })),
       })),
     });
     const stored = await this.deps.blobs.put(stamped, {

@@ -134,7 +134,9 @@ export class PdfLibStamper implements PdfStamper {
     header(false);
 
     for (const signer of certificate.signers) {
-      if (y - SIGNER_BLOCK_H < MARGIN) {
+      // Field responses stretch the block — account for them before the page-break check.
+      const blockH = SIGNER_BLOCK_H + (signer.responses?.length ?? 0) * 14;
+      if (y - blockH < MARGIN) {
         page = doc.addPage([PAGE_W, PAGE_H]);
         header(true);
       }
@@ -178,6 +180,12 @@ export class PdfLibStamper implements PdfStamper {
       `Email: ${signer.email}`,
       `Signed: ${signer.signedAt}${signer.ip ? ` · IP ${signer.ip}` : ''}`,
       `Consent (typed name): ${signer.typedName}`,
+      // Submitted field responses, one per line, values hard-capped so a long answer cannot
+      // overrun the page (the verbatim value lives in the envelope record).
+      ...(signer.responses ?? []).map((r) => {
+        const value = r.value.length > 90 ? `${r.value.slice(0, 90)}...` : r.value;
+        return `${r.label}: ${value}`;
+      }),
     ];
     for (const line of lines) {
       page.drawText(winAnsiSafe(line), { x: MARGIN, y: y - 9, size: 9, font, color: MUTED });

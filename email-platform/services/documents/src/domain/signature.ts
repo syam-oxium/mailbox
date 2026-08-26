@@ -9,6 +9,22 @@ import { normalizeEmail } from './email';
 
 export type SignerStatus = 'waiting' | 'pending' | 'signed' | 'declined';
 
+/**
+ * A data field this signer is asked to complete on the sign page (denormalized from the
+ * authoring layer at envelope creation — the envelope never reads the authored document).
+ * Signature/initials are NOT specs: the signing ceremony itself fulfils those.
+ */
+export type SignerFieldType = 'text' | 'date' | 'checkbox' | 'dropdown' | 'radio';
+
+export interface SignerFieldSpec {
+  id: string;
+  label: string;
+  type: SignerFieldType;
+  required: boolean;
+  /** Choice values for dropdown/radio. */
+  options?: string[];
+}
+
 export interface Signer {
   email: string;
   name?: string;
@@ -17,6 +33,10 @@ export interface Signer {
   /** Opaque random capability token for the public sign page (never reused across signers). */
   token: string;
   status: SignerStatus;
+  /** Fields this signer must/may complete before signing. */
+  fields?: SignerFieldSpec[];
+  /** The values they submitted, keyed by field id (recorded with the signature). */
+  fieldValues?: Record<string, string>;
   viewedAt?: string;
   signedAt?: string;
   /** The name the signer typed as consent (always present once signed). */
@@ -71,13 +91,68 @@ export interface SignatureRequest {
 /** Envelope ceiling — also keeps the sealed PDF (one certificate block per signer, each with up to
  * a 200 KB drawn image) comfortably inside the serving size cap. */
 export const MAX_SIGNERS = 10;
+export const MAX_SIGNER_FIELDS = 40;
+export const MAX_FIELD_VALUE_LENGTH = 2000;
+const SIGNER_FIELD_TYPES: readonly SignerFieldType[] = [
+  'text',
+  'date',
+  'checkbox',
+  'dropdown',
+  'radio',
+];
+
+/** Validate a caller-supplied field-spec list (runtime boundary — types don't exist then). */
+function assertFieldSpecs(fields: SignerFieldSpec[] | undefined): SignerFieldSpec[] | undefined {
+  if (fields === undefined) return undefined;
+  if (!Array.isArray(fields)) throw new ValidationError('signer fields must be a list');
+  if (fields.length === 0) return undefined;
+  if (fields.length > MAX_SIGNER_FIELDS) {
+    throw new ValidationError(`a signer supports at most ${MAX_SIGNER_FIELDS} fields`);
+  }
+  const seen = new Set<string>();
+  for (const field of fields) {
+    if (typeof field.id !== 'string' || field.id.length === 0 || field.id.length > 128)
+      throw new ValidationError('bad field id');
+    if (seen.has(field.id)) throw new ValidationError('field ids must be unique per signer');
+    seen.add(field.id);
+    if (typeof field.label !== 'string' || field.label.length === 0 || field.label.length > 300)
+      throw new ValidationError('bad field label');
+    if (!SIGNER_FIELD_TYPES.includes(field.type))
+      throw new ValidationError('unknown signer field type');
+    if (typeof field.required !== 'boolean')
+      throw new ValidationError('field required must be a boolean');
+    const isChoice = field.type === 'dropdown' || field.type === 'radio';
+    if (field.options !== undefined) {
+      if (!isChoice) throw new ValidationError('options are only valid on choice fields');
+      if (!Array.isArray(field.options) || field.options.length === 0 || field.options.length > 20)
+        throw new ValidationError('choice fields need 1..20 options');
+      for (const opt of field.options) {
+        if (typeof opt !== 'string' || opt.length === 0 || opt.length > 120)
+          throw new ValidationError('bad field option');
+      }
+    } else if (isChoice) {
+      throw new ValidationError('choice fields need at least one option');
+    }
+  }
+  return fields.map((f) => ({
+    id: f.id,
+    label: f.label,
+    type: f.type,
+    required: f.required,
+    ...(f.options ? { options: [...f.options] } : {}),
+  }));
+}
 
 export function createSigners(
-  entries: Array<{ email: string; name?: string }>,
+  entries: Array<{ email: string; name?: string; fields?: SignerFieldSpec[] }>,
   mintToken: () => string,
 ): Signer[] {
   const cleaned = entries
-    .map((e) => ({ email: normalizeEmail(e.email), name: e.name?.trim() || undefined }))
+    .map((e) => ({
+      email: normalizeEmail(e.email),
+      name: e.name?.trim() || undefined,
+      fields: assertFieldSpecs(e.fields),
+    }))
     .filter((e) => e.email.length > 0);
   if (cleaned.length === 0)
     throw new ValidationError('a signature request needs at least one signer');
@@ -124,8 +199,47 @@ function assertActionable(request: SignatureRequest, token: string): Signer {
 export interface SignatureData {
   typedName: string;
   signatureImage?: string;
+  /** Values for the signer's field specs, keyed by field id. */
+  fieldValues?: Record<string, string>;
   ip?: string;
   userAgent?: string;
+}
+
+/**
+ * Validate submitted values against the signer's field specs: unknown ids are rejected, choice
+ * values must be one of the options, checkboxes are 'Yes'/'No', and every required field must be
+ * completed ('Yes' for a required checkbox). Returns the cleaned record, or undefined when the
+ * signer has no fields.
+ */
+export function cleanFieldValues(
+  specs: SignerFieldSpec[] | undefined,
+  submitted: Record<string, string> | undefined,
+): Record<string, string> | undefined {
+  const fields = specs ?? [];
+  const values = submitted ?? {};
+  const byId = new Map(fields.map((f) => [f.id, f]));
+  const cleaned: Record<string, string> = {};
+  for (const [id, raw] of Object.entries(values)) {
+    const spec = byId.get(id);
+    if (!spec) throw new ValidationError('unknown field in submission');
+    if (typeof raw !== 'string') throw new ValidationError('field values must be text');
+    const value = raw.trim();
+    if (value.length === 0) continue;
+    if (value.length > MAX_FIELD_VALUE_LENGTH)
+      throw new ValidationError(`the value for "${spec.label}" is too long`);
+    if (spec.type === 'checkbox' && value !== 'Yes' && value !== 'No')
+      throw new ValidationError(`"${spec.label}" must be Yes or No`);
+    if ((spec.type === 'dropdown' || spec.type === 'radio') && !spec.options?.includes(value))
+      throw new ValidationError(`"${value}" is not an option for "${spec.label}"`);
+    cleaned[id] = value;
+  }
+  for (const spec of fields) {
+    if (!spec.required) continue;
+    const value = cleaned[spec.id];
+    if (value === undefined || (spec.type === 'checkbox' && value !== 'Yes'))
+      throw new ValidationError(`"${spec.label}" is required`);
+  }
+  return Object.keys(cleaned).length > 0 ? cleaned : undefined;
 }
 
 /** Immutable — records the active signer's signature and advances the next signer to `pending`. */
@@ -138,6 +252,7 @@ export function applySignature(
   const signer = assertActionable(request, token);
   const typedName = data.typedName.trim();
   if (!typedName) throw new ValidationError('type your full name to sign');
+  const fieldValues = cleanFieldValues(signer.fields, data.fieldValues);
   const signers = request.signers.map((s) => {
     if (s.token === token) {
       return {
@@ -145,6 +260,7 @@ export function applySignature(
         status: 'signed' as const,
         signedAt: at,
         typedName,
+        fieldValues,
         signatureImage: data.signatureImage,
         ip: data.ip,
         userAgent: data.userAgent,
