@@ -69,14 +69,24 @@ export interface OutboundPort {
 /**
  * Content-addressable store for attachment bytes (Doc-1 SYS-MBX-003). Metadata rides on messages;
  * bytes live here behind an opaque, unguessable id.
+ *
+ * `owner` binds a blob to the user who created it. It is OPTIONAL: mail/calendar/chat blobs resolve
+ * their key only from an already-authorized record, so they need no owner. Editor-image blobs, which
+ * are served by raw id alone (`/api/images/<id>`), set it so that route can enforce per-user
+ * isolation — serving only the actor's own images and never another user's (or a mail/chat) blob.
+ * Blobs written before this field existed have no owner and are treated as un-owned.
  */
 export interface AttachmentBlobStore {
   put(
     bytes: Uint8Array,
-    meta: { contentType: string; filename: string },
+    meta: { contentType: string; filename: string; owner?: string },
   ): Promise<{ id: string; size: number; sha256: string }>;
-  get(
-    id: string,
-  ): Promise<{ bytes: Uint8Array; contentType: string; filename: string; size: number } | null>;
+  get(id: string): Promise<{
+    bytes: Uint8Array;
+    contentType: string;
+    filename: string;
+    size: number;
+    owner?: string;
+  } | null>;
   delete(id: string): Promise<void>;
 }

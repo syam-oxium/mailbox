@@ -82,14 +82,18 @@ export class CapturingOutbound implements OutboundPort {
  * and get so no caller shares a mutable buffer with the store.
  */
 export class InMemoryAttachmentBlobStore implements AttachmentBlobStore {
-  private blobs = new Map<string, { bytes: Uint8Array; contentType: string; filename: string }>();
+  private blobs = new Map<
+    string,
+    { bytes: Uint8Array; contentType: string; filename: string; owner?: string }
+  >();
 
-  async put(bytes: Uint8Array, meta: { contentType: string; filename: string }) {
+  async put(bytes: Uint8Array, meta: { contentType: string; filename: string; owner?: string }) {
     const id = `att_${randomBytes(24).toString('base64url')}`;
     this.blobs.set(id, {
       bytes: Uint8Array.from(bytes),
       contentType: meta.contentType,
       filename: meta.filename,
+      ...(meta.owner ? { owner: meta.owner } : {}),
     });
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     return { id, size: bytes.byteLength, sha256 };
@@ -103,6 +107,7 @@ export class InMemoryAttachmentBlobStore implements AttachmentBlobStore {
           contentType: b.contentType,
           filename: b.filename,
           size: b.bytes.byteLength,
+          ...(b.owner ? { owner: b.owner } : {}),
         }
       : null;
   }

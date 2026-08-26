@@ -48,6 +48,24 @@ describe('FileAttachmentBlobStore (SYS-MBX-003, durable)', () => {
     expect(reopened!.contentType).toBe('image/png');
   });
 
+  it('round-trips an optional owner and survives a restart; omits it when unset (legacy)', async () => {
+    const dir = tmpDir();
+    // With owner: it persists in the sidecar and reads back after a "restart".
+    const { id: owned } = await new FileAttachmentBlobStore(dir).put(bytes('mine'), {
+      contentType: 'image/png',
+      filename: 'm.png',
+      owner: 'me@acme.com',
+    });
+    expect((await new FileAttachmentBlobStore(dir).get(owned))!.owner).toBe('me@acme.com');
+
+    // Without owner (mail/legacy blob): the field is absent, not an empty string.
+    const { id: anon } = await new FileAttachmentBlobStore(dir).put(bytes('shared'), {
+      contentType: 'image/png',
+      filename: 's.png',
+    });
+    expect((await new FileAttachmentBlobStore(dir).get(anon))!.owner).toBeUndefined();
+  });
+
   it('returns null for an unknown id and after delete', async () => {
     const store = new FileAttachmentBlobStore(tmpDir());
     expect(await store.get('att_missing')).toBeNull();

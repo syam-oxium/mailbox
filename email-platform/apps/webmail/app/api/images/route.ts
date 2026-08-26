@@ -1,5 +1,6 @@
 import { getActor } from '@app/lib/session';
 import { platform, ensureSeeded } from '@app/lib/platform';
+import { normalizeEmail } from '@app/lib/email';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -87,6 +88,13 @@ export async function POST(request: Request): Promise<Response> {
   if (bytes.byteLength === 0) return json({ error: 'Empty file' }, 400);
   if (bytes.byteLength > MAX_UPLOAD_BYTES) return json({ error: 'Image too large' }, 413);
 
-  const stored = await platform.blobs.put(bytes, { contentType, filename });
+  // Bind the blob to its uploader so the serve route (`/api/images/<id>`) can enforce per-user
+  // isolation: it serves ONLY the actor's own editor images, never another user's or a mail/chat blob
+  // sharing this store. Owner is normalized to match the normalized comparison done when serving.
+  const stored = await platform.blobs.put(bytes, {
+    contentType,
+    filename,
+    owner: normalizeEmail(actor.email),
+  });
   return json({ url: `/api/images/${stored.id}`, id: stored.id }, 201);
 }
