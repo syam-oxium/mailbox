@@ -1,0 +1,113 @@
+name: protocol-probe
+
+# Creates/retires a THROWAWAY test account so the POP3S/SMTP-submission daemon (compose service
+# `protocol`) can be exercised end-to-end against production without ever touching a real user's
+# credentials. Dispatch-only, on the self-hosted runner.
+#
+# Guards:
+#  - Only addresses whose local part starts with "protocol-probe" are accepted — this workflow can
+#    never act on a real account.
+#  - The password input is visible in the run metadata: THROWAWAY values only, and `retire` rotates
+#    the credential to a discarded random immediately after testing.
+#  - `retire` suspends the account (protocol + webmail auth both refuse suspended users) and keeps
+#    the tiny mailbox files — no destructive file ops while webmail (the sole mailbox writer) runs.
+#    A later delete-accounts dispatch can purge the row/mailbox fully.
+#  - Writes go through the platform's own file repositories (atomic tmp+rename), run inside the
+#    inbound image exactly like deploy/ops.mts documents, and ownership of the rewritten identity
+#    files is restored afterwards so the Next containers (nextjs uid) can still write them.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "create or retire"
+        required: true
+        default: "create"
+      email:
+        description: "probe address (local part MUST start with protocol-probe)"
+        required: true
+        default: "protocol-probe@oxium.org"
+      password:
+        description: "throwaway password for create (min 12 chars; visible in run metadata)"
+        required: false
+        default: ""
+
+jobs:
+  account:
+    runs-on: [self-hosted, hostinger]
+    timeout-minutes: 15
+    steps:
+      - name: Apply
+        run: |
+          set -euo pipefail
+          EMAIL='${{ inputs.email }}'
+          MODE='${{ inputs.mode }}'
+          case "$EMAIL" in
+            protocol-probe*@*) ;;
+            *) echo "refusing: '$EMAIL' is not a protocol-probe address" >&2; exit 1 ;;
+          esac
+          case "$MODE" in create|retire) ;; *) echo "bad mode" >&2; exit 1 ;; esac
+
+          MP=$(docker volume inspect email-platform_appdata --format '{{.Mountpoint}}')
+          test -f "$MP/users.json" || { echo "users.json not at $MP — aborting" >&2; exit 1; }
+          OWNER=$(stat -c '%u:%g' "$MP/users.json")
+
+          cat > /tmp/protocol-probe-account.mts <<'JS'
+          import { randomUUID } from 'node:crypto';
+          import { FileUserRepository } from '@email-platform/identity-directory';
+          import { FileCredentialStore } from '@email-platform/authn';
+
+          const dir = process.env.IDENTITY_STORE_DIR;
+          if (!dir) throw new Error('IDENTITY_STORE_DIR not set');
+          const users = new FileUserRepository(`${dir}/users.json`);
+          const creds = new FileCredentialStore(`${dir}/credentials.json`);
+
+          const email = (process.env.PROBE_EMAIL ?? '').trim().toLowerCase();
+          const mode = process.env.PROBE_MODE;
+          // Belt-and-braces re-check of the workflow-level guard.
+          if (!/^protocol-probe[a-z0-9._+-]*@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) {
+            throw new Error(`refusing non-probe address: ${email}`);
+          }
+
+          if (mode === 'create') {
+            const password = process.env.PROBE_PASSWORD ?? '';
+            if (password.length < 12) throw new Error('probe password must be at least 12 chars');
+            const existing = await users.findByEmail(email);
+            const user = existing
+              ? { ...existing, status: 'active' as const, mustChangePassword: false }
+              : {
+                  id: randomUUID(),
+                  email,
+                  displayName: 'Protocol probe (temporary)',
+                  roles: ['user'],
+                  orgUnitId: null,
+                  status: 'active' as const,
+                  phishingResistant2sv: false,
+                  mustChangePassword: false,
+                  createdAt: new Date().toISOString(),
+                };
+            await users.save(user as never);
+            await creds.setPassword(email, password);
+            console.log('PROBE_CREATED', email);
+          } else {
+            const existing = await users.findByEmail(email);
+            if (existing) await users.save({ ...existing, status: 'suspended' as const });
+            // Rotate the credential to a discarded random so the throwaway password dies here.
+            await creds.setPassword(email, `${randomUUID()}${randomUUID()}`);
+            console.log('PROBE_RETIRED', email);
+          }
+          JS
+
+          docker run --rm \
+            -v email-platform_appdata:/data \
+            -v /tmp/protocol-probe-account.mts:/repo/probe.mts:ro \
+            -e IDENTITY_STORE_DIR=/data \
+            -e PROBE_MODE="$MODE" \
+            -e PROBE_EMAIL="$EMAIL" \
+            -e PROBE_PASSWORD='${{ inputs.password }}' \
+            email-platform-inbound pnpm exec tsx /repo/probe.mts
+
+          # tmp+rename inside a root container leaves root-owned files the Next apps could no
+          # longer write — restore the original ownership.
+          chown "$OWNER" "$MP/users.json" "$MP/credentials.json"
+          echo "done ($MODE $EMAIL)"
