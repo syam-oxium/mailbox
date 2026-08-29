@@ -1,5 +1,5 @@
 import { platform } from '@app/lib/platform';
-import type { DriveNode, FolderListing } from '@email-platform/drive';
+import type { DriveNode, DriveSearchResults, FolderListing } from '@email-platform/drive';
 
 /** Client-safe view of one Drive entry (no owner/org/blob internals cross to the browser). */
 export interface DriveEntryVM {
@@ -81,5 +81,36 @@ export function toListingVMs(listing: FolderListing): {
   return {
     entries: listing.entries.map(toEntryVM),
     breadcrumb: listing.breadcrumb.map((c) => ({ id: c.id, name: c.name })),
+  };
+}
+
+/** One search hit: the entry plus where it lives, so results can be read without opening folders. */
+export interface DriveSearchEntryVM extends DriveEntryVM {
+  /** "My Drive / Reports / Q3" — the containing folder’s full path. */
+  locationLabel: string;
+  /** Containing folder id, or null when the hit sits at the top of My Drive. */
+  locationId: string | null;
+  /** The hit was found in the trash (itself trashed, or inside a trashed folder). */
+  inTrash: boolean;
+}
+
+export interface DriveSearchVM {
+  entries: DriveSearchEntryVM[];
+  /** Matches found before the display limit was applied. */
+  total: number;
+  truncated: boolean;
+}
+
+export function toSearchVMs(results: DriveSearchResults): DriveSearchVM {
+  const inTrash = results.query.inTrash === true;
+  return {
+    entries: results.hits.map((hit) => ({
+      ...toEntryVM(hit.node),
+      locationLabel: ['My Drive', ...hit.path.map((c) => c.name)].join(' / '),
+      locationId: hit.path.length > 0 ? (hit.path[hit.path.length - 1]?.id ?? null) : null,
+      inTrash,
+    })),
+    total: results.total,
+    truncated: results.truncated,
   };
 }

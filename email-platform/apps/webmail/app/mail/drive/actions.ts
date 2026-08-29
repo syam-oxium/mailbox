@@ -12,6 +12,7 @@ function getErrorMessage(error: unknown): string {
 function refresh(): void {
   revalidatePath('/mail/drive');
   revalidatePath('/mail/drive/trash');
+  revalidatePath('/mail/drive/search');
 }
 
 type Handler = (actor: { email: string }) => Promise<string | undefined>;

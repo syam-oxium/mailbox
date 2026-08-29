@@ -1,6 +1,13 @@
 import { NotFoundError, ValidationError } from '@email-platform/domain-core/errors';
 import { compareNodes, isLive, normalizeNodeName, type DriveNode } from '../domain/node';
 import {
+  isEmptyQuery,
+  matchesDriveQuery,
+  parseDriveQuery,
+  scoreDriveMatch,
+  type DriveQuery,
+} from '../domain/search';
+import {
   computeOrgQuotas,
   formatBytes,
   InsufficientDiskSpaceError,
@@ -53,6 +60,31 @@ export interface FolderListing {
   breadcrumb: Breadcrumb[];
 }
 
+/** Where to look: the whole Drive, or one folder and everything under it. */
+export interface DriveSearchOptions {
+  /** Restrict to descendants (any depth) of this folder; null/undefined searches everything. */
+  withinFolderId?: string | null;
+  /** Cap on returned hits; the unclamped match count is reported as `total`. */
+  limit?: number;
+}
+
+export interface DriveSearchHit {
+  node: DriveNode;
+  /** Root → containing folder (empty when the item sits at the top of My Drive). */
+  path: Breadcrumb[];
+  /** Relevance of the name match; 0 for filter-only queries (then results are newest-first). */
+  score: number;
+}
+
+export interface DriveSearchResults {
+  /** The parsed query — the UI echoes the understood operators back to the user. */
+  query: DriveQuery;
+  hits: DriveSearchHit[];
+  /** Matches before `limit` was applied. */
+  total: number;
+  truncated: boolean;
+}
+
 export interface DriveUsage {
   orgId: string;
   usedBytes: number;
@@ -82,6 +114,10 @@ interface OrgUsage {
   usedBytes: number;
   fileCount: number;
 }
+
+/** Enough for a results page; a Drive search is a find-it tool, not a bulk export. */
+const DEFAULT_SEARCH_LIMIT = 100;
+const MAX_SEARCH_LIMIT = 500;
 
 /**
  * Drive (SYS-DRV): per-user files and folders, accounted per organisation against a fixed pool of
@@ -123,6 +159,56 @@ export class DriveService {
   async listFolders(actor: DriveActor): Promise<DriveNode[]> {
     const mine = await this.deps.repo.listByOwner(ownerOf(actor));
     return mine.filter((n) => n.kind === 'folder' && isLive(n)).sort(compareNodes);
+  }
+
+  /**
+   * Find nodes by name across the owner's Drive (or one subtree). One `listByOwner` scan feeds
+   * both matching and the ancestor walk: only trash ROOTS carry `trashedAt`, so whether an item is
+   * reachable — and the "Location" path shown next to each hit — can only be decided with the tree
+   * in hand. Cross-owner nodes never enter the scan, so search can no more leak them than browsing
+   * can. An empty query returns nothing rather than the whole Drive.
+   */
+  async search(
+    actor: DriveActor,
+    rawQuery: string,
+    options: DriveSearchOptions = {},
+  ): Promise<DriveSearchResults> {
+    const owner = ownerOf(actor);
+    const query = parseDriveQuery(rawQuery);
+    const limit = searchLimit(options.limit);
+    if (isEmptyQuery(query)) return { query, hits: [], total: 0, truncated: false };
+
+    const withinFolderId = options.withinFolderId ?? null;
+    // Validate the scope folder first so a stale/foreign id 404s instead of silently searching all.
+    if (withinFolderId !== null) await this.ownedLiveFolder(owner, withinFolderId);
+
+    const mine = await this.deps.repo.listByOwner(owner);
+    const byId = new Map(mine.map((n) => [n.id, n]));
+    const matched: DriveSearchHit[] = [];
+    for (const node of mine) {
+      const ancestors = ancestorsOf(node, byId);
+      if (withinFolderId !== null && !ancestors.some((a) => a.id === withinFolderId)) continue;
+      const trashed = node.trashedAt !== null || ancestors.some((a) => a.trashedAt !== null);
+      if (!matchesDriveQuery(node, query, { trashed })) continue;
+      matched.push({
+        node,
+        path: ancestors.map((a) => ({ id: a.id, name: a.name })).reverse(),
+        score: scoreDriveMatch(node, query),
+      });
+    }
+    // Relevance first, then most recently touched, then the usual folders-first listing order.
+    matched.sort(
+      (a, b) =>
+        b.score - a.score ||
+        b.node.updatedAt.localeCompare(a.node.updatedAt) ||
+        compareNodes(a.node, b.node),
+    );
+    return {
+      query,
+      hits: matched.slice(0, limit),
+      total: matched.length,
+      truncated: matched.length > limit,
+    };
   }
 
   // ── Creating ──────────────────────────────────────────────────────────────
@@ -452,6 +538,27 @@ function usageByOrg(nodes: DriveNode[]): Map<string, OrgUsage> {
     });
   }
   return usage;
+}
+
+/** Nearest parent first, up to the Drive root. Seen-set guarded; a missing parent ends the walk. */
+function ancestorsOf(node: DriveNode, byId: Map<string, DriveNode>): DriveNode[] {
+  const chain: DriveNode[] = [];
+  const seen = new Set<string>([node.id]);
+  let parentId = node.parentId;
+  while (parentId !== null && !seen.has(parentId)) {
+    seen.add(parentId);
+    const parent = byId.get(parentId);
+    if (!parent) break;
+    chain.push(parent);
+    parentId = parent.parentId;
+  }
+  return chain;
+}
+
+function searchLimit(requested: number | undefined): number {
+  if (requested === undefined) return DEFAULT_SEARCH_LIMIT;
+  if (!Number.isFinite(requested) || requested < 1) return DEFAULT_SEARCH_LIMIT;
+  return Math.min(Math.floor(requested), MAX_SEARCH_LIMIT);
 }
 
 function breadcrumbFor(folder: DriveNode | null, mine: DriveNode[]): Breadcrumb[] {

@@ -25,12 +25,6 @@ import { formatBytes } from '@email-platform/drive/domain/quota';
 import {
   ChevronRight,
   Download,
-  File as FileIcon,
-  FileArchive,
-  FileAudio,
-  FileImage,
-  FileText,
-  FileVideo,
   Folder,
   FolderInput,
   FolderPlus,
@@ -41,6 +35,8 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { DriveSearchBar } from './drive-search-bar';
+import { formatWhen, iconFor } from './drive-formatting';
 import type { DriveCrumbVM, DriveEntryVM, DriveUsageVM, FolderOptionVM } from './drive-vm';
 import {
   createDriveFolder,
@@ -59,26 +55,6 @@ interface DriveViewProps {
   breadcrumb: DriveCrumbVM[];
   usage: DriveUsageVM;
   folderOptions: FolderOptionVM[];
-}
-
-function formatWhen(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  // Fixed locale: rendered during SSR too — a server/browser locale mismatch is a hydration error.
-  return d.toLocaleDateString('en-GB', { month: 'short', day: 'numeric', year: 'numeric' });
-}
-
-function iconFor(entry: DriveEntryVM): typeof FileIcon {
-  if (entry.kind === 'folder') return Folder;
-  const type = entry.contentType;
-  if (type.startsWith('image/')) return FileImage;
-  if (type.startsWith('video/')) return FileVideo;
-  if (type.startsWith('audio/')) return FileAudio;
-  if (type.includes('zip') || type.includes('compressed') || type.includes('tar'))
-    return FileArchive;
-  if (type.includes('pdf') || type.startsWith('text/') || type.includes('document'))
-    return FileText;
-  return FileIcon;
 }
 
 type DialogState =
@@ -150,6 +126,13 @@ export function DriveView({
 
   return (
     <div className="space-y-4">
+      {/* Search: runs on /mail/drive/search so the query and its filters live in the URL. */}
+      <DriveSearchBar
+        filters={{ q: '', type: 'any', when: 'any', within: null, trash: mode === 'trash' }}
+        folderId={folderId}
+        folderName={breadcrumb[breadcrumb.length - 1]?.name}
+      />
+
       {/* Storage meter: the signed-in user's organisation share of the server pool. */}
       <div className="rounded-2xl border border-border bg-card p-4 shadow-soft">
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">

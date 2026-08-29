@@ -42,7 +42,8 @@
     ".next-drive/types/**/*.ts",
     ".next-build-drive/types/**/*.ts",
     ".next-docsredesign/types/**/*.ts",
-    ".next-protocol/types/**/*.ts"
+    ".next-protocol/types/**/*.ts",
+    ".next-drivesearch/types/**/*.ts"
   ],
   "exclude": ["node_modules"]
 }

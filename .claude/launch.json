@@ -323,6 +323,32 @@
         "3060"
       ],
       "port": 3060
+    },
+    {
+      "name": "webmail-drive-search",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "SEED_DEMO_DATA=true",
+        "NEXT_DIST_DIR=.next-drivesearch",
+        "GOOGLE_MAIL_CLIENT_SECRET=fake-secret",
+        "GOOGLE_MAIL_CLIENT_ID=fake-client-id.apps.googleusercontent.com",
+        "IDENTITY_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox--claude-worktrees-document-section-redesign-10b91e/1212fb76-202a-4c2d-ab11-741f426403d7/scratchpad/preview-appdata",
+        "MAILBOX_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox--claude-worktrees-document-section-redesign-10b91e/1212fb76-202a-4c2d-ab11-741f426403d7/scratchpad/preview-appdata/mailboxes",
+        "DOMAIN_STORE_PATH=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox--claude-worktrees-document-section-redesign-10b91e/1212fb76-202a-4c2d-ab11-741f426403d7/scratchpad/preview-appdata/domains.json",
+        "ATTACHMENT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox--claude-worktrees-document-section-redesign-10b91e/1212fb76-202a-4c2d-ab11-741f426403d7/scratchpad/preview-appdata/attachments",
+        "CHAT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox--claude-worktrees-document-section-redesign-10b91e/1212fb76-202a-4c2d-ab11-741f426403d7/scratchpad/preview-appdata/chat",
+        "DRIVE_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox--claude-worktrees-document-section-redesign-10b91e/1212fb76-202a-4c2d-ab11-741f426403d7/scratchpad/preview-appdata/drive",
+        "CHAT_ATTACHMENT_TOKEN_SECRET=devpreviewsecret0123456789abcdef",
+        "pnpm",
+        "--dir",
+        "email-platform/apps/webmail",
+        "exec",
+        "next",
+        "dev",
+        "-p",
+        "3070"
+      ],
+      "port": 3070
     }
   ]
 }
