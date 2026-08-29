@@ -1,10 +1,24 @@
 export * from './domain/node';
 export * from './domain/quota';
 export {
+  categoryOf,
+  extensionOf,
+  isEmptyQuery,
+  matchesDriveQuery,
+  parseDriveQuery,
+  parseSize,
+  scoreDriveMatch,
+  type DriveCategory,
+  type DriveQuery,
+} from './domain/search';
+export {
   DriveService,
   type Breadcrumb,
   type DriveActor,
   type DriveDeps,
+  type DriveSearchHit,
+  type DriveSearchOptions,
+  type DriveSearchResults,
   type DriveUpload,
   type DriveUsage,
   type FolderListing,
