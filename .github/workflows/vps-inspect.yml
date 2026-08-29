@@ -1,65 +1,78 @@
 name: vps-inspect
 
-# Read-only. Has any NEW Esri mail arrived, and how was it dispositioned? The mailbox and quarantine
-# are durable; the container log is not (every deploy recreates the container), so the mailbox is the
-# authoritative record here.
+# Read-only diagnosis: why is mail from a given sender not reaching a given mailbox?
+# Checks the durable records (mailbox, quarantine) plus the live container log.
 
 on:
   workflow_dispatch:
     inputs:
-      unused:
-        description: "ignored"
-        required: false
-        default: ""
+      recipient:
+        description: "mailbox to inspect"
+        required: true
+        default: "cto@oxiumev.com"
+      sender:
+        description: "sender domain/substring to trace"
+        required: true
+        default: "interviewready"
 
 jobs:
   inspect:
     runs-on: [self-hosted, hostinger]
     timeout-minutes: 20
     steps:
-      - name: Esri delivery status
+      - name: Trace the sender for this recipient
         run: |
           set +e
           D=$(docker volume inspect email-platform_appdata --format '{{.Mountpoint}}')
-          DATA="$D" python3 <<'PY'
-          import json, os, re, collections
-          d = os.environ['DATA']
-          mb = os.path.join(d, 'mailboxes')
-          esri, newest = [], []
-          for n in sorted(os.listdir(mb)):
-              if not n.endswith('.json') or n.endswith('.bodies.json'): continue
-              try: doc = json.load(open(os.path.join(mb, n)))
-              except Exception: continue
-              for m in doc.get('messages', []):
-                  frm = (m.get('from') or '').lower()
-                  if 'esri.com' in frm:
-                      esri.append((m.get('receivedAt') or '', n[:-5], m.get('folder'), (m.get('subject') or '')[:54]))
-                  if (m.get('receivedAt') or '') >= '2026-08-25':
-                      newest.append((m.get('receivedAt') or '', n[:-5], (m.get('from') or '')[:36], (m.get('subject') or '')[:44]))
-          esri.sort(); newest.sort()
-          print('=== Esri messages across all mailboxes: %d ===' % len(esri))
-          for e in esri[-8:]:
-              print('  %s  %-24s %-8s %s' % (e[0][:19], e[1][:24], e[2], e[3]))
+          DATA="$D" RCPT='${{ inputs.recipient }}' SND='${{ inputs.sender }}' python3 <<'PY'
+          import json, os, re
+          d = os.environ['DATA']; rcpt = os.environ['RCPT'].lower(); snd = os.environ['SND'].lower()
+          def safe(e): return re.sub(r'[^a-z0-9._+\-]', '_', e.lower())
+
+          users = {u['email'].lower(): u for u in json.load(open(os.path.join(d, 'users.json')))}
+          u = users.get(rcpt)
+          print('=== recipient record ===')
+          print('  %s' % (u if u else 'NO USER RECORD — mail for this address is DROPPED'))
+          creds = {k.lower() for k in json.load(open(os.path.join(d, 'credentials.json')))}
+          print('  has credential: %s' % (rcpt in creds))
+
+          p = os.path.join(d, 'mailboxes', safe(rcpt) + '.json')
+          if not os.path.exists(p):
+              print('  MAILBOX FILE MISSING')
+          else:
+              doc = json.load(open(p))
+              msgs = sorted(doc['messages'], key=lambda m: m.get('receivedAt') or '')
+              print('  mailbox: %d message(s)' % len(msgs))
+              print('  newest 6:')
+              for m in msgs[-6:]:
+                  print('    %s  %-8s %-34s %s' % ((m.get('receivedAt') or '')[:19], m.get('folder'),
+                        (m.get('from') or '')[:34], (m.get('subject') or '')[:44]))
+              hits = [m for m in msgs if snd in (m.get('from') or '').lower()]
+              print('  messages from %r: %d' % (snd, len(hits)))
+              for m in hits[-5:]:
+                  print('    %s  %s' % ((m.get('receivedAt') or '')[:19], (m.get('subject') or '')[:50]))
+
           print()
-          print('=== everything received since 2026-08-25 (%d) ===' % len(newest))
-          for m in newest[-20:]:
-              print('  %s  %-24s %-36s %s' % (m[0][:19], m[1][:24], m[2], m[3]))
-          PY
-          echo
-          echo "=== quarantine ====="
-          DATA="$D" python3 <<'PY'
-          import json, os
-          d = os.environ['DATA']
+          print('=== quarantine: anything for this recipient or sender? ===')
           rows = json.load(open(os.path.join(d, 'quarantine', 'quarantine.json')))
-          print('  %d entr(ies)' % len(rows))
-          for e in rows[-5:]:
-              print('    %s from=%s state=%s reason=%r' % ((e.get('quarantinedAt') or '')[:19],
-                    e.get('from'), e.get('state'), (e.get('reason') or '')[:40]))
+          print('  %d entr(ies) total' % len(rows))
+          for e in rows:
+              tos = ' '.join(e.get('to') or []).lower()
+              if snd in (e.get('from') or '').lower() or rcpt in tos:
+                  print('    MATCH %s from=%s to=%s subj=%r state=%s reason=%r' % (
+                      (e.get('quarantinedAt') or '')[:19], e.get('from'), e.get('to'),
+                      (e.get('subject') or '')[:40], e.get('state'), (e.get('reason') or '')[:44]))
+          print('  (no MATCH lines = nothing quarantined for either)')
           PY
+
           echo
-          echo "=== inbound log (wiped on each deploy — recent traffic only) ====="
-          docker logs email-platform-inbound-1 2>&1 | grep -E "^\[inbound\] (connect|processed)" | tail -10
+          echo "=== inbound log: this recipient or sender ====="
+          docker logs email-platform-inbound-1 2>&1 | grep -iE "${{ inputs.sender }}|${{ inputs.recipient }}" | tail -20
+          echo "  (empty = no such traffic since the container last started)"
           echo
-          echo "=== allowlist still armed? ====="
-          docker exec email-platform-inbound-1 sh -c 'echo "INBOUND_DMARC_ALLOWLIST=[$INBOUND_DMARC_ALLOWLIST]"'
+          echo "=== inbound log: ALL recent traffic ====="
+          docker logs email-platform-inbound-1 2>&1 | grep -E "^\[inbound\] (connect|processed)" | tail -15
+          echo
+          echo "=== container start time (log only covers since this) ====="
+          docker inspect email-platform-inbound-1 --format '{{.State.StartedAt}}'
           exit 0
