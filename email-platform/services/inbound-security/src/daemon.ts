@@ -91,7 +91,9 @@ const server = createSmtpIngestServer(
     onProcessed: (r) =>
       console.log(
         `[inbound] processed disposition=${r.disposition} delivered=${r.delivered} ` +
-          `forwarded=${r.forwarded} msgid=${clean(r.messageId)} from=${clean(r.from)} ` +
+          `forwarded=${r.forwarded} spf=${r.auth.spf} dkim=${r.auth.dkim} dmarc=${r.auth.dmarc}` +
+          `${r.auth.dmarcDisposition ? ` policy=${r.auth.dmarcDisposition}` : ''} ` +
+          `msgid=${clean(r.messageId)} from=${clean(r.from)} ` +
           `to=${clean(r.recipients.join(','))}`,
       ),
   },

@@ -114,6 +114,13 @@ export interface IngestResult {
   /** Canonical (bracket-free) Message-ID — correlates log lines to a specific message. */
   messageId: string;
   quarantineId?: string;
+  /**
+   * The authentication verdicts the disposition was derived from. Without these, a withheld message
+   * says only "dmarc-fail" — which cannot distinguish a genuine spoof from a legitimate sender whose
+   * relay is merely unaligned, and leaves an operator no way to tell whether SPF, DKIM or alignment
+   * was at fault. That ambiguity is the whole reason such reports are hard to action.
+   */
+  auth: AuthResults;
 }
 
 function addresses(field: AddressObject | AddressObject[] | undefined): string[] {
@@ -245,6 +252,13 @@ export async function ingestRaw(
     const reasons = result.pipeline.stages
       .filter((s) => s.disposition !== 'deliver')
       .map((s) => `${s.stage}:${s.reason}`);
+    // Record the verdicts alongside the stage reason. `dmarc-fail` alone does not say WHICH check
+    // failed, and the retained envelope keeps no headers, so without this the cause of a hold is
+    // unrecoverable after the fact — the container log is wiped by every deploy.
+    reasons.push(
+      `auth:spf=${auth.spf},dkim=${auth.dkim},dmarc=${auth.dmarc}` +
+        (auth.dmarcDisposition ? `,policy=${auth.dmarcDisposition}` : ''),
+    );
     await deps.forwardQuarantined({ ...envelope, disposition: 'quarantine', reasons });
     forwarded = true;
   }
@@ -255,6 +269,7 @@ export async function ingestRaw(
     from: msg.from,
     recipients,
     messageId,
+    auth,
     ...(result.quarantineId ? { quarantineId: result.quarantineId } : {}),
   };
 }
