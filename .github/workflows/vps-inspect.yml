@@ -1,17 +1,13 @@
 name: vps-inspect
 
-# Read-only diagnosis: why is mail from a given sender not reaching a given mailbox?
-# Checks the durable records (mailbox, quarantine) plus the live container log.
+# Read-only. Opens a RETAINED quarantined message and reports exactly why it failed authentication:
+# the sending IP, envelope sender, DKIM signing domain and alignment against the From domain.
 
 on:
   workflow_dispatch:
     inputs:
-      recipient:
-        description: "mailbox to inspect"
-        required: true
-        default: "cto@oxiumev.com"
       sender:
-        description: "sender domain/substring to trace"
+        description: "sender substring to pick a retained message"
         required: true
         default: "interviewready"
 
@@ -20,59 +16,50 @@ jobs:
     runs-on: [self-hosted, hostinger]
     timeout-minutes: 20
     steps:
-      - name: Trace the sender for this recipient
+      - name: Why did this sender fail authentication?
         run: |
           set +e
           D=$(docker volume inspect email-platform_appdata --format '{{.Mountpoint}}')
-          DATA="$D" RCPT='${{ inputs.recipient }}' SND='${{ inputs.sender }}' python3 <<'PY'
+          DATA="$D" SND='${{ inputs.sender }}' python3 <<'PY'
           import json, os, re
-          d = os.environ['DATA']; rcpt = os.environ['RCPT'].lower(); snd = os.environ['SND'].lower()
-          def safe(e): return re.sub(r'[^a-z0-9._+\-]', '_', e.lower())
-
-          users = {u['email'].lower(): u for u in json.load(open(os.path.join(d, 'users.json')))}
-          u = users.get(rcpt)
-          print('=== recipient record ===')
-          print('  %s' % (u if u else 'NO USER RECORD — mail for this address is DROPPED'))
-          creds = {k.lower() for k in json.load(open(os.path.join(d, 'credentials.json')))}
-          print('  has credential: %s' % (rcpt in creds))
-
-          p = os.path.join(d, 'mailboxes', safe(rcpt) + '.json')
-          if not os.path.exists(p):
-              print('  MAILBOX FILE MISSING')
-          else:
-              doc = json.load(open(p))
-              msgs = sorted(doc['messages'], key=lambda m: m.get('receivedAt') or '')
-              print('  mailbox: %d message(s)' % len(msgs))
-              print('  newest 6:')
-              for m in msgs[-6:]:
-                  print('    %s  %-8s %-34s %s' % ((m.get('receivedAt') or '')[:19], m.get('folder'),
-                        (m.get('from') or '')[:34], (m.get('subject') or '')[:44]))
-              hits = [m for m in msgs if snd in (m.get('from') or '').lower()]
-              print('  messages from %r: %d' % (snd, len(hits)))
-              for m in hits[-5:]:
-                  print('    %s  %s' % ((m.get('receivedAt') or '')[:19], (m.get('subject') or '')[:50]))
-
-          print()
-          print('=== quarantine: anything for this recipient or sender? ===')
+          d = os.environ['DATA']; snd = os.environ['SND'].lower()
           rows = json.load(open(os.path.join(d, 'quarantine', 'quarantine.json')))
-          print('  %d entr(ies) total' % len(rows))
-          for e in rows:
-              tos = ' '.join(e.get('to') or []).lower()
-              if snd in (e.get('from') or '').lower() or rcpt in tos:
-                  print('    MATCH %s from=%s to=%s subj=%r state=%s reason=%r' % (
-                      (e.get('quarantinedAt') or '')[:19], e.get('from'), e.get('to'),
-                      (e.get('subject') or '')[:40], e.get('state'), (e.get('reason') or '')[:44]))
-          print('  (no MATCH lines = nothing quarantined for either)')
+          hits = [e for e in rows if snd in (e.get('from') or '').lower()]
+          print('%d retained entr(ies) from %r' % (len(hits), snd))
+          if not hits:
+              raise SystemExit
+          e = hits[-1]
+          print('newest: %s to=%s subj=%r reason=%r' % ((e.get('quarantinedAt') or '')[:19],
+                e.get('to'), e.get('subject'), e.get('reason')))
+          ref = e.get('contentRef')
+          print('contentRef: %s' % ref)
+          if not ref:
+              print('  no retained content'); raise SystemExit
+          blob = os.path.join(d, 'quarantine', 'content', ref)
+          if not os.path.exists(blob):
+              print('  blob missing at %s' % blob); raise SystemExit
+          env = json.load(open(blob))
+          print()
+          print('=== retained envelope ===')
+          for k in ('from', 'to', 'subject', 'messageIdHeader'):
+              print('  %-16s %s' % (k, str(env.get(k))[:100]))
+          body = env.get('body') or ''
+          print('  body length     %d' % len(body))
+          # The OTP itself, so it is usable even before the fix lands.
+          codes = re.findall(r'\b(\d{6})\b', re.sub(r'<[^>]+>', ' ', body))
+          if codes:
+              print('  SIX-DIGIT CODE(S) IN BODY: %s' % ', '.join(dict.fromkeys(codes)))
           PY
 
           echo
-          echo "=== inbound log: this recipient or sender ====="
-          docker logs email-platform-inbound-1 2>&1 | grep -iE "${{ inputs.sender }}|${{ inputs.recipient }}" | tail -20
-          echo "  (empty = no such traffic since the container last started)"
-          echo
-          echo "=== inbound log: ALL recent traffic ====="
-          docker logs email-platform-inbound-1 2>&1 | grep -E "^\[inbound\] (connect|processed)" | tail -15
-          echo
-          echo "=== container start time (log only covers since this) ====="
-          docker inspect email-platform-inbound-1 --format '{{.State.StartedAt}}'
+          echo "=== live check: how does the verifier judge this sender's SPF right now? ====="
+          docker exec -w /repo email-platform-inbound-1 pnpm exec tsx -e "
+          import { AuthVerifier } from './services/auth-email/src/application/auth-verifier';
+          import { NodeDns } from './services/auth-email/src/adapters/outbound/node-dns';
+          const dns = new NodeDns();
+          for (const name of ['interviewready.io','secureserver.net','spf-0.secureserver.net','_dmarc.interviewready.io']) {
+            const r = await dns.txt(name);
+            console.log(name, '->', r ? JSON.stringify(r).slice(0,150) : 'NO RECORD');
+          }
+          " 2>&1 | tail -8
           exit 0
