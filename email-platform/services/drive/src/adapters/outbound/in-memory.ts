@@ -1,10 +1,12 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { DriveNode } from '../../domain/node';
+import type { ShareLink } from '../../domain/share';
 import type {
   Clock,
   DiskMonitor,
   DriveBlobStore,
   DriveRepo,
+  DriveShareStore,
   IdGenerator,
   OrgDirectory,
   OrgSummary,
@@ -81,6 +83,26 @@ export class InMemoryQuotaOverrideStore implements QuotaOverrideStore {
   async set(orgId: string, quotaBytes: number | null): Promise<void> {
     if (quotaBytes === null) this.overrides.delete(orgId);
     else this.overrides.set(orgId, quotaBytes);
+  }
+}
+
+export class InMemoryDriveShareStore implements DriveShareStore {
+  private links = new Map<string, ShareLink>();
+  async save(link: ShareLink): Promise<void> {
+    this.links.set(link.id, link);
+  }
+  async get(id: string): Promise<ShareLink | null> {
+    return this.links.get(id) ?? null;
+  }
+  async findByToken(token: string): Promise<ShareLink | null> {
+    return [...this.links.values()].find((l) => l.token === token) ?? null;
+  }
+  async listByOwner(ownerEmail: string): Promise<ShareLink[]> {
+    const lower = ownerEmail.toLowerCase();
+    return [...this.links.values()].filter((l) => l.ownerEmail === lower);
+  }
+  async delete(id: string): Promise<void> {
+    this.links.delete(id);
   }
 }
 

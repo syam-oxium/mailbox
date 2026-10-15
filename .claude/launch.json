@@ -4,7 +4,11 @@
     {
       "name": "webmail",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--dir", "email-platform/apps/webmail", "dev"],
+      "runtimeArgs": [
+        "--dir",
+        "email-platform/apps/webmail",
+        "dev"
+      ],
       "port": 3000
     },
     {
@@ -131,7 +135,11 @@
     {
       "name": "admin",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--dir", "email-platform/apps/admin-console", "dev"],
+      "runtimeArgs": [
+        "--dir",
+        "email-platform/apps/admin-console",
+        "dev"
+      ],
       "port": 3001
     },
     {
@@ -323,6 +331,31 @@
         "3060"
       ],
       "port": 3060
+    },
+    {
+      "name": "webmail-drive-share",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "SEED_DEMO_DATA=true",
+        "NEXT_DIST_DIR=.next-driveshare",
+        "GOOGLE_MAIL_CLIENT_SECRET=fake-secret",
+        "GOOGLE_MAIL_CLIENT_ID=fake-client-id.apps.googleusercontent.com",
+        "IDENTITY_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox--claude-worktrees-sentry-integration-stability-59ea28/64352d38-b253-4c63-8019-b6c56f78b1d5/scratchpad/preview-appdata",
+        "MAILBOX_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox--claude-worktrees-sentry-integration-stability-59ea28/64352d38-b253-4c63-8019-b6c56f78b1d5/scratchpad/preview-appdata/mailboxes",
+        "DOMAIN_STORE_PATH=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox--claude-worktrees-sentry-integration-stability-59ea28/64352d38-b253-4c63-8019-b6c56f78b1d5/scratchpad/preview-appdata/domains.json",
+        "ATTACHMENT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox--claude-worktrees-sentry-integration-stability-59ea28/64352d38-b253-4c63-8019-b6c56f78b1d5/scratchpad/preview-appdata/attachments",
+        "CHAT_STORE_DIR=/private/tmp/claude-501/-Users-syamraju-Projects-Mailbox--claude-worktrees-sentry-integration-stability-59ea28/64352d38-b253-4c63-8019-b6c56f78b1d5/scratchpad/preview-appdata/chat",
+        "CHAT_ATTACHMENT_TOKEN_SECRET=devpreviewsecret0123456789abcdef",
+        "pnpm",
+        "--dir",
+        "email-platform/apps/webmail",
+        "exec",
+        "next",
+        "dev",
+        "-p",
+        "3070"
+      ],
+      "port": 3070
     }
   ]
 }

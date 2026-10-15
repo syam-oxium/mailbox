@@ -36,6 +36,7 @@ import {
   DriveService,
   FileDriveBlobStore,
   FileDriveRepo,
+  FileDriveShareStore,
   FileQuotaOverrideStore,
   StatfsDiskMonitor,
   type OrgDirectory as DriveOrgDirectory,
@@ -128,6 +129,7 @@ function build(): Platform {
           repo: new FileDriveRepo(driveStoreDir),
           blobs: new FileDriveBlobStore(`${driveStoreDir}/blobs`),
           overrides: new FileQuotaOverrideStore(driveStoreDir),
+          shares: new FileDriveShareStore(driveStoreDir),
           disk: new StatfsDiskMonitor(driveStoreDir),
         }
       : {}),

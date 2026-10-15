@@ -1,5 +1,6 @@
 export * from './domain/node';
 export * from './domain/quota';
+export * from './domain/share';
 export {
   DriveService,
   type Breadcrumb,
@@ -11,42 +12,63 @@ export {
   type OrgStorageRow,
   type StorageOverview,
 } from './application/drive-service';
+export {
+  DriveShareService,
+  type DriveShareDeps,
+  type ShareAuth,
+  type SharedEntry,
+  type SharedView,
+  type ShareLinkOptions,
+  type ShareLinkPatch,
+  type ShareLinkSummary,
+} from './application/share-service';
 export type {
   Clock,
   DiskMonitor,
   DriveBlobStore,
   DriveRepo,
+  DriveShareStore,
   IdGenerator,
   OrgDirectory,
   OrgSummary,
   QuotaOverrideStore,
+  ShareSecrets,
   StoredDriveBlob,
 } from './ports/outbound/ports';
 export {
   FixedDiskMonitor,
   InMemoryDriveBlobStore,
   InMemoryDriveRepo,
+  InMemoryDriveShareStore,
   InMemoryQuotaOverrideStore,
   RandomIds,
   SequentialIds,
   SingleOrgDirectory,
   SystemClock,
 } from './adapters/outbound/in-memory';
-export { FileDriveRepo, FileQuotaOverrideStore } from './adapters/outbound/file-store';
+export {
+  FileDriveRepo,
+  FileDriveShareStore,
+  FileQuotaOverrideStore,
+} from './adapters/outbound/file-store';
+export { NodeShareSecrets } from './adapters/outbound/share-secrets';
 export { FileDriveBlobStore } from './adapters/outbound/file-blob-store';
 export { StatfsDiskMonitor } from './adapters/outbound/statfs-disk';
 
 import { DriveService, type DriveDeps } from './application/drive-service';
+import { DriveShareService } from './application/share-service';
 import { DEFAULT_DISK_RESERVE_BYTES, DEFAULT_POOL_BYTES, type QuotaPolicy } from './domain/quota';
 import {
   FixedDiskMonitor,
   InMemoryDriveBlobStore,
   InMemoryDriveRepo,
+  InMemoryDriveShareStore,
   InMemoryQuotaOverrideStore,
   RandomIds,
   SingleOrgDirectory,
   SystemClock,
 } from './adapters/outbound/in-memory';
+import { NodeShareSecrets } from './adapters/outbound/share-secrets';
 
 /**
  * The quota policy from env: `STORAGE_POOL_BYTES` (default 50 GB — the pool dedicated to Drive and
@@ -64,9 +86,14 @@ export function quotaPolicyFromEnv(env: Record<string, string | undefined>): Quo
   };
 }
 
-/** In-memory defaults for tests/demo; production overrides repo, blobs, overrides, disk, orgs. */
+/**
+ * In-memory defaults for tests/demo; production overrides repo, blobs, overrides, shares, disk,
+ * orgs. Both services are built over ONE set of deps: `service` answers the signed-in owner,
+ * `shares` answers the holders of public links.
+ */
 export function createDrive(overrides: Partial<DriveDeps> = {}): {
   service: DriveService;
+  shares: DriveShareService;
   deps: DriveDeps;
 } {
   const deps: DriveDeps = {
@@ -75,9 +102,11 @@ export function createDrive(overrides: Partial<DriveDeps> = {}): {
     overrides: overrides.overrides ?? new InMemoryQuotaOverrideStore(),
     disk: overrides.disk ?? new FixedDiskMonitor(null),
     orgs: overrides.orgs ?? new SingleOrgDirectory(),
+    shares: overrides.shares ?? new InMemoryDriveShareStore(),
+    secrets: overrides.secrets ?? new NodeShareSecrets(),
     clock: overrides.clock ?? new SystemClock(),
     ids: overrides.ids ?? new RandomIds(),
     policy: overrides.policy ?? quotaPolicyFromEnv(process.env),
   };
-  return { service: new DriveService(deps), deps };
+  return { service: new DriveService(deps), shares: new DriveShareService(deps), deps };
 }

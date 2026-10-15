@@ -669,6 +669,9 @@ importers:
 
   services/drive:
     dependencies:
+      '@email-platform/crypto':
+        specifier: workspace:*
+        version: link:../../packages/crypto
       '@email-platform/domain-core':
         specifier: workspace:*
         version: link:../../packages/domain-core

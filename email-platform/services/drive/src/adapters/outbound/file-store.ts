@@ -1,7 +1,8 @@
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { DriveNode } from '../../domain/node';
-import type { DriveRepo, QuotaOverrideStore } from '../../ports/outbound/ports';
+import type { ShareLink } from '../../domain/share';
+import type { DriveRepo, DriveShareStore, QuotaOverrideStore } from '../../ports/outbound/ports';
 
 /**
  * Durable, mtime-aware keyed JSON store: an in-memory Map hydrated from a file, written through
@@ -111,5 +112,32 @@ export class FileQuotaOverrideStore implements QuotaOverrideStore {
   async set(orgId: string, quotaBytes: number | null): Promise<void> {
     if (quotaBytes === null) await this.store.remove(orgId);
     else await this.store.put({ orgId, quotaBytes });
+  }
+}
+
+/**
+ * Durable share links: <dir>/drive-shares.json keyed by link id. Token lookup scans the values —
+ * one link per share is a handful of rows, and the map is already in memory.
+ */
+export class FileDriveShareStore implements DriveShareStore {
+  private readonly store: JsonKeyedStore<ShareLink>;
+  constructor(dir: string) {
+    this.store = new JsonKeyedStore(join(dir, 'drive-shares.json'), (l) => l.id);
+  }
+  save(link: ShareLink): Promise<void> {
+    return this.store.put(link);
+  }
+  get(id: string): Promise<ShareLink | null> {
+    return this.store.byKey(id);
+  }
+  async findByToken(token: string): Promise<ShareLink | null> {
+    return (await this.store.values()).find((l) => l.token === token) ?? null;
+  }
+  async listByOwner(ownerEmail: string): Promise<ShareLink[]> {
+    const lower = ownerEmail.toLowerCase();
+    return (await this.store.values()).filter((l) => l.ownerEmail === lower);
+  }
+  delete(id: string): Promise<void> {
+    return this.store.remove(id);
   }
 }

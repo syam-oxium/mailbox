@@ -122,8 +122,10 @@ import {
 import {
   createDrive,
   DriveService,
+  DriveShareService,
   FileDriveBlobStore,
   FileDriveRepo,
+  FileDriveShareStore,
   FileQuotaOverrideStore,
   StatfsDiskMonitor,
   type OrgDirectory as DriveOrgDirectory,
@@ -181,6 +183,8 @@ interface Shared {
   library: LibraryService;
   estamping: EStampingService;
   drive: DriveService;
+  /** Public Drive share links (SYS-DRV-002) — the no-account surface at /s/<token>. */
+  driveShares: DriveShareService;
   quarantine: QuarantineOwnership;
   notifications: NotificationsService;
   crm: CrmService;
@@ -637,6 +641,7 @@ function buildShared(): Shared {
           repo: new FileDriveRepo(driveStoreDir),
           blobs: new FileDriveBlobStore(`${driveStoreDir}/blobs`),
           overrides: new FileQuotaOverrideStore(driveStoreDir),
+          shares: new FileDriveShareStore(driveStoreDir),
           disk: new StatfsDiskMonitor(driveStoreDir),
         }
       : {}),
@@ -686,6 +691,7 @@ function buildShared(): Shared {
     library: library.service,
     estamping: est.service,
     drive: drv.service,
+    driveShares: drv.shares,
     quarantine,
     // The SAME map the background pump iterates — a fresh Map here would silently disconnect the
     // outbox pump from every mailbox mailboxFor() registers.
@@ -762,6 +768,8 @@ interface Platform {
   library: LibraryService;
   estamping: EStampingService;
   drive: DriveService;
+  /** Public Drive share links (SYS-DRV-002) — the no-account surface at /s/<token>. */
+  driveShares: DriveShareService;
   quarantine: QuarantineOwnership;
   notifications: NotificationsService;
   crm: CrmService;
@@ -796,6 +804,7 @@ export const platform: Platform = {
   library: shared.library,
   estamping: shared.estamping,
   drive: shared.drive,
+  driveShares: shared.driveShares,
   quarantine: shared.quarantine,
   notifications: shared.notifications,
   crm: shared.crm,
