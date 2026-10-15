@@ -69,6 +69,7 @@ co-locate under `<IDENTITY_STORE_DIR>/<name>` → in-memory fallback*):
 └── drive/                            # ✅ NEW: Drive files + org storage quotas (§2.15)
     ├── drive-nodes.json              # every Drive folder/file node, live + trashed (webmail writes)
     ├── quota-overrides.json          # admin-pinned per-org storage quotas     (ADMIN writes)
+    ├── drive-shares.json           ⚠ # public share links: tokens + password hashes (webmail writes)
     └── blobs/<driveblob_...>         # Drive file bytes + .json contentType/filename sidecars
 ```
 
@@ -392,10 +393,12 @@ sets neither, so prod runs the defaults. Full service doc: [drive.md](drive.md).
 | --- | --- | --- | --- |
 | `drive-nodes.json` | `FileDriveRepo` (`services/drive/src/adapters/outbound/file-store.ts:76`) | `DriveNode` — `{ id, orgId, ownerEmail, parentId, kind: 'folder'\|'file', name, contentType?, sizeBytes, blobId?, createdAt, updatedAt, trashedAt }`; live **and** trashed (only trash ROOTS carry `trashedAt`; trashed bytes keep counting against the org quota) | `node.id` (`drv-<uuid>`) |
 | `quota-overrides.json` | `FileQuotaOverrideStore` (`file-store.ts:105`) | `{ orgId, quotaBytes }` rows — admin-pinned per-org shares of the pool; orgs without a row take the equal split | `orgId` |
+| `drive-shares.json` ⚠ | `FileDriveShareStore` (`file-store.ts:122`) | `ShareLink` — `{ id, nodeId, ownerEmail, token, access: 'view'\|'download', passwordHash, unlockSecret, expiresAt, createdAt, updatedAt, revokedAt, accessCount, lastAccessedAt }`. **The `token` is a bearer credential stored in the clear** (it must be re-displayable in the Share dialog, as with documents' signer tokens); link passwords are scrypt-hashed, and `unlockSecret` is the cookie grant handed to a visitor who passes the password check | `link.id` (`shr-<uuid>`); looked up by `token` on every public request |
 | `blobs/<driveblob_…>.bin` + `.json` | `FileDriveBlobStore` (`file-blob-store.ts`) | file bytes + `{contentType, filename}` sidecar; strict `driveblob_` id gate before any filesystem access | blob id |
 
-**Unlike every other subtree, the writers split by file**: webmail writes `drive-nodes.json` +
-`blobs/` (uploads, renames, trash — `/mail/drive`), the **admin console writes only
+**Unlike every other subtree, the writers split by file**: webmail writes `drive-nodes.json`,
+`drive-shares.json` + `blobs/` (uploads, renames, trash, share links — `/mail/drive` and the
+public `/s/<token>`), the **admin console writes only
 `quota-overrides.json`** (`/storage` quota pins); each reads the other's file via the §3
 mtime reload (that's how a pin changes a user's webmail meter with no restart). Uploads pass
 three admission gates — real statfs free space above the reserve, the 50 GB pool, the org's
@@ -458,7 +461,7 @@ lock server.
 | `attachments/` | webmail (mail/chat uploads, inbound) + admin (org signature images) | webmail serves; admin `api/images` serves | content-addressable blobs are write-once — no update races |
 | `calendar/`, `external-mail/`, `tasks/`, `chat/`, `documents/`, `doc-authoring/`, `e-stamping/` | **webmail only** | webmail | single process, single writer |
 | `quarantine/` (✅ 2026-08-04) | **webmail only** — the MX daemon submits held mail via `POST /api/inbound` (`disposition:'quarantine'`), the admin console reviews via `POST /api/quarantine`; neither touches the files | webmail | sole-writer by design; cross-process access is HTTP, not the volume (§2.14) |
-| `drive/` (✅ NEW) | **split by file**: webmail writes `drive-nodes.json` + `blobs/` (uploads/trash), **admin** writes `quota-overrides.json` (quota pins) | both — admin's `/storage` reads the nodes ledger for per-org usage; webmail's quota gates and meter read the admin's pins | per-file single writer + mtime reload (§2.15); a pin changes a user's webmail meter with no restart |
+| `drive/` (✅ NEW) | **split by file**: webmail writes `drive-nodes.json`, `drive-shares.json` + `blobs/` (uploads/trash/share links), **admin** writes `quota-overrides.json` (quota pins) | both — admin's `/storage` reads the nodes ledger for per-org usage; webmail's quota gates and meter read the admin's pins | per-file single writer + mtime reload (§2.15); a pin changes a user's webmail meter with no restart |
 | `huddle/huddles.json` | **huddle-sfu gateway** — the sole writer (`services/huddle-sfu/src/gateway.ts:691-694`, `HUDDLE_STORE_DIR=/data/huddle`, compose `:226`) | webmail (same dir via `resolveHuddleStoreDir` + compose `:115`; mtime reload) | alignment landed in-tree; finalization in progress (§6) |
 
 The `admin → webmail` direction is the load-bearing one: *provision a user in the admin console,

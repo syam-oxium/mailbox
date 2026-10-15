@@ -5,9 +5,12 @@ import { describe, expect, it } from 'vitest';
 import {
   FileDriveBlobStore,
   FileDriveRepo,
+  FileDriveShareStore,
   FileQuotaOverrideStore,
+  NodeShareSecrets,
   StatfsDiskMonitor,
   type DriveNode,
+  type ShareLink,
 } from '../../src/index';
 
 function tmp(): string {
@@ -50,6 +53,57 @@ describe('FileQuotaOverrideStore', () => {
     expect(await new FileQuotaOverrideStore(dir).all()).toEqual({ 'org-a': 123 });
     await store.set('org-a', null);
     expect(await new FileQuotaOverrideStore(dir).all()).toEqual({});
+  });
+});
+
+const LINK: ShareLink = {
+  id: 'shr-1',
+  nodeId: 'drv-1',
+  ownerEmail: 'alice@acme.com',
+  token: 'shr_token-value',
+  access: 'download',
+  passwordHash: null,
+  unlockSecret: null,
+  expiresAt: null,
+  createdAt: '2026-08-17T10:00:00.000Z',
+  updatedAt: '2026-08-17T10:00:00.000Z',
+  revokedAt: null,
+  accessCount: 0,
+  lastAccessedAt: null,
+};
+
+describe('FileDriveShareStore', () => {
+  it('persists links across instances, finds them by token, and deletes them', async () => {
+    const dir = tmp();
+    await new FileDriveShareStore(dir).save(LINK);
+
+    const reopened = new FileDriveShareStore(dir);
+    expect(await reopened.get('shr-1')).toMatchObject({ token: 'shr_token-value' });
+    expect(await reopened.findByToken('shr_token-value')).toMatchObject({ id: 'shr-1' });
+    expect(await reopened.findByToken('shr_wrong')).toBeNull();
+    expect(await reopened.listByOwner('ALICE@acme.com')).toHaveLength(1);
+    expect(await reopened.listByOwner('bob@acme.com')).toEqual([]);
+
+    await reopened.delete('shr-1');
+    expect(await new FileDriveShareStore(dir).get('shr-1')).toBeNull();
+  });
+});
+
+describe('NodeShareSecrets', () => {
+  it('mints distinct high-entropy tokens and compares grants in constant time', async () => {
+    const secrets = new NodeShareSecrets();
+    const a = secrets.mintToken();
+    const b = secrets.mintToken();
+    expect(a).not.toBe(b);
+    expect(a.length).toBeGreaterThanOrEqual(36);
+    expect(secrets.secretsMatch('abc', 'abc')).toBe(true);
+    expect(secrets.secretsMatch('abc', 'abd')).toBe(false);
+    expect(secrets.secretsMatch('abc', 'abcd')).toBe(false);
+
+    const hash = await secrets.hashPassword('link password');
+    expect(hash).not.toContain('link password');
+    expect(await secrets.verifyPassword('link password', hash)).toBe(true);
+    expect(await secrets.verifyPassword('wrong', hash)).toBe(false);
   });
 });
 

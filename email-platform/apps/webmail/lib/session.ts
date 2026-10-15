@@ -37,9 +37,10 @@ export function currentOwner(): string | null {
  * `SESSION_COOKIE_SECURE=true|false`. This override exists because a `Secure` cookie is silently
  * dropped by browsers over plain HTTP — so a production deployment that is (temporarily) served over
  * HTTP must set `SESSION_COOKIE_SECURE=false` or logins won't persist. Flip it back to `true` (or
- * remove it) once the site is reachable over HTTPS.
+ * remove it) once the site is reachable over HTTPS. Exported so every cookie this app sets —
+ * the session, and the Drive share-link unlock grants — follows one rule.
  */
-function useSecureCookie(): boolean {
+export function useSecureCookie(): boolean {
   const override = process.env.SESSION_COOKIE_SECURE;
   if (override === 'true') return true;
   if (override === 'false') return false;

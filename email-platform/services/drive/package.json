@@ -15,6 +15,7 @@
     "build": "node -e \"\""
   },
   "dependencies": {
+    "@email-platform/crypto": "workspace:*",
     "@email-platform/domain-core": "workspace:*"
   }
 }

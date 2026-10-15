@@ -37,11 +37,13 @@ import {
   MoreVertical,
   Pencil,
   RotateCcw,
+  Share2,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import type { DriveCrumbVM, DriveEntryVM, DriveUsageVM, FolderOptionVM } from './drive-vm';
+import { ShareDialog } from './share-dialog';
 import {
   createDriveFolder,
   deleteDriveNodeForever,
@@ -85,7 +87,8 @@ type DialogState =
   | { kind: 'none' }
   | { kind: 'new-folder' }
   | { kind: 'rename'; entry: DriveEntryVM }
-  | { kind: 'move'; entry: DriveEntryVM };
+  | { kind: 'move'; entry: DriveEntryVM }
+  | { kind: 'share'; entry: DriveEntryVM };
 
 /**
  * Google Drive-style listing: toolbar (upload / new folder), the org storage meter, breadcrumbs
@@ -361,6 +364,12 @@ export function DriveView({
                                 <FolderInput className="mr-2 size-4" aria-hidden="true" />
                                 Move to…
                               </DropdownMenuItem>
+                              <DropdownMenuItem
+                                onSelect={() => setDialog({ kind: 'share', entry })}
+                              >
+                                <Share2 className="mr-2 size-4" aria-hidden="true" />
+                                Share link…
+                              </DropdownMenuItem>
                               <DropdownMenuSeparator />
                               <DropdownMenuItem
                                 className="text-destructive focus:text-destructive"
@@ -477,6 +486,12 @@ export function DriveView({
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* Link sharing */}
+      <ShareDialog
+        entry={dialog.kind === 'share' ? dialog.entry : null}
+        onClose={() => setDialog({ kind: 'none' })}
+      />
     </div>
   );
 }

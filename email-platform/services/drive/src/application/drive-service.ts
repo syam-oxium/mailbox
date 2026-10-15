@@ -13,9 +13,11 @@ import type {
   DiskMonitor,
   DriveBlobStore,
   DriveRepo,
+  DriveShareStore,
   IdGenerator,
   OrgDirectory,
   QuotaOverrideStore,
+  ShareSecrets,
   StoredDriveBlob,
 } from '../ports/outbound/ports';
 
@@ -29,6 +31,8 @@ export interface DriveDeps {
   overrides: QuotaOverrideStore;
   disk: DiskMonitor;
   orgs: OrgDirectory;
+  shares: DriveShareStore;
+  secrets: ShareSecrets;
   clock: Clock;
   ids: IdGenerator;
   policy: QuotaPolicy;
@@ -90,6 +94,10 @@ interface OrgUsage {
  * volume's free space (the server must never fill), the pool total, and the org's share. Trashed
  * items keep counting until deleted forever (their bytes are still on disk). Cross-owner access
  * always reads as "not found" so ids never leak existence.
+ *
+ * This class answers the signed-in owner. Public capability links live in DriveShareService
+ * (`share-service.ts`), which shares these deps — including the share store this class prunes
+ * when a subtree is deleted forever.
  */
 export class DriveService {
   /**
@@ -434,10 +442,18 @@ export class DriveService {
       if (node.kind === 'file' && node.blobId) await this.deps.blobs.delete(node.blobId);
       await this.deps.repo.delete(node.id);
     }
+    // Links into the deleted subtree would otherwise outlive their nodes: dead rows the owner
+    // still sees, and tokens that would come back to life if an id were ever reused.
+    const gone = new Set(doomed.map((n) => n.id));
+    const links = await this.deps.shares.listByOwner(owner);
+    for (const link of links) {
+      if (gone.has(link.nodeId)) await this.deps.shares.delete(link.id);
+    }
   }
 }
 
-function ownerOf(actor: DriveActor): string {
+/** Shared with DriveShareService: one definition of "which account is this". */
+export function ownerOf(actor: DriveActor): string {
   return actor.email.trim().toLowerCase();
 }
 

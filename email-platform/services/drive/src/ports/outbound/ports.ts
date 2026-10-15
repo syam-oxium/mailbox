@@ -1,4 +1,5 @@
 import type { DriveNode } from '../../domain/node';
+import type { ShareLink } from '../../domain/share';
 
 export interface Clock {
   now(): Date;
@@ -39,6 +40,32 @@ export interface QuotaOverrideStore {
   all(): Promise<Record<string, number>>;
   /** `null` clears the override (back to the equal split). */
   set(orgId: string, quotaBytes: number | null): Promise<void>;
+}
+
+/** Share links, keyed by id; `findByToken` is the public lookup every visitor request makes. */
+export interface DriveShareStore {
+  save(link: ShareLink): Promise<void>;
+  get(id: string): Promise<ShareLink | null>;
+  findByToken(token: string): Promise<ShareLink | null>;
+  /** Every link the owner has minted, across all of their nodes (live, revoked and expired). */
+  listByOwner(ownerEmail: string): Promise<ShareLink[]>;
+  delete(id: string): Promise<void>;
+}
+
+/**
+ * The secrets behind a share link: its URL token, the unlock grant handed to a visitor who passes
+ * the password check, and password hashing/verification. A port because minting and hashing are
+ * node:crypto work — the application layer stays free of builtins, and tests stay deterministic.
+ */
+export interface ShareSecrets {
+  /** A fresh, unguessable URL token. */
+  mintToken(): string;
+  /** A fresh unlock grant (the cookie value for a password-protected link). */
+  mintGrant(): string;
+  hashPassword(password: string): Promise<string>;
+  verifyPassword(password: string, stored: string): Promise<boolean>;
+  /** Constant-time comparison for replayed grants. */
+  secretsMatch(a: string, b: string): boolean;
 }
 
 /** Free space on the volume backing the drive store; `null` when it cannot be determined. */

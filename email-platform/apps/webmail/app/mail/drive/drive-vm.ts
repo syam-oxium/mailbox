@@ -1,5 +1,11 @@
 import { platform } from '@app/lib/platform';
-import type { DriveNode, FolderListing } from '@email-platform/drive';
+import type {
+  DriveNode,
+  FolderListing,
+  ShareAccess,
+  ShareLinkSummary,
+  ShareStatus,
+} from '@email-platform/drive';
 
 /** Client-safe view of one Drive entry (no owner/org/blob internals cross to the browser). */
 export interface DriveEntryVM {
@@ -21,6 +27,41 @@ export interface DriveCrumbVM {
 export interface FolderOptionVM {
   id: string;
   label: string;
+}
+
+/**
+ * Client-safe view of one share link. The token travels as a ready-made PATH (`/s/<token>`), not
+ * a full URL: the browser prefixes its own origin, so no app ever has to be told its public
+ * hostname. The password itself, its hash and the unlock grant never leave the server.
+ */
+export interface ShareLinkVM {
+  id: string;
+  nodeId: string;
+  nodeName: string;
+  path: string;
+  access: ShareAccess;
+  hasPassword: boolean;
+  expiresAt: string | null;
+  createdAt: string;
+  status: ShareStatus;
+  accessCount: number;
+  lastAccessedAt: string | null;
+}
+
+export function toShareLinkVM(link: ShareLinkSummary): ShareLinkVM {
+  return {
+    id: link.id,
+    nodeId: link.nodeId,
+    nodeName: link.nodeName,
+    path: `/s/${link.token}`,
+    access: link.access,
+    hasPassword: link.hasPassword,
+    expiresAt: link.expiresAt,
+    createdAt: link.createdAt,
+    status: link.status,
+    accessCount: link.accessCount,
+    lastAccessedAt: link.lastAccessedAt,
+  };
 }
 
 export interface DriveUsageVM {
