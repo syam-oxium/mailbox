@@ -27,3 +27,8 @@
 {$MAIL_CERT_DOMAIN:mail.localhost} {
 	redir https://{$WEBMAIL_DOMAIN}{uri}
 }
+
+# Optional box-local sites kept in the caddy_data volume, which no deploy touches (the deploy rsync
+# --delete would remove anything placed in this tree). An empty or missing directory imports nothing,
+# so local `docker compose up` is unaffected. On the Hostinger box: the Homyq co-tenant IP certificate.
+import /data/local.d/*.caddy
