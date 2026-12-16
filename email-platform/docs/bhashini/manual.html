@@ -1,0 +1,2609 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Threadmail — User Manual &amp; Bhashini API Integration</title>
+    <style>
+      @page {
+        size: A4;
+        margin: 19mm 17mm 20mm 17mm;
+      }
+
+      :root {
+        --ink: #1a1715;
+        --ink-soft: #4a4440;
+        --ink-mute: #7a736d;
+        --rule: #ddd6cd;
+        --rule-soft: #ebe5dc;
+        --wash: #f7f4ee;
+        --accent: #8a5a2b;
+        --teal: #1f5f5b;
+        --teal-wash: #eef5f4;
+        --amber-wash: #fdf6e7;
+        --amber-rule: #e3c98e;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+
+      body {
+        margin: 0;
+        font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+        font-size: 9.7pt;
+        line-height: 1.52;
+        color: var(--ink);
+      }
+
+      h1,
+      h2,
+      h3,
+      h4,
+      .serif {
+        font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+        font-weight: 600;
+        color: var(--ink);
+      }
+
+      /* ---------- cover ---------- */
+      .cover {
+        height: 247mm;
+        display: flex;
+        flex-direction: column;
+      }
+      .cover-rule {
+        height: 4pt;
+        background: var(--ink);
+        margin-bottom: 14mm;
+      }
+      .cover .eyebrow {
+        font-size: 8pt;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: var(--ink-mute);
+        margin-bottom: 8mm;
+      }
+      .cover h1 {
+        font-size: 34pt;
+        line-height: 1.1;
+        margin: 0 0 6mm;
+        letter-spacing: -0.01em;
+      }
+      .cover h1 .sub {
+        display: block;
+        font-size: 19pt;
+        color: var(--accent);
+        margin-top: 4mm;
+        font-weight: 600;
+      }
+      .cover .blurb {
+        font-size: 11pt;
+        line-height: 1.6;
+        color: var(--ink-soft);
+        max-width: 118mm;
+        border-left: 2pt solid var(--rule);
+        padding-left: 6mm;
+        margin: 4mm 0 0;
+      }
+      .cover .spacer {
+        flex: 1;
+      }
+      .cover-meta {
+        border-top: 1pt solid var(--rule);
+        padding-top: 5mm;
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 6mm;
+        font-size: 8.4pt;
+      }
+      .cover-meta dt {
+        color: var(--ink-mute);
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        font-size: 7.2pt;
+        margin-bottom: 1.5mm;
+      }
+      .cover-meta dd {
+        margin: 0;
+        color: var(--ink);
+      }
+
+      /* ---------- structure ---------- */
+      .page-break {
+        page-break-before: always;
+      }
+      .part-head {
+        page-break-before: always;
+        margin-bottom: 9mm;
+      }
+      .part-head .kicker {
+        font-size: 7.6pt;
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+        color: var(--accent);
+        margin-bottom: 2.5mm;
+      }
+      .part-head h1 {
+        font-size: 22pt;
+        margin: 0;
+        padding-bottom: 4mm;
+        border-bottom: 2pt solid var(--ink);
+      }
+      .part-head p {
+        margin: 4mm 0 0;
+        color: var(--ink-soft);
+        max-width: 150mm;
+      }
+
+      h2 {
+        font-size: 13.5pt;
+        margin: 8mm 0 3mm;
+        padding-bottom: 1.5mm;
+        border-bottom: 0.75pt solid var(--rule);
+        page-break-after: avoid;
+      }
+      h3 {
+        font-size: 10.6pt;
+        margin: 5.5mm 0 1.5mm;
+        page-break-after: avoid;
+      }
+      h4 {
+        font-size: 9.6pt;
+        margin: 4mm 0 1mm;
+        color: var(--ink-soft);
+        page-break-after: avoid;
+      }
+      h2 .num,
+      h3 .num {
+        color: var(--ink-mute);
+        font-weight: 400;
+        margin-right: 2.5mm;
+      }
+
+      p {
+        margin: 0 0 2.6mm;
+      }
+      ul,
+      ol {
+        margin: 0 0 3mm;
+        padding-left: 5.2mm;
+      }
+      li {
+        margin-bottom: 1.1mm;
+      }
+      li > ul,
+      li > ol {
+        margin-top: 1.1mm;
+        margin-bottom: 1.1mm;
+      }
+      strong {
+        font-weight: 600;
+      }
+      a {
+        color: var(--teal);
+        text-decoration: none;
+      }
+
+      code,
+      .mono {
+        font-family: 'SF Mono', Menlo, Consolas, monospace;
+        font-size: 8.4pt;
+        background: var(--wash);
+        border: 0.5pt solid var(--rule-soft);
+        border-radius: 2pt;
+        padding: 0.3mm 1.1mm;
+      }
+      pre {
+        font-family: 'SF Mono', Menlo, Consolas, monospace;
+        font-size: 8pt;
+        line-height: 1.42;
+        background: var(--wash);
+        border: 0.5pt solid var(--rule);
+        border-left: 2pt solid var(--accent);
+        border-radius: 2pt;
+        padding: 3mm 3.5mm;
+        margin: 0 0 3.5mm;
+        white-space: pre-wrap;
+        overflow-wrap: break-word;
+        page-break-inside: avoid;
+      }
+      pre code {
+        background: none;
+        border: none;
+        padding: 0;
+        font-size: inherit;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 0 0 4mm;
+        font-size: 8.7pt;
+        page-break-inside: auto;
+      }
+      thead {
+        display: table-header-group;
+      }
+      tr {
+        page-break-inside: avoid;
+      }
+      thead th {
+        text-align: left;
+        font-family: inherit;
+        font-weight: 600;
+        font-size: 7.6pt;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+        color: var(--ink-mute);
+        border-bottom: 1pt solid var(--ink);
+        padding: 0 2.5mm 1.5mm 0;
+      }
+      tbody td {
+        padding: 1.7mm 2.5mm 1.7mm 0;
+        border-bottom: 0.5pt solid var(--rule-soft);
+        vertical-align: top;
+      }
+      tbody tr:last-child td {
+        border-bottom: 0.75pt solid var(--rule);
+      }
+      td.k {
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      /* a whole cell that is just a code token reads better unchipped */
+      td.mono {
+        background: none;
+        border: none;
+        padding: 1.7mm 2.5mm 1.7mm 0;
+        border-bottom: 0.5pt solid var(--rule-soft);
+      }
+      tbody tr:last-child td.mono {
+        border-bottom: 0.75pt solid var(--rule);
+      }
+      table.wide {
+        font-size: 8.3pt;
+      }
+
+      .callout {
+        border: 0.75pt solid var(--rule);
+        border-left: 2.5pt solid var(--teal);
+        background: var(--teal-wash);
+        padding: 3mm 4mm;
+        margin: 0 0 4mm;
+        page-break-inside: avoid;
+      }
+      .callout.note {
+        border-left-color: var(--amber-rule);
+        background: var(--amber-wash);
+      }
+      .callout .label {
+        font-size: 7.4pt;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--teal);
+        font-weight: 700;
+        display: block;
+        margin-bottom: 1.5mm;
+      }
+      .callout.note .label {
+        color: #8a6416;
+      }
+      .callout p:last-child {
+        margin-bottom: 0;
+      }
+
+      .cols {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 0 7mm;
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 3.5mm;
+        margin-bottom: 4mm;
+      }
+      .card {
+        border: 0.75pt solid var(--rule);
+        border-top: 2pt solid var(--ink);
+        padding: 3mm 3.5mm;
+        page-break-inside: avoid;
+      }
+      .card h4 {
+        margin: 0 0 1.5mm;
+        color: var(--ink);
+        font-size: 9.4pt;
+      }
+      .card p {
+        margin: 0;
+        font-size: 8.6pt;
+        color: var(--ink-soft);
+      }
+
+      figure {
+        margin: 0 0 4.5mm;
+        page-break-inside: avoid;
+      }
+      figure svg {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      figcaption {
+        font-size: 7.8pt;
+        color: var(--ink-mute);
+        margin-top: 1.5mm;
+        text-align: center;
+      }
+
+      .steps {
+        counter-reset: step;
+        list-style: none;
+        padding-left: 0;
+      }
+      .steps > li {
+        counter-increment: step;
+        position: relative;
+        padding-left: 7mm;
+        margin-bottom: 2mm;
+      }
+      .steps > li::before {
+        content: counter(step);
+        position: absolute;
+        left: 0;
+        top: 0.3mm;
+        width: 4.6mm;
+        height: 4.6mm;
+        border-radius: 50%;
+        background: var(--ink);
+        color: #fff;
+        font-size: 7pt;
+        font-weight: 700;
+        text-align: center;
+        line-height: 4.6mm;
+      }
+
+      /* ---------- contents ---------- */
+      .toc {
+        column-count: 2;
+        column-gap: 9mm;
+        font-size: 8.9pt;
+      }
+      .toc .grp {
+        break-inside: avoid;
+        margin-bottom: 4mm;
+      }
+      .toc .grp-t {
+        font-size: 7.6pt;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--accent);
+        border-bottom: 0.5pt solid var(--rule);
+        padding-bottom: 1mm;
+        margin-bottom: 1.6mm;
+      }
+      .toc ol {
+        list-style: none;
+        padding: 0;
+        margin: 0;
+      }
+      .toc li {
+        margin-bottom: 0.9mm;
+        color: var(--ink-soft);
+      }
+      .toc li b {
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      .lede {
+        font-size: 10.4pt;
+        color: var(--ink-soft);
+        line-height: 1.58;
+        margin-bottom: 5mm;
+      }
+      .tag {
+        display: inline-block;
+        font-size: 7.2pt;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+        font-weight: 700;
+        padding: 0.5mm 1.8mm;
+        border-radius: 2pt;
+        vertical-align: 1pt;
+      }
+      .tag.live {
+        background: #e7f0ec;
+        color: #1f5f3a;
+        border: 0.5pt solid #b9d4c6;
+      }
+      .tag.plan {
+        background: #f0eef7;
+        color: #4b3f7a;
+        border: 0.5pt solid #cac2e2;
+      }
+      .end {
+        border-top: 2pt solid var(--ink);
+        margin-top: 8mm;
+        padding-top: 3mm;
+        font-size: 8.2pt;
+        color: var(--ink-mute);
+      }
+    </style>
+  </head>
+  <body>
+    <!-- ============================= COVER ============================= -->
+    <section class="cover">
+      <div class="cover-rule"></div>
+      <div class="eyebrow">Product documentation &middot; Confidential</div>
+      <h1>
+        Threadmail
+        <span class="sub"
+          >User Manual, Feature Reference &amp; Bhashini API Integration for Live Meeting
+          Transcription</span
+        >
+      </h1>
+      <p class="blurb">
+        Part A is the end-user manual for the Threadmail collaboration suite — mail, chat, meetings,
+        calendar, tasks, documents, drive and administration. Part B is the integration
+        specification for the <strong>Bhashini</strong> (MeitY / National Language Translation
+        Mission) speech APIs, scoped deliberately to
+        <strong>video calls, huddles and live transcription of meetings</strong> in the 22 scheduled
+        Indian languages.
+      </p>
+      <div class="spacer"></div>
+      <dl class="cover-meta">
+        <div>
+          <dt>Document</dt>
+          <dd>User manual + integration spec</dd>
+        </div>
+        <div>
+          <dt>Product</dt>
+          <dd>Threadmail / Threadbox</dd>
+        </div>
+        <div>
+          <dt>Version</dt>
+          <dd>1.0</dd>
+        </div>
+        <div>
+          <dt>Date</dt>
+          <dd>21 October 2026</dd>
+        </div>
+      </dl>
+    </section>
+
+    <!-- ============================= CONTENTS ============================= -->
+    <section class="page-break">
+      <div class="part-head" style="page-break-before: auto">
+        <div class="kicker">Contents</div>
+        <h1>What is in this document</h1>
+      </div>
+
+      <div class="toc">
+        <div class="grp">
+          <div class="grp-t">Part A &middot; Product &amp; user manual</div>
+          <ol>
+            <li><b>1</b> &nbsp;About Threadmail</li>
+            <li><b>2</b> &nbsp;Getting started</li>
+            <li><b>3</b> &nbsp;Mail</li>
+            <li><b>4</b> &nbsp;Chats</li>
+            <li><b>5</b> &nbsp;Huddles &amp; Meet (video calling)</li>
+            <li><b>6</b> &nbsp;Calendar</li>
+            <li><b>7</b> &nbsp;Tasks</li>
+            <li><b>8</b> &nbsp;Documents &amp; signing</li>
+            <li><b>9</b> &nbsp;Drive</li>
+            <li><b>10</b> WhatsApp CRM</li>
+            <li><b>11</b> Notifications</li>
+            <li><b>12</b> Desktop &amp; mobile apps</li>
+            <li><b>13</b> Administration</li>
+            <li><b>14</b> Security &amp; privacy</li>
+          </ol>
+        </div>
+        <div class="grp">
+          <div class="grp-t">Part B &middot; Bhashini integration</div>
+          <ol>
+            <li><b>15</b> Objective &amp; scope</li>
+            <li><b>16</b> Why Bhashini</li>
+            <li><b>17</b> The Bhashini APIs we use</li>
+            <li><b>18</b> Our meeting media architecture</li>
+            <li><b>19</b> Integration design</li>
+            <li><b>20</b> End-to-end call flow</li>
+            <li><b>21</b> Caption &amp; transcript user experience</li>
+            <li><b>22</b> Translation and read-back</li>
+            <li><b>23</b> Configuration &amp; key handling</li>
+            <li><b>24</b> Privacy, consent &amp; retention</li>
+            <li><b>25</b> Delivery plan &amp; acceptance</li>
+            <li><b>26</b> Risks &amp; open questions</li>
+            <li><b>27</b> Appendix: languages, glossary, references</li>
+          </ol>
+        </div>
+      </div>
+
+      <h2>How to read this</h2>
+      <p>
+        Features in Part A are shipped and in use unless a heading carries a
+        <span class="tag plan">planned</span> tag. Everything in Part B is an
+        <strong>integration specification</strong>: the Threadmail side (WebRTC meetings, the
+        signalling envelope, the audio pipeline) exists today and is described from the running
+        system; the Bhashini speech layer is the work this document proposes, and nothing in it is
+        live yet.
+      </p>
+      <div class="callout note">
+        <span class="label">Naming</span>
+        <p>
+          <strong>Threadmail</strong> is the web product (<span class="mono">threadmail.space</span
+          >). <strong>Threadbox</strong> is the desktop shell that wraps it. A
+          <strong>huddle</strong> is a call started inside a chat conversation; a
+          <strong>meeting</strong> is a standalone call with a shareable join code. Both run on the
+          same media stack, so both are in scope for live transcription.
+        </p>
+      </div>
+    </section>
+
+    <!-- ============================= PART A ============================= -->
+    <section class="part-head">
+      <div class="kicker">Part A</div>
+      <h1>Product overview &amp; user manual</h1>
+      <p>
+        What Threadmail does, module by module, written for the person using it — with the
+        administrator-facing and security behaviour that sits behind each screen.
+      </p>
+    </section>
+
+    <h2><span class="num">1</span>About Threadmail</h2>
+    <p>
+      Threadmail is a <strong>self-hostable, Workspace-class communication suite</strong>: company
+      email with its own mail transfer agent, team chat with audio/video huddles, standalone video
+      meetings, calendar, contacts, task management, document authoring with e-signature and
+      e-stamping, file storage with link sharing, and a WhatsApp customer-messaging desk — all under
+      one sign-in and one administrative console.
+    </p>
+    <p>
+      It is deployed as a single product onto an organisation's own server. There is no dependency
+      on a third-party mail or meeting provider: mail is delivered by the platform's own MTA, and
+      calls run on the platform's own WebRTC media server. Organisations can run several domains and
+      several organisations from one installation.
+    </p>
+
+    <div class="cards">
+      <div class="card">
+        <h4>One sign-in, nine modules</h4>
+        <p>
+          Mail, Calendar, Chats, WhatsApp CRM, Meet, Tasks, Documents, Drive, plus Settings and
+          Support — reachable from a persistent left-hand app rail.
+        </p>
+      </div>
+      <div class="card">
+        <h4>Own the delivery path</h4>
+        <p>
+          Inbound and outbound mail, SPF/DKIM/DMARC verification, quarantine and deliverability
+          reporting are part of the product, not an add-on.
+        </p>
+      </div>
+      <div class="card">
+        <h4>Own the media path</h4>
+        <p>
+          Calls use the platform's own signalling gateway, SFU and TURN server. No per-seat
+          conferencing licence, no external meeting host.
+        </p>
+      </div>
+      <div class="card">
+        <h4>Accessible by construction</h4>
+        <p>
+          Keyboard-operable throughout, light/dark/high-contrast themes, comfortable and compact
+          density, screen-reader labelling on every interactive surface.
+        </p>
+      </div>
+    </div>
+
+    <h2><span class="num">2</span>Getting started</h2>
+    <h3>Signing in</h3>
+    <ol class="steps">
+      <li>
+        Open the web app and enter your full email address and password. Your administrator creates
+        the mailbox; the first administrator is created once, during installation.
+      </li>
+      <li>
+        If you were given a temporary password you are taken to
+        <strong>Change password</strong> before anything else.
+      </li>
+      <li>
+        On first sign-in the browser may ask permission to show notifications. Allowing it is what
+        enables new-mail, new-message and incoming-call alerts while the tab is in the background;
+        you can decline permanently per account.
+      </li>
+    </ol>
+
+    <h3>Finding your way around</h3>
+    <p>
+      The <strong>app rail</strong> down the left edge switches modules. Each module keeps its own
+      secondary sidebar — folders in Mail, channels in Chats, projects in Tasks, folders in Drive.
+      The module you were last in is where a notification click returns you.
+    </p>
+
+    <h3>Personal settings</h3>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 30%">Setting</th>
+          <th>What it does</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">Theme</td>
+          <td>
+            Light, dark, high contrast, or follow the operating system. Applied before first paint,
+            so there is no flash on load.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Density</td>
+          <td>Comfortable or compact row heights across lists.</td>
+        </tr>
+        <tr>
+          <td class="k">Signature &amp; identity</td>
+          <td>Your display name and the signature appended to outgoing mail.</td>
+        </tr>
+        <tr>
+          <td class="k">External accounts</td>
+          <td>Connect a Gmail or Outlook mailbox and read it alongside your Threadmail inbox.</td>
+        </tr>
+        <tr>
+          <td class="k">Notifications</td>
+          <td>Per-account control over browser notifications, including a permanent opt-out.</td>
+        </tr>
+        <tr>
+          <td class="k">Mail clients</td>
+          <td>
+            The POP3 and SMTP settings to use Threadmail from Outlook, Thunderbird or Apple Mail.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2><span class="num">3</span>Mail</h2>
+    <h3>Reading</h3>
+    <p>
+      Mail is organised into folders (Inbox, Sent, Drafts, Archive, Spam, Trash) with conversations
+      grouped into threads. Opening a thread shows every message in order with its attachments; the
+      thread's address is stable and shareable with colleagues who have access.
+    </p>
+    <p>
+      Incoming HTML mail is rendered through a strict sanitiser: scripts, external form targets and
+      remote-code vectors are stripped while the layout, tables, buttons and inline images that
+      legitimate senders use are preserved. Attachments are served through short-lived authorised
+      links rather than public URLs.
+    </p>
+
+    <h3>Writing and sending</h3>
+    <ul>
+      <li><strong>Compose</strong> — rich text, inline images, attachments, To/Cc/Bcc.</li>
+      <li>
+        <strong>Undo send</strong> — a brief window after hitting send during which the message can
+        be pulled back before it leaves the outbox.
+      </li>
+      <li>
+        <strong>Schedule send</strong> — hold a message until a chosen time; a background pump
+        releases it when due, even if you are offline.
+      </li>
+      <li><strong>Drafts</strong> — saved as you type and resumable from any device.</li>
+    </ul>
+
+    <h3>Shared and team mailboxes</h3>
+    <p>
+      A shared mailbox (<span class="mono">support@</span>, <span class="mono">accounts@</span>) can
+      be read and answered by a team, with per-member permissions, so replies go out as the shared
+      address rather than an individual. Shared mailboxes appear in the same folder list as your
+      own.
+    </p>
+
+    <h3>Using a desktop mail client</h3>
+    <p>
+      Threadmail speaks <strong>POP3 over TLS</strong> for retrieval and
+      <strong>SMTP submission</strong> for sending, so any standard mail client can be pointed at it
+      with your normal email address and password. The settings are listed in Settings &rarr; Mail
+      clients.
+    </p>
+
+    <h2><span class="num">4</span>Chats</h2>
+    <p>
+      Chats is the real-time side of the suite: <strong>channels</strong> for teams and topics
+      (public or private) and <strong>direct messages</strong> between people. Messages arrive over
+      a live stream, so no refresh is needed, and unread counts settle per conversation as you read.
+    </p>
+
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 30%">Capability</th>
+          <th>Detail</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">Rich composer</td>
+          <td>
+            Formatting, lists, links, emoji and code; message bodies are sanitised on render exactly
+            as mail is.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Attachments</td>
+          <td>Files and images, served through authorised links; voice notes play inline.</td>
+        </tr>
+        <tr>
+          <td class="k">Slash commands</td>
+          <td>
+            Type <span class="mono">/</span> in the composer for a command menu — including
+            <span class="mono">/calendar</span>, which creates a calendar event from the
+            conversation and emails the participants a reminder.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Huddles</td>
+          <td>An audio/video call started inside the conversation itself — see section 5.</td>
+        </tr>
+        <tr>
+          <td class="k">System messages</td>
+          <td>
+            Lifecycle lines such as &ldquo;Huddle started&rdquo; and &ldquo;Huddle ended&rdquo; are
+            posted into the conversation as a record of the call.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2><span class="num">5</span>Huddles &amp; Meet &mdash; video calling</h2>
+    <p class="lede">
+      This is the part of the product that Part B extends with live transcription, so it is
+      described in more depth than the rest.
+    </p>
+
+    <h3>Two ways to be in a call</h3>
+    <div class="cards">
+      <div class="card">
+        <h4>Huddle &mdash; a call inside a conversation</h4>
+        <p>
+          Press <strong>Huddle</strong> in any channel or DM. Anyone who can see the conversation
+          can join; joining an existing huddle never starts a second one. A &ldquo;Huddle
+          started&rdquo; line is posted into the conversation, and &ldquo;Huddle ended (3m
+          12s)&rdquo; when the last person leaves.
+        </p>
+      </div>
+      <div class="card">
+        <h4>Meeting &mdash; a standalone call with a code</h4>
+        <p>
+          In <strong>Meet</strong>, choose <strong>New meeting</strong> to mint a shareable join
+          code, or enter a code to join one. Upcoming meetings are derived from your calendar: any
+          event whose conferencing link is a Threadmail meeting link appears on the Meet home with
+          its real date and time.
+        </p>
+      </div>
+    </div>
+
+    <h3>In-call controls</h3>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 26%">Control</th>
+          <th>Behaviour</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">Microphone</td>
+          <td>
+            Mute/unmute. The change is local to your own track and is announced to the other
+            participants so their roster updates.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Camera</td>
+          <td>
+            On/off without renegotiating the call, so toggling is instant and does not interrupt
+            audio.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Screen share</td>
+          <td>
+            Share a screen, window or tab. The shared surface is promoted to a large
+            &ldquo;presenting&rdquo; tile for everyone; camera tiles move to a filmstrip. On the
+            desktop app a native picker is used.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Active speaker</td>
+          <td>The person currently talking is highlighted in the grid.</td>
+        </tr>
+        <tr>
+          <td class="k">Recording</td>
+          <td>
+            Records the call as it looks on screen — screen share as the hero frame, camera tiles in
+            a grid, and <em>every participant's audio mixed into a single track</em> — to a 720p
+            WebM file saved on your own machine. Nothing is uploaded.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Invite / ring</td>
+          <td>
+            From a channel huddle you can ring a colleague; they receive a direct message carrying a
+            one-click join link.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Roster</td>
+          <td>Who is in the call, who is muted, who has video on, who is presenting.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>Guests in meetings</h3>
+    <p>
+      People outside the organisation can join a meeting from its public link without an account.
+      They enter a display name and are given a server-minted <strong>guest identity</strong> in a
+      reserved, non-routable address space, so a guest can never collide with or impersonate a real
+      mailbox. Guests are shown with an <strong>Unverified</strong> badge for the whole call, and
+      guests can never create a meeting.
+    </p>
+
+    <h3>Capacity and quality</h3>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 26%">Call type</th>
+          <th>Topology</th>
+          <th>Participants</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">Direct message</td>
+          <td>
+            Peer-to-peer — the two browsers exchange media directly, relayed only if the network
+            forces it.
+          </td>
+          <td>2</td>
+        </tr>
+        <tr>
+          <td class="k">Channel &amp; meeting</td>
+          <td>
+            Routed through the platform's own selective forwarding unit (SFU), so each participant
+            uploads once.
+          </td>
+          <td>Up to 16 in the call; video is bandwidth-capped at roughly 8 streams.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      Audio is <strong>Opus at 48&nbsp;kHz</strong> with discontinuous transmission; video is VP8.
+      Calls work from restrictive corporate networks: the platform runs its own STUN and TURN relay
+      over both UDP and TCP, with short-lived credentials issued per call, so a browser that cannot
+      open a direct path still connects.
+    </p>
+
+    <div class="callout">
+      <span class="label">How a call is authorised</span>
+      <p>
+        Joining does not hand your session to the media server. The web app checks that you are
+        allowed into that conversation and mints a <strong>signed, single-purpose ticket</strong> —
+        valid for about two minutes, authorising exactly one person for exactly one conversation.
+        The media gateway accepts only a correctly signed, unexpired ticket. This is the same ticket
+        Part B reuses to authorise the transcription socket, so live captions add no new way in.
+      </p>
+    </div>
+
+    <h2><span class="num">6</span>Calendar</h2>
+    <ul>
+      <li>
+        <strong>Week and day grid</strong> with your events and the events of calendars shared with
+        you.
+      </li>
+      <li>
+        <strong>Invitations</strong> — invite colleagues by address; acceptances update the event.
+        Invitees receive mail and in-app notification.
+      </li>
+      <li>
+        <strong>Reminders</strong> — a background pump sends reminder mail before an event starts.
+      </li>
+      <li>
+        <strong>Meeting links</strong> — attach a Threadmail meeting to an event; the event then
+        shows on the Meet home as an upcoming meeting and participants join straight from the
+        invitation.
+      </li>
+      <li><strong>Recurring events</strong> with per-occurrence handling.</li>
+      <li>
+        <strong>External calendars</strong> <span class="tag plan">optional</span> — Google and
+        Outlook calendars can be connected read-only and overlaid on the grid, once the
+        administrator supplies the corresponding credentials.
+      </li>
+    </ul>
+
+    <h2><span class="num">7</span>Tasks</h2>
+    <p>
+      Tasks is a project-management workspace, not a to-do list: <strong>projects</strong> contain
+      <strong>work items</strong> that move through states on a board or list, with labels,
+      assignees, priorities, due dates, cycles and sub-items. It is intended for the team's actual
+      delivery tracking, and labels are unique per project so reporting stays clean.
+    </p>
+
+    <h2><span class="num">8</span>Documents &amp; signing</h2>
+    <p>
+      The Documents module covers the whole lifecycle of an agreement without leaving the suite.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 26%">Stage</th>
+          <th>What you do</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">Author</td>
+          <td>
+            Build the document in a block editor — sections, rich text, tables, pricing blocks,
+            images — from scratch or from a template. Templates carry variables so the same contract
+            can be reissued per customer.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Prepare</td>
+          <td>
+            Place the fields each signer must complete, choose a theme, and set an expiry and
+            reminder schedule.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">E-stamp</td>
+          <td>
+            Optionally start from an e-stamped agreement, so the stamp certificate becomes the first
+            page of the final PDF.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Send &amp; sign</td>
+          <td>
+            Each signer gets a private link to a public signing page — no account needed. They
+            complete their fields and sign in order.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Seal</td>
+          <td>
+            When the last signature lands, the document is sealed and a signature certificate
+            recording every signer, field value and timestamp is attached. Revisions are retained.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2><span class="num">9</span>Drive</h2>
+    <p>
+      Drive is the shared file store: folders, uploads, previews, trash with restore, and a storage
+      pool divided between organisations by the administrator. Uploads are checked against the
+      organisation's remaining quota, the pool and the real free space on disk, so a full disk fails
+      cleanly rather than corrupting a file.
+    </p>
+    <p>
+      <strong>Link sharing</strong> turns any file or folder into a public capability link. A link
+      can be password-protected; opening it with the password sets a short-lived grant so the
+      recipient is not asked again. Links can be revoked at any time.
+    </p>
+
+    <h2><span class="num">10</span>WhatsApp CRM</h2>
+    <p>
+      A customer-messaging desk built on the WhatsApp Business platform: a shared
+      <strong>inbox</strong> of customer conversations, a <strong>contacts</strong> directory, and
+      <strong>pipelines</strong> to move each conversation through a sales or support stage. Inbound
+      messages arrive by verified webhook; media is fetched and stored through the platform rather
+      than linked from the provider.
+    </p>
+
+    <h2><span class="num">11</span>Notifications</h2>
+    <p>
+      A single live stream powers in-app and browser notifications for new mail, new chat messages,
+      mentions, calendar reminders and incoming huddles. Clicking a huddle notification joins the
+      call directly. Notifications are per-account and can be switched off permanently from the
+      prompt itself.
+    </p>
+
+    <h2><span class="num">12</span>Desktop &amp; mobile apps</h2>
+    <div class="cards">
+      <div class="card">
+        <h4>Threadbox for Windows &amp; macOS</h4>
+        <p>
+          A desktop shell around the web app with an OS unread badge,
+          <span class="mono">mailto:</span> handling so Threadmail can be the system mail client,
+          deep links into a specific thread or conversation, a native screen-share picker for calls,
+          and a navigation allow-list that keeps the window on your own installation.
+        </p>
+      </div>
+      <div class="card">
+        <h4>Mobile</h4>
+        <p>
+          A mobile client for mail on the move, talking to the platform through its API gateway.
+        </p>
+      </div>
+    </div>
+
+    <h2><span class="num">13</span>Administration</h2>
+    <p>Administrators work in a separate console, deliberately not mixed into the end-user app.</p>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 26%">Area</th>
+          <th>What an administrator does</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">Installation</td>
+          <td>One-time bootstrap that creates the organisation and the first administrator.</td>
+        </tr>
+        <tr>
+          <td class="k">Users</td>
+          <td>
+            Create, suspend and restore mailboxes; reset passwords; set roles; assign shared-mailbox
+            membership.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Organisations</td>
+          <td>
+            Run several organisations from one installation, each with its own domains, branding and
+            storage share.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Domains &amp; DNS</td>
+          <td>
+            Add a domain, verify ownership, and read a graded report of its MX, SPF, DKIM and DMARC
+            records with the exact records to publish. Mis-set records are the usual cause of
+            &ldquo;mail not arriving&rdquo;, so this screen grades them rather than merely listing
+            them.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Policy</td>
+          <td>
+            Organisation-wide rules: password policy, session lifetime, attachment limits,
+            external-sharing and retention settings.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Quarantine</td>
+          <td>
+            Review messages held by the inbound security engine with the authentication verdict that
+            held them, then release or deny. Releasing re-delivers the original message to the
+            recipient.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Storage</td>
+          <td>Divide the storage pool between organisations and watch consumption.</td>
+        </tr>
+        <tr>
+          <td class="k">Deliverability</td>
+          <td>Reputation and delivery reporting for the organisation's sending domains.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2><span class="num">14</span>Security &amp; privacy</h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 30%">Control</th>
+          <th>How it works</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">Sender authentication</td>
+          <td>
+            Every inbound message is checked for SPF, DKIM and DMARC, and the verdict behind the
+            disposition is recorded, so a quarantine decision can always be explained.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Quarantine</td>
+          <td>
+            Suspicious mail is held in a durable store for administrator review rather than silently
+            dropped.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">HTML sanitisation</td>
+          <td>
+            Mail and chat bodies are sanitised at render time against a strict allow-list. Because
+            sanitisation happens on render, tightening the rules protects messages already received.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Transport</td>
+          <td>
+            TLS terminated at the edge for web, mail submission and the call signalling socket.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Call authorisation</td>
+          <td>
+            Short-lived signed tickets, verified with a constant-time comparison; relay credentials
+            are derived per user per call and the static relay secret never reaches a browser.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Attachment access</td>
+          <td>
+            Attachments and shared files are served through authorised, expiring links, never
+            guessable public paths.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Data residency</td>
+          <td>
+            The whole platform, including call media and recordings, runs on infrastructure the
+            organisation controls. Part B is the first component that would send any content to an
+            external service, which is why section 24 treats consent and retention explicitly.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <!-- ============================= PART B ============================= -->
+    <section class="part-head">
+      <div class="kicker">Part B</div>
+      <h1>
+        Bhashini API integration &mdash; live transcription for video calls, huddles and meetings
+      </h1>
+      <p>
+        An integration specification. Sections 15&ndash;18 state the objective and describe the
+        existing media system the integration attaches to; sections 19&ndash;27 specify the design,
+        the user experience, the privacy posture and the delivery plan.
+      </p>
+    </section>
+
+    <h2><span class="num">15</span>Objective &amp; scope</h2>
+    <p>
+      <strong>Objective.</strong> Give every Threadmail video call &mdash; a huddle inside a chat
+      conversation, or a standalone Meet meeting &mdash;
+      <strong>live, speaker-attributed captions in Indian languages</strong>, and a saved transcript
+      afterwards, using the Bhashini speech services.
+    </p>
+
+    <h3>In scope</h3>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 24%">Capability</th>
+          <th>Bhashini task</th>
+          <th>Where it appears</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">Live captions</td>
+          <td>ASR (streaming)</td>
+          <td>
+            Caption overlay during every huddle and meeting, for both the 1:1 and the SFU-routed
+            call paths.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Meeting transcript</td>
+          <td>ASR (finals, assembled)</td>
+          <td>
+            A transcript posted under the call's own thread in the conversation, and exportable to
+            Drive.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Cross-language captions</td>
+          <td>NMT</td>
+          <td>
+            Each viewer reads captions in their chosen language while each speaker talks in theirs.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Spoken read-back</td>
+          <td>TTS <span class="tag plan">later</span></td>
+          <td>Accessibility option to hear a translated caption or a meeting summary.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>Explicitly out of scope</h3>
+    <ul>
+      <li>
+        Transcription of mail, chat messages, or recorded audio attachments. The scope is live
+        meeting speech only.
+      </li>
+      <li>
+        Voice biometrics or speaker identification by voice &mdash; speaker attribution comes from
+        the call roster, not from the audio.
+      </li>
+      <li>
+        Any change to how call <em>media</em> is routed. The caption path is strictly additive: if
+        it fails, the call continues unaffected.
+      </li>
+    </ul>
+
+    <h2><span class="num">16</span>Why Bhashini</h2>
+    <p>
+      Threadmail is deployed to Indian organisations whose meetings are not conducted in English. A
+      review meeting runs in Hindi with English technical terms; a field call runs in Tamil, Marathi
+      or Bengali. Generic commercial speech recognition handles these languages poorly, prices per
+      minute, and &mdash; decisively for a product whose selling point is that the organisation
+      controls its own infrastructure &mdash; would send Indian meeting audio to a foreign cloud.
+    </p>
+    <p>
+      Bhashini, the Government of India's National Language Translation Mission platform under
+      MeitY, is the right fit on all three counts: it covers the
+      <strong>22 scheduled languages</strong>, it is built for Indic speech specifically, and it
+      keeps the processing within an Indian government platform. It also offers ASR, translation and
+      speech synthesis behind one credential and one pipeline mechanism, which means captions,
+      cross-language captions and read-back are one integration rather than three.
+    </p>
+
+    <h2><span class="num">17</span>The Bhashini APIs we use</h2>
+    <p>
+      Bhashini exposes its models through <strong>pipelines</strong>. A pipeline is selected and
+      configured once, then invoked &mdash; by request/response for discrete text, or over a
+      streaming socket for live audio.
+    </p>
+
+    <h3>17.1 Pipeline lookup and configuration</h3>
+    <table class="wide">
+      <thead>
+        <tr>
+          <th style="width: 22%">Call</th>
+          <th>Purpose</th>
+          <th style="width: 30%">Endpoint / credential</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">
+            Pipeline Search<br /><span style="font-weight: 400; color: var(--ink-mute)"
+              >(optional)</span
+            >
+          </td>
+          <td>
+            Discover which pipelines support the task or task sequence we need, filtered by
+            parameters.
+          </td>
+          <td>
+            Pipeline IDs may equally be taken from the ULCA model explorer at
+            <span class="mono">bhashini.gov.in/ulca/model/explore-models</span>.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">
+            Pipeline Config<br /><span style="font-weight: 400; color: var(--ink-mute)"
+              >(mandatory)</span
+            >
+          </td>
+          <td>
+            Submit the pipeline ID and the task sequence we intend to run; receive the service
+            identifiers and the inference endpoint and key to call.
+          </td>
+          <td>
+            <span class="mono"
+              >POST https://meity-auth.ulcacontrib.org/ulca/apis/v0/model/getModelsPipeline</span
+            ><br />Headers: <span class="mono">userID</span>,
+            <span class="mono">ulcaApiKey</span> &mdash; both read from
+            <strong>My Profile</strong> after signing in to Bhashini.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">
+            Pipeline Compute<br /><span style="font-weight: 400; color: var(--ink-mute)"
+              >(mandatory)</span
+            >
+          </td>
+          <td>
+            Run the configured task and return its output. We use this for <strong>NMT</strong> on
+            finalised captions.
+          </td>
+          <td>
+            The inference endpoint and key returned by the config call. Task types are
+            <strong>ASR</strong>, <strong>NMT</strong> and <strong>TTS</strong>; language codes
+            follow ISO&nbsp;639.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      The configuration response changes rarely, so the sidecar fetches it at start-up and caches it
+      for about an hour, refreshing on expiry or on an authentication failure.
+    </p>
+
+    <h3>17.2 Streaming ASR &mdash; the live-captions transport</h3>
+    <p>
+      Live captions use Bhashini's <strong>streaming ASR socket</strong> rather than the
+      request/response compute call, because a meeting needs partial results while someone is still
+      speaking.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 30%">Property</th>
+          <th>Value</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">Transport</td>
+          <td>
+            <strong>Socket.IO</strong> (not a raw WebSocket) &mdash; the documented client is
+            <span class="mono">socket.io-client</span> v2.1.0, so the server-side connector must
+            speak the Socket.IO v2 protocol.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Server</td>
+          <td><span class="mono">wss://dhruva-api.bhashini.gov.in</span></td>
+        </tr>
+        <tr>
+          <td class="k">Task config</td>
+          <td>
+            <span class="mono">taskType: "asr"</span>, <span class="mono">config.serviceId</span>,
+            <span class="mono">config.language.sourceLanguage</span>,
+            <span class="mono">config.samplingRate</span>,
+            <span class="mono">config.audioFormat: "wav"</span>
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Streaming config</td>
+          <td>
+            <span class="mono">responseFrequencyInSecs</span> &mdash; how often intermediate results
+            are emitted (2.0 in the documented example; we target 1.0&ndash;2.0) &mdash; and
+            <span class="mono">responseTaskSequenceDepth</span>.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Audio format</td>
+          <td>
+            <strong>16-bit signed PCM, mono</strong>, at the sampling rate given in the config (the
+            documented example uses 8&nbsp;kHz; 16&nbsp;kHz support is to be confirmed with the
+            Bhashini team &mdash; see section 26).
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Client calls</td>
+          <td>
+            <span class="mono">connect()</span>,
+            <span class="mono">startStream(taskSequence, streamingConfig)</span>,
+            <span class="mono">startContinuousAudioStreamingWithVAD()</span>,
+            <span class="mono">stop()</span>, <span class="mono">disconnect()</span>
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Events</td>
+          <td>
+            <span class="mono">connect</span>, <span class="mono">ready</span>,
+            <span class="mono">response</span> (the ASR result), <span class="mono">message</span>,
+            <span class="mono">abort</span>, <span class="mono">terminate</span>,
+            <span class="mono">disconnect</span>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="callout note">
+      <span class="label">To confirm with Bhashini</span>
+      <p>
+        The published streaming page does not give the JSON schema of the
+        <span class="mono">response</span> event, nor how the API key is presented on the socket
+        handshake. Both are needed before implementation and are listed as open questions in section
+        26. The same page notes that the APIs are offered for proof-of-concept use, and that
+        <strong>production use requires agreeing paid access with the Bhashini team</strong> &mdash;
+        a prerequisite on our side, not an afterthought.
+      </p>
+    </div>
+
+    <h2>
+      <span class="num">18</span>Our meeting media architecture &mdash; the integration surface
+    </h2>
+    <p>
+      The integration has to attach to a system that already exists. These are the facts about it
+      that determine the design.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 28%">Fact today</th>
+          <th>Consequence for transcription</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">Two media topologies</td>
+          <td>
+            DM huddles are peer-to-peer; channel huddles and meetings route through our SFU. A
+            design that taps audio <em>at the server</em> would cover only the second. Tapping in
+            the browser covers both with one code path.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Audio is Opus at 48&nbsp;kHz</td>
+          <td>
+            Bhashini wants 16-bit PCM at 8&nbsp;kHz (or 16&nbsp;kHz). A decode/downmix/resample step
+            is required; in the browser this is an <span class="mono">AudioWorklet</span> on the raw
+            microphone track, before encoding.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">One signalling socket per participant, with a versioned envelope</td>
+          <td>
+            Captions can be fanned out as <strong>two additive message types</strong> on the socket
+            that is already open, exactly as the SFU message types were added. No second realtime
+            channel to the participants.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Signed, short-lived join tickets</td>
+          <td>
+            The same ticket authorises the caption audio socket. No new authentication scheme, and
+            no way to send audio for a conversation you cannot see.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Per-participant tracks, with a roster</td>
+          <td>
+            Speaker attribution is free and exact: one ASR stream per speaking participant, labelled
+            from the roster. No diarisation needed.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">The recorder already mixes all audio into one track</td>
+          <td>
+            Proof the client-side audio graph needed for a tap exists and performs; the caption tap
+            reuses that approach but keeps streams separate instead of mixing.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Lifecycle messages already post into the conversation</td>
+          <td>
+            The call already owns a thread in the chat conversation, which is the natural place to
+            attach the finished transcript.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2><span class="num">19</span>Integration design</h2>
+
+    <h3>19.1 Shape of the solution</h3>
+    <p>
+      A new <strong>transcription sidecar</strong> service runs beside the existing call gateway.
+      The browser sends it downsampled PCM for the local microphone only; the sidecar holds the
+      Bhashini credential and the Socket.IO connection, and pushes recognised text back to every
+      participant over the call's existing signalling socket.
+    </p>
+
+    <figure>
+      <svg
+        viewBox="0 0 660 352"
+        xmlns="http://www.w3.org/2000/svg"
+        font-family="Helvetica, Arial, sans-serif"
+      >
+        <defs>
+          <marker
+            id="ar"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="6"
+            markerHeight="6"
+            orient="auto-start-reverse"
+          >
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#4a4440" />
+          </marker>
+          <marker
+            id="art"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="6"
+            markerHeight="6"
+            orient="auto-start-reverse"
+          >
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#1f5f5b" />
+          </marker>
+        </defs>
+
+        <!-- lane bands -->
+        <rect x="4" y="4" width="196" height="344" fill="#f7f4ee" stroke="#ddd6cd" />
+        <rect x="228" y="4" width="196" height="344" fill="#f7f4ee" stroke="#ddd6cd" />
+        <rect x="452" y="4" width="204" height="344" fill="#eef5f4" stroke="#b9d4c6" />
+
+        <text x="102" y="21" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1a1715">
+          PARTICIPANT BROWSER
+        </text>
+        <text x="326" y="21" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1a1715">
+          THREADMAIL SERVER (own infra)
+        </text>
+        <text x="554" y="21" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1f5f5b">
+          BHASHINI (MeitY)
+        </text>
+
+        <!-- browser boxes -->
+        <rect
+          x="18"
+          y="38"
+          width="168"
+          height="40"
+          fill="#fff"
+          stroke="#1a1715"
+          stroke-width="1.4"
+        />
+        <text x="102" y="54" text-anchor="middle" font-size="9" font-weight="700" fill="#1a1715">
+          Microphone + camera
+        </text>
+        <text x="102" y="68" text-anchor="middle" font-size="8" fill="#4a4440">
+          WebRTC &middot; Opus 48 kHz
+        </text>
+
+        <rect
+          x="18"
+          y="104"
+          width="168"
+          height="52"
+          fill="#fff"
+          stroke="#8a5a2b"
+          stroke-width="1.4"
+        />
+        <text x="102" y="120" text-anchor="middle" font-size="9" font-weight="700" fill="#8a5a2b">
+          Caption tap (new)
+        </text>
+        <text x="102" y="133" text-anchor="middle" font-size="8" fill="#4a4440">
+          AudioWorklet on local mic
+        </text>
+        <text x="102" y="146" text-anchor="middle" font-size="8" fill="#4a4440">
+          &rarr; 16-bit PCM mono, resampled
+        </text>
+
+        <rect
+          x="18"
+          y="272"
+          width="168"
+          height="52"
+          fill="#fff"
+          stroke="#8a5a2b"
+          stroke-width="1.4"
+        />
+        <text x="102" y="290" text-anchor="middle" font-size="9" font-weight="700" fill="#8a5a2b">
+          Caption overlay (new)
+        </text>
+        <text x="102" y="303" text-anchor="middle" font-size="8" fill="#4a4440">
+          live subtitles + transcript panel
+        </text>
+        <text x="102" y="316" text-anchor="middle" font-size="8" fill="#4a4440">
+          per-viewer language choice
+        </text>
+
+        <!-- server boxes -->
+        <rect
+          x="242"
+          y="38"
+          width="168"
+          height="40"
+          fill="#fff"
+          stroke="#1a1715"
+          stroke-width="1.4"
+        />
+        <text x="326" y="54" text-anchor="middle" font-size="9" font-weight="700" fill="#1a1715">
+          Call gateway + SFU
+        </text>
+        <text x="326" y="68" text-anchor="middle" font-size="8" fill="#4a4440">
+          media &middot; signalling &middot; roster
+        </text>
+
+        <rect
+          x="242"
+          y="104"
+          width="168"
+          height="66"
+          fill="#fff"
+          stroke="#8a5a2b"
+          stroke-width="1.8"
+        />
+        <text x="326" y="121" text-anchor="middle" font-size="9" font-weight="700" fill="#8a5a2b">
+          Transcription sidecar (new)
+        </text>
+        <text x="326" y="134" text-anchor="middle" font-size="8" fill="#4a4440">
+          verifies the call ticket
+        </text>
+        <text x="326" y="146" text-anchor="middle" font-size="8" fill="#4a4440">
+          one ASR stream per speaker
+        </text>
+        <text x="326" y="158" text-anchor="middle" font-size="8" fill="#4a4440">
+          holds the Bhashini key
+        </text>
+
+        <rect
+          x="242"
+          y="196"
+          width="168"
+          height="40"
+          fill="#fff"
+          stroke="#1a1715"
+          stroke-width="1.4"
+        />
+        <text x="326" y="212" text-anchor="middle" font-size="9" font-weight="700" fill="#1a1715">
+          Transcript store
+        </text>
+        <text x="326" y="226" text-anchor="middle" font-size="8" fill="#4a4440">
+          finals, per call, retention-bound
+        </text>
+
+        <!-- bhashini boxes -->
+        <rect
+          x="466"
+          y="38"
+          width="176"
+          height="40"
+          fill="#fff"
+          stroke="#1f5f5b"
+          stroke-width="1.4"
+        />
+        <text x="554" y="54" text-anchor="middle" font-size="9" font-weight="700" fill="#1f5f5b">
+          Pipeline Config (ULCA)
+        </text>
+        <text x="554" y="68" text-anchor="middle" font-size="8" fill="#4a4440">
+          serviceId + inference key
+        </text>
+
+        <rect
+          x="466"
+          y="104"
+          width="176"
+          height="52"
+          fill="#fff"
+          stroke="#1f5f5b"
+          stroke-width="1.8"
+        />
+        <text x="554" y="121" text-anchor="middle" font-size="9" font-weight="700" fill="#1f5f5b">
+          Streaming ASR socket
+        </text>
+        <text x="554" y="134" text-anchor="middle" font-size="8" fill="#4a4440">
+          Socket.IO &middot; dhruva-api
+        </text>
+        <text x="554" y="147" text-anchor="middle" font-size="8" fill="#4a4440">
+          partials every 1&ndash;2 s
+        </text>
+
+        <rect
+          x="466"
+          y="196"
+          width="176"
+          height="40"
+          fill="#fff"
+          stroke="#1f5f5b"
+          stroke-width="1.4"
+        />
+        <text x="554" y="212" text-anchor="middle" font-size="9" font-weight="700" fill="#1f5f5b">
+          NMT compute
+        </text>
+        <text x="554" y="226" text-anchor="middle" font-size="8" fill="#4a4440">
+          finals &rarr; viewer's language
+        </text>
+
+        <!-- arrows: media -->
+        <path
+          d="M 186 58 L 242 58"
+          stroke="#4a4440"
+          stroke-width="1.3"
+          fill="none"
+          marker-end="url(#ar)"
+        />
+        <text x="214" y="52" text-anchor="middle" font-size="7" fill="#4a4440">media</text>
+
+        <!-- caption audio up to the sidecar -->
+        <path
+          d="M 186 130 L 242 130"
+          stroke="#8a5a2b"
+          stroke-width="1.5"
+          fill="none"
+          marker-end="url(#ar)"
+        />
+        <text x="214" y="124" text-anchor="middle" font-size="6.5" fill="#8a5a2b">PCM</text>
+        <text x="214" y="142" text-anchor="middle" font-size="6.5" fill="#8a5a2b">frames</text>
+
+        <!-- sidecar to bhashini -->
+        <path
+          d="M 410 124 L 466 124"
+          stroke="#1f5f5b"
+          stroke-width="1.5"
+          fill="none"
+          marker-end="url(#art)"
+        />
+        <text x="438" y="118" text-anchor="middle" font-size="7" fill="#1f5f5b">audio</text>
+        <path
+          d="M 466 144 L 410 144"
+          stroke="#1f5f5b"
+          stroke-width="1.5"
+          fill="none"
+          marker-end="url(#art)"
+        />
+        <text x="438" y="156" text-anchor="middle" font-size="7" fill="#1f5f5b">text</text>
+
+        <!-- pipeline config, fetched at start-up -->
+        <path
+          d="M 410 110 L 438 110 L 438 58 L 466 58"
+          stroke="#1f5f5b"
+          stroke-width="1.1"
+          fill="none"
+          stroke-dasharray="3 2"
+          marker-end="url(#art)"
+        />
+        <text x="438" y="104" text-anchor="middle" font-size="6.5" fill="#1f5f5b">config</text>
+
+        <!-- finals out for translation -->
+        <path
+          d="M 410 164 L 438 164 L 438 216 L 466 216"
+          stroke="#1f5f5b"
+          stroke-width="1.1"
+          fill="none"
+          stroke-dasharray="3 2"
+          marker-end="url(#art)"
+        />
+        <text x="438" y="176" text-anchor="middle" font-size="6.5" fill="#1f5f5b">finals</text>
+
+        <!-- finals to the store -->
+        <path
+          d="M 326 170 L 326 196"
+          stroke="#4a4440"
+          stroke-width="1.3"
+          fill="none"
+          marker-end="url(#ar)"
+        />
+        <text x="332" y="187" font-size="7" fill="#4a4440">finals</text>
+
+        <!-- captions fanned back out to every participant -->
+        <path
+          d="M 242 158 L 214 158 L 214 266 L 102 266 L 102 272"
+          stroke="#8a5a2b"
+          stroke-width="1.5"
+          fill="none"
+          marker-end="url(#ar)"
+        />
+        <text x="158" y="250" text-anchor="middle" font-size="6.5" fill="#8a5a2b">
+          caption.partial / caption.final
+        </text>
+        <text x="158" y="260" text-anchor="middle" font-size="6.5" fill="#8a5a2b">
+          &#8594; every participant
+        </text>
+
+        <!-- roster lookup -->
+        <path
+          d="M 294 78 L 294 104"
+          stroke="#4a4440"
+          stroke-width="1.1"
+          fill="none"
+          stroke-dasharray="3 2"
+          marker-end="url(#ar)"
+        />
+        <text x="300" y="95" font-size="7" fill="#4a4440">roster</text>
+      </svg>
+      <figcaption>
+        Figure 1 &mdash; Live captions attach to the existing call without touching the media path.
+        Brown = new components; dashed = occasional calls.
+      </figcaption>
+    </figure>
+
+    <h3>19.2 Why the audio is tapped in the browser</h3>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 20%">Option</th>
+          <th>Assessment</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">
+            Browser tap<br /><span style="font-weight: 400; color: var(--teal)">chosen for v1</span>
+          </td>
+          <td>
+            An <span class="mono">AudioWorklet</span> on the participant's own microphone track
+            produces mono 16-bit PCM at the target rate.
+            <strong>Works identically for 1:1 and SFU calls</strong>, gives exact speaker
+            attribution, requires no change to the media server, and costs about 16&nbsp;kB/s per
+            speaking participant upstream &mdash; negligible beside the call itself. Voice-activity
+            gating means silent participants stream nothing.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Server tap at the SFU</td>
+          <td>
+            Consuming each audio producer on the media server and decoding Opus to PCM there needs
+            no client work and is the right way to transcribe a server-side recording. But it does
+            not see peer-to-peer 1:1 calls at all, and it puts a decoder per participant on the
+            media server's critical path. <strong>Deferred to a later milestone</strong>, alongside
+            server-side recording.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Transcribe after the call</td>
+          <td>
+            Simplest, and uses the batch compute call rather than the socket &mdash; but it cannot
+            produce live captions, which is the point of the feature. Useful only as a fallback for
+            the transcript of a call whose live captions failed.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>19.3 New components</h3>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 30%">Component</th>
+          <th>Responsibility</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">Caption tap (browser)</td>
+          <td>
+            Tee the local microphone track into an <span class="mono">AudioWorklet</span>; downmix
+            to mono, resample 48&nbsp;kHz &rarr; target rate, convert to 16-bit signed PCM, apply
+            voice-activity gating, and send fixed-size frames over a WebSocket opened with the
+            call's existing ticket.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Transcription sidecar (server)</td>
+          <td>
+            Verify the ticket; open and own one Bhashini Socket.IO ASR stream per speaking
+            participant; fetch and cache the pipeline configuration; map
+            <span class="mono">response</span> events to caption messages; request NMT for finals;
+            persist finals; enforce per-organisation limits and back-pressure.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Caption messages</td>
+          <td>
+            Two additive message types on the existing signalling envelope &mdash;
+            <span class="mono">caption.partial</span> and
+            <span class="mono">caption.final</span> &mdash; carrying
+            <span class="mono"
+              >{ speaker, displayName, language, text, seq, startedAt, translations? }</span
+            >.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Caption overlay (browser)</td>
+          <td>
+            Render the latest partial per speaker as a subtitle line, promote finals into a
+            scrollable transcript panel, offer the language picker, and show the consent indicator.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Transcript store</td>
+          <td>
+            Finals per call, keyed by call id, written with the same durable atomic-write store the
+            rest of the platform uses; retention-bound and off unless enabled.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2><span class="num">20</span>End-to-end call flow</h2>
+    <ol class="steps">
+      <li>
+        <strong>Start-up.</strong> The sidecar calls Pipeline Config with
+        <span class="mono">userID</span> and <span class="mono">ulcaApiKey</span> for the ASR task
+        in each language the organisation has enabled, and caches the returned service identifiers,
+        inference endpoint and inference key for about an hour.
+      </li>
+      <li>
+        <strong>Join.</strong> A participant joins a huddle or meeting as they do today: the web app
+        verifies their access to the conversation and mints the short-lived signed ticket; media
+        negotiation proceeds unchanged.
+      </li>
+      <li>
+        <strong>Captions on.</strong> If captions are enabled for the organisation and the host has
+        them on, the client shows the consent indicator, picks up the participant's spoken language,
+        and opens the caption socket to the sidecar <em>using the same ticket</em>.
+      </li>
+      <li>
+        <strong>Audio.</strong> The caption tap streams PCM frames only while voice activity is
+        detected. The sidecar opens a Bhashini ASR stream for that speaker on first audio and calls
+        <span class="mono">startStream</span> with the task and streaming configuration.
+      </li>
+      <li>
+        <strong>Partials.</strong> Each <span class="mono">response</span> event is turned into a
+        <span class="mono">caption.partial</span> message and fanned out to every participant over
+        their existing signalling socket. Each viewer's overlay replaces the previous partial for
+        that speaker.
+      </li>
+      <li>
+        <strong>Finals.</strong> When an utterance closes, the sidecar emits
+        <span class="mono">caption.final</span>, appends it to the transcript store, and &mdash; for
+        each target language any viewer has selected &mdash; issues an NMT compute call and fans out
+        the translation against the same sequence number.
+      </li>
+      <li>
+        <strong>Silence and leave.</strong> A speaker who stops talking has their ASR stream closed
+        after an idle timeout to release capacity; it reopens on their next utterance. Leaving the
+        call closes their streams.
+      </li>
+      <li>
+        <strong>End of call.</strong> When the last participant leaves, the sidecar finalises the
+        transcript and posts it under the call's existing thread in the conversation, where it can
+        be read, exported to Drive or emailed to attendees.
+      </li>
+      <li>
+        <strong>Failure.</strong> Any failure &mdash; configuration, socket, quota, timeout &mdash;
+        disables captions for that call, surfaces one unobtrusive notice, and logs it.
+        <strong>The call itself is never affected.</strong>
+      </li>
+    </ol>
+
+    <h2><span class="num">21</span>Caption &amp; transcript user experience</h2>
+
+    <h3>During the call</h3>
+    <ul>
+      <li>
+        <strong>Captions button</strong> in the call controls, beside mute and camera. It turns
+        captions on for <em>you</em>; it does not force them on anyone else.
+      </li>
+      <li>
+        <strong>Subtitle band</strong> at the bottom of the call stage: at most two lines, newest
+        last, each prefixed with the speaker's name. A partial result updates in place; a final
+        result settles.
+      </li>
+      <li>
+        <strong>Spoken-language picker.</strong> Each participant declares the language they are
+        speaking, defaulting to their profile language. This is what selects the ASR service, so
+        getting it right matters more than any other setting.
+      </li>
+      <li>
+        <strong>Reading-language picker.</strong> Each viewer independently chooses the language
+        they want to read. Leaving it as &ldquo;original&rdquo; shows each speaker's own words
+        untranslated.
+      </li>
+      <li>
+        <strong>Transcript panel</strong> &mdash; a side panel of finalised lines with timestamps
+        and speaker names, scrollable during the call and searchable after it.
+      </li>
+      <li>
+        <strong>Consent indicator.</strong> While captions are on, every participant sees a
+        persistent marker naming where the audio is going. It cannot be dismissed while captions are
+        active.
+      </li>
+    </ul>
+
+    <h3>After the call</h3>
+    <ul>
+      <li>
+        The transcript is posted under the call's thread in the chat conversation, so the record
+        sits with the discussion that produced it.
+      </li>
+      <li>
+        <strong>Export</strong> to Drive as a text or PDF document, or email it to the attendees.
+      </li>
+      <li>For a meeting created from a calendar event, the transcript is linked from the event.</li>
+      <li>
+        A locally-made recording and the transcript carry the same timestamps, so they can be read
+        side by side.
+      </li>
+    </ul>
+
+    <h3>Accessibility</h3>
+    <p>
+      Live captions are an accessibility feature before they are a convenience one. The subtitle
+      band honours the high-contrast theme and the user's font scale, the transcript panel is fully
+      keyboard-navigable and announced to screen readers as a live region, and &mdash; in a later
+      milestone &mdash; Bhashini TTS can read a translated caption aloud for participants who cannot
+      read the script of the language being spoken.
+    </p>
+
+    <h2><span class="num">22</span>Translation and read-back</h2>
+    <p>
+      Captions are translated <strong>only on finals</strong>, never on partials. Partials change
+      several times a second; translating them would multiply calls, cost and visible churn for no
+      benefit.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 26%">Decision</th>
+          <th>Rationale</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">NMT by compute call, not in the ASR pipeline</td>
+          <td>
+            Keeps the streaming socket to one task (ASR) and makes translation per-viewer and
+            cacheable. A combined ASR&nbsp;&rarr;&nbsp;NMT task sequence is an alternative to
+            evaluate once the streaming response schema is confirmed.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">One call per distinct target language, not per viewer</td>
+          <td>
+            Five viewers reading Hindi cost one translation, not five. Translations are cached
+            against the caption's sequence number.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Original text always retained</td>
+          <td>
+            The transcript stores what was said, with translations as derived fields, so a
+            translation error never destroys the record.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">TTS deferred</td>
+          <td>
+            Read-back is valuable for accessibility but is not needed for the core feature, and it
+            competes with the call's own audio. Scheduled after captions are stable.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2><span class="num">23</span>Configuration &amp; key handling</h2>
+    <p>
+      The Bhashini credential is an organisation-level secret and is handled the way the platform
+      already handles its relay and ticket secrets: read from the environment at the server edge,
+      never bundled, never sent to a browser.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 36%">Setting</th>
+          <th>Purpose</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k mono">BHASHINI_USER_ID</td>
+          <td>The <span class="mono">userID</span> header for the Pipeline Config call.</td>
+        </tr>
+        <tr>
+          <td class="k mono">BHASHINI_ULCA_API_KEY</td>
+          <td>The <span class="mono">ulcaApiKey</span> header. Secret.</td>
+        </tr>
+        <tr>
+          <td class="k mono">BHASHINI_PIPELINE_ID</td>
+          <td>The pipeline to configure, from the Search call or the ULCA model explorer.</td>
+        </tr>
+        <tr>
+          <td class="k mono">BHASHINI_ASR_SAMPLING_RATE</td>
+          <td>Target PCM rate the browser resamples to, matched to the configured service.</td>
+        </tr>
+        <tr>
+          <td class="k mono">BHASHINI_ENABLED_LANGUAGES</td>
+          <td>
+            The ISO&nbsp;639 codes offered in the spoken-language picker for this organisation.
+          </td>
+        </tr>
+        <tr>
+          <td class="k mono">CAPTIONS_ENABLED</td>
+          <td>
+            Master switch. Absent or false, the feature does not exist in the UI &mdash; which is
+            also the default.
+          </td>
+        </tr>
+        <tr>
+          <td class="k mono">TRANSCRIPT_RETENTION_DAYS</td>
+          <td>
+            How long finalised transcripts are kept. Zero means captions are live-only and nothing
+            is stored.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      Captions are additionally gated per organisation in the admin console and per call by the
+      host, so an installation can enable the capability without making it mandatory.
+    </p>
+
+    <h2><span class="num">24</span>Privacy, consent &amp; retention</h2>
+    <div class="callout">
+      <span class="label">The honest statement</span>
+      <p>
+        Everything else in Threadmail runs on the organisation's own infrastructure. Live captions
+        are the first feature that sends meeting content to an external service. That is a real
+        change in posture and the product must say so plainly rather than bury it in a settings
+        page.
+      </p>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 26%">Control</th>
+          <th>Commitment</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">Off by default</td>
+          <td>
+            The feature is absent unless an administrator enables it for the organisation and
+            configures a credential.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Visible while active</td>
+          <td>
+            A non-dismissible indicator naming the processor is shown to every participant for as
+            long as captions are on &mdash; including guests, who are told before they join.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Minimum data</td>
+          <td>
+            Only microphone audio from participants who are actually speaking is sent, gated by
+            voice activity. No video, no screen content, no chat, no mail, no attachments, and no
+            participant identity: the audio stream carries no name, address or organisation &mdash;
+            attribution is attached locally from our own roster.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Key isolation</td>
+          <td>
+            The Bhashini credential lives only in the sidecar's environment. A browser never holds
+            it, and a compromised browser session cannot use it outside its own call.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Retention is a choice</td>
+          <td>
+            Transcript retention is configurable and can be zero, in which case captions are shown
+            live and never written down.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Deletion</td>
+          <td>
+            Deleting a conversation or meeting deletes its transcript with it; an administrator can
+            purge transcripts for a date range.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Terms</td>
+          <td>
+            Production use will be covered by an agreement with the Bhashini team before the feature
+            is enabled for any customer, as their documentation requires for non-proof-of-concept
+            use.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2><span class="num">25</span>Delivery plan &amp; acceptance</h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 12%">Stage</th>
+          <th style="width: 44%">Deliverable</th>
+          <th>Done when</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">M1</td>
+          <td>
+            Sidecar skeleton: Pipeline Config call, cached configuration, Socket.IO ASR connector,
+            one hard-coded language, behind the master switch.
+          </td>
+          <td>
+            A single speaker's Hindi and English speech produces partial text in the server log
+            during a real huddle.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">M2</td>
+          <td>
+            Browser caption tap (AudioWorklet, resample, voice-activity gating) and the
+            ticket-authorised caption socket.
+          </td>
+          <td>Audio flows only while speaking; a revoked or expired ticket is refused.</td>
+        </tr>
+        <tr>
+          <td class="k">M3</td>
+          <td>
+            Caption messages on the existing envelope plus the overlay, transcript panel and both
+            language pickers.
+          </td>
+          <td>
+            Multi-speaker captions, correctly attributed, in a 16-participant channel huddle and in
+            a Meet meeting with a guest.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">M4</td>
+          <td>NMT on finals with per-viewer reading language and caching.</td>
+          <td>Two participants speaking different languages each read the other in their own.</td>
+        </tr>
+        <tr>
+          <td class="k">M5</td>
+          <td>
+            Transcript persistence, post-call posting into the conversation thread, Drive and email
+            export, retention and purge.
+          </td>
+          <td>Transcript appears under the call thread; retention of zero stores nothing.</td>
+        </tr>
+        <tr>
+          <td class="k">M6</td>
+          <td>Server-side SFU audio tap for recordings; TTS read-back.</td>
+          <td>A server-side recording carries a transcript without any client involvement.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>Acceptance thresholds</h3>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 36%">Measure</th>
+          <th>Target</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">Caption latency (speech to partial on screen)</td>
+          <td>
+            Under 2.5&nbsp;s at the 95th percentile, with
+            <span class="mono">responseFrequencyInSecs</span> at 1.0&ndash;2.0.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Concurrency</td>
+          <td>
+            16 simultaneous speakers in one call, and the organisation's agreed concurrent-stream
+            ceiling across calls, without back-pressure on the media path.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Call safety</td>
+          <td>
+            Captions disabled, failing or rate-limited must have <strong>zero</strong> effect on
+            audio, video, screen share or call lifecycle. Verified by fault injection.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Client cost</td>
+          <td>
+            Caption tap adds under 5% CPU on a mid-range laptop and under 20&nbsp;kB/s upstream per
+            speaking participant.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Accuracy</td>
+          <td>
+            Per-language word error rate measured against a recorded internal benchmark set before
+            each language is offered in the picker; a language that does not clear the bar is not
+            offered.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2><span class="num">26</span>Risks &amp; open questions</h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 30%">Item</th>
+          <th>Impact and handling</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">Streaming response schema undocumented</td>
+          <td>
+            The <span class="mono">response</span> event's JSON shape and its partial-versus-final
+            signal are not published. <strong>Blocking for M1</strong> &mdash; to be obtained from
+            the Bhashini team or derived from a reference client, then pinned by a contract test so
+            a change breaks the build rather than the product.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Socket authentication mechanics</td>
+          <td>
+            How the API key is presented on the Socket.IO handshake is not documented. Blocking for
+            M1; same route.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Sampling rate</td>
+          <td>
+            The documented example is 8&nbsp;kHz. Call audio is 48&nbsp;kHz, so downsampling to
+            8&nbsp;kHz discards information that matters for accuracy. We will confirm whether a
+            16&nbsp;kHz ASR service is available and prefer it; the resampler target is a
+            configuration value precisely so this can change without a rewrite.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Socket.IO v2 protocol</td>
+          <td>
+            The documented client is pinned to <span class="mono">socket.io-client</span> 2.1.0. The
+            sidecar must speak that protocol version; this constrains the server-side library choice
+            and is a reason the connector is isolated behind one adapter.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Production access and quotas</td>
+          <td>
+            Bhashini's documentation offers the APIs for proof-of-concept use and directs production
+            users to agree paid access. Concurrency and rate limits are therefore commercial, not
+            just technical. <strong>Prerequisite before enabling for any customer.</strong>
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Per-speaker stream cost</td>
+          <td>
+            Concurrency equals simultaneous speakers, not participants, but a 16-person call can
+            still open many streams. Voice-activity gating, idle-timeout stream closure and a
+            per-organisation ceiling with graceful degradation (captions for active speakers only)
+            are the controls.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Code-mixed speech</td>
+          <td>
+            Real meetings mix English terms into Indian languages. Accuracy here is a model property
+            we do not control; it is measured per language in the benchmark and disclosed rather
+            than hidden.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">External dependency in the call path</td>
+          <td>
+            Mitigated by design: the caption path is additive and fails open, and the acceptance
+            criteria make &ldquo;the call is unaffected&rdquo; a tested requirement rather than an
+            intention.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Peer-to-peer calls have no server audio</td>
+          <td>
+            Already decided: the browser tap covers 1:1 calls, which a server-side tap never would.
+            The server tap is additive, for recordings.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2><span class="num">27</span>Appendix</h2>
+
+    <h3>27.1 Target languages</h3>
+    <p>
+      The 22 scheduled languages of India, with their ISO&nbsp;639 codes, plus English. Which of
+      these are offered in the spoken-language picker depends on the ASR services actually available
+      for the configured pipeline &mdash; to be confirmed per language in the ULCA model explorer
+      and against our own accuracy benchmark.
+    </p>
+    <table class="wide">
+      <thead>
+        <tr>
+          <th>Language</th>
+          <th>Code</th>
+          <th>Language</th>
+          <th>Code</th>
+          <th>Language</th>
+          <th>Code</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Assamese</td>
+          <td class="mono">as</td>
+          <td>Kashmiri</td>
+          <td class="mono">ks</td>
+          <td>Odia</td>
+          <td class="mono">or</td>
+        </tr>
+        <tr>
+          <td>Bengali</td>
+          <td class="mono">bn</td>
+          <td>Konkani</td>
+          <td class="mono">kok</td>
+          <td>Punjabi</td>
+          <td class="mono">pa</td>
+        </tr>
+        <tr>
+          <td>Bodo</td>
+          <td class="mono">brx</td>
+          <td>Maithili</td>
+          <td class="mono">mai</td>
+          <td>Sanskrit</td>
+          <td class="mono">sa</td>
+        </tr>
+        <tr>
+          <td>Dogri</td>
+          <td class="mono">doi</td>
+          <td>Malayalam</td>
+          <td class="mono">ml</td>
+          <td>Santali</td>
+          <td class="mono">sat</td>
+        </tr>
+        <tr>
+          <td>Gujarati</td>
+          <td class="mono">gu</td>
+          <td>Manipuri</td>
+          <td class="mono">mni</td>
+          <td>Sindhi</td>
+          <td class="mono">sd</td>
+        </tr>
+        <tr>
+          <td>Hindi</td>
+          <td class="mono">hi</td>
+          <td>Marathi</td>
+          <td class="mono">mr</td>
+          <td>Tamil</td>
+          <td class="mono">ta</td>
+        </tr>
+        <tr>
+          <td>Kannada</td>
+          <td class="mono">kn</td>
+          <td>Nepali</td>
+          <td class="mono">ne</td>
+          <td>Telugu</td>
+          <td class="mono">te</td>
+        </tr>
+        <tr>
+          <td>English</td>
+          <td class="mono">en</td>
+          <td>Urdu</td>
+          <td class="mono">ur</td>
+          <td></td>
+          <td></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>27.2 Glossary</h3>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 24%">Term</th>
+          <th>Meaning</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">ASR</td>
+          <td>Automatic speech recognition &mdash; speech to text.</td>
+        </tr>
+        <tr>
+          <td class="k">NMT</td>
+          <td>Neural machine translation &mdash; text in one language to another.</td>
+        </tr>
+        <tr>
+          <td class="k">TTS</td>
+          <td>Text to speech.</td>
+        </tr>
+        <tr>
+          <td class="k">ULCA</td>
+          <td>
+            Universal Language Contribution APIs &mdash; the Bhashini platform layer where pipelines
+            and credentials live.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Pipeline</td>
+          <td>
+            A Bhashini-side composition of one or more tasks (for example ASR then NMT) that is
+            configured before use.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Partial / final</td>
+          <td>
+            An interim recognition result that will still change, versus a settled one. Partials
+            drive the live subtitle; finals drive the transcript and translation.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">SFU</td>
+          <td>
+            Selective forwarding unit &mdash; the media server that forwards each participant's
+            stream to the others, so each uploads once.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Huddle</td>
+          <td>A call started inside a Threadmail chat conversation.</td>
+        </tr>
+        <tr>
+          <td class="k">Meeting</td>
+          <td>
+            A standalone Threadmail call with a shareable join code, joinable by outside guests.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Voice-activity gating</td>
+          <td>Sending audio only while someone is actually speaking, so silence costs nothing.</td>
+        </tr>
+        <tr>
+          <td class="k">Ticket</td>
+          <td>
+            The short-lived signed token that authorises one person to join one call; reused here to
+            authorise the caption socket.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>27.3 References</h3>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 38%">Source</th>
+          <th>Used for</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="k">Bhashini API documentation &mdash; overall call flow</td>
+          <td>
+            The three-call model: Pipeline Search (optional), Pipeline Config (mandatory), Pipeline
+            Compute (mandatory); task types ASR, NMT, TTS; ISO&nbsp;639 language codes;
+            proof-of-concept versus paid production use.<br /><span class="mono"
+              >bhashini.gitbook.io/bhashini-apis</span
+            >
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Bhashini API documentation &mdash; Pipeline Config call</td>
+          <td>
+            Endpoint
+            <span class="mono"
+              >meity-auth.ulcacontrib.org/ulca/apis/v0/model/getModelsPipeline</span
+            >
+            and the <span class="mono">userID</span> / <span class="mono">ulcaApiKey</span> headers
+            obtained from My Profile.
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Bhashini API documentation &mdash; WebSocket ASR API</td>
+          <td>
+            Streaming ASR over Socket.IO at <span class="mono">dhruva-api.bhashini.gov.in</span>;
+            the task and streaming configuration fields; 16-bit mono PCM audio; the client methods
+            and events.<br /><span class="mono"
+              >dibd-bhashini.gitbook.io/bhashini-apis/websocket-asr-api</span
+            >
+          </td>
+        </tr>
+        <tr>
+          <td class="k">ULCA model explorer</td>
+          <td>
+            Pipeline and service identifiers, and per-language model availability.<br /><span
+              class="mono"
+              >bhashini.gov.in/ulca/model/explore-models</span
+            >
+          </td>
+        </tr>
+        <tr>
+          <td class="k">Threadmail platform documentation</td>
+          <td>
+            Part A throughout, and the architectural facts in section 18: call topologies and
+            capacity, Opus 48&nbsp;kHz audio, the versioned signalling envelope, join tickets, the
+            in-browser recorder's audio graph, and call lifecycle messages.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="end">
+      Threadmail &mdash; User Manual, Feature Reference &amp; Bhashini API Integration &middot;
+      Version 1.0 &middot; 21 October 2026. Part A describes shipped behaviour. Part B is a
+      specification: no Bhashini integration is implemented at the time of writing, and the items
+      marked in section 26 must be resolved with the Bhashini team before implementation begins.
+    </div>
+  </body>
+</html>
