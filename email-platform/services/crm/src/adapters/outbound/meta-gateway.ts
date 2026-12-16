@@ -8,6 +8,7 @@
 
 import type {
   DownloadedMedia,
+  MetaWhatsAppConfig,
   PhoneNumberInfo,
   ResolvedMedia,
   SendMediaArgs,
@@ -16,17 +17,6 @@ import type {
   SendTextArgs,
   WhatsAppGateway,
 } from '../../ports/outbound/whatsapp';
-
-export interface MetaWhatsAppConfig {
-  /** Meta's id for the business phone number that sends and receives. */
-  phoneNumberId: string;
-  /** Permanent system-user access token. */
-  accessToken: string;
-  /** Graph API version, e.g. "v21.0". */
-  apiVersion?: string;
-  /** Override for tests; defaults to Meta's Graph host. */
-  baseUrl?: string;
-}
 
 const DEFAULT_API_VERSION = 'v21.0';
 const DEFAULT_BASE_URL = 'https://graph.facebook.com';
@@ -199,7 +189,7 @@ export class UnconfiguredWhatsAppGateway implements WhatsAppGateway {
 
   private fail(): never {
     throw new Error(
-      'WhatsApp is not connected. Set WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_ACCESS_TOKEN to enable sending.',
+      'WhatsApp is not connected. Add the phone number id and access token in CRM settings (or set WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_ACCESS_TOKEN) to enable sending.',
     );
   }
 

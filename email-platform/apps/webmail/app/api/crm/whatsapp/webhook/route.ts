@@ -17,7 +17,8 @@ export async function GET(request: Request): Promise<Response> {
   const ok = verifyWebhookChallenge({
     mode: searchParams.get('hub.mode'),
     token: searchParams.get('hub.verify_token'),
-    expectedToken: process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN,
+    // Effective token: saved in CRM settings first, WHATSAPP_WEBHOOK_VERIFY_TOKEN as fallback.
+    expectedToken: platform.crmWhatsApp.webhookVerifyToken(),
   });
   if (!ok || !challenge) return new Response('forbidden', { status: 403 });
   return new Response(challenge, { headers: { 'content-type': 'text/plain' } });
@@ -38,7 +39,8 @@ export async function POST(request: Request): Promise<Response> {
   const signed = verifyMetaWebhookSignature({
     rawBody,
     signatureHeader: request.headers.get('x-hub-signature-256'),
-    appSecret: process.env.WHATSAPP_APP_SECRET,
+    // Effective secret: saved in CRM settings first, WHATSAPP_APP_SECRET as fallback.
+    appSecret: platform.crmWhatsApp.appSecret(),
   });
   if (!signed) return new Response('invalid signature', { status: 401 });
 

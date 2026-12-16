@@ -139,8 +139,9 @@ import {
   createCrm,
   CrmService,
   FileCrmRepo,
+  FileWhatsAppSettingsStore,
   RandomIds as CrmRandomIds,
-  whatsappGatewayFromEnv,
+  WhatsAppConfig,
 } from '@email-platform/crm';
 import { S3AttachmentBlobStore } from './s3-blob-store';
 
@@ -188,6 +189,7 @@ interface Shared {
   quarantine: QuarantineOwnership;
   notifications: NotificationsService;
   crm: CrmService;
+  crmWhatsApp: WhatsAppConfig;
   mailboxes: Map<string, { service: MailboxService; repo: MailboxRepo }>;
   mailboxStoreDir: string | undefined;
   sharedMailboxId: string;
@@ -657,18 +659,28 @@ function buildShared(): Shared {
   // WhatsApp CRM (CAP-CRM). Explicit CRM_STORE_DIR wins; otherwise co-locate with the shared
   // identity data dir (<IDENTITY_STORE_DIR>/crm); in-memory in demo/local with no data dir. Durable
   // repo ⇒ ALWAYS RandomIds (sequential ids restart at 1 on reboot and overwrite persisted rows).
-  // The transport is the live Meta Cloud API once WHATSAPP_PHONE_NUMBER_ID + WHATSAPP_ACCESS_TOKEN
-  // are set, and an "unconfigured" gateway before that, so the module renders and says so.
+  // The transport is dynamic: it re-resolves credentials on every call — values saved in CRM
+  // settings first (whatsapp-settings.json, 0600), WHATSAPP_* env vars as the fallback — so a
+  // credential saved through the settings page connects without a restart. Until both the phone
+  // number id and access token are present the gateway reports "unconfigured" and the module
+  // renders and says so.
   const crmStoreDir =
     process.env.CRM_STORE_DIR?.trim() || (identityDir ? `${identityDir}/crm` : undefined);
   const crm = createCrm({
-    gateway: whatsappGatewayFromEnv(process.env),
-    ...(crmStoreDir ? { repo: new FileCrmRepo(crmStoreDir), ids: new CrmRandomIds() } : {}),
+    env: process.env,
+    ...(crmStoreDir
+      ? {
+          repo: new FileCrmRepo(crmStoreDir),
+          ids: new CrmRandomIds(),
+          settings: new FileWhatsAppSettingsStore(`${crmStoreDir}/whatsapp-settings.json`),
+        }
+      : {}),
   });
 
   return {
     notifications: ntf.service,
     crm: crm.service,
+    crmWhatsApp: crm.whatsapp,
     identity,
     sessions: new SessionStore(),
     credentials,
@@ -773,6 +785,7 @@ interface Platform {
   quarantine: QuarantineOwnership;
   notifications: NotificationsService;
   crm: CrmService;
+  crmWhatsApp: WhatsAppConfig;
   /** The signed-in user's mailbox (resolved per request from the session). */
   readonly mailbox: MailboxService;
   readonly repo: MailboxRepo;
@@ -808,6 +821,7 @@ export const platform: Platform = {
   quarantine: shared.quarantine,
   notifications: shared.notifications,
   crm: shared.crm,
+  crmWhatsApp: shared.crmWhatsApp,
   get mailbox() {
     return mailboxFor(requireEmail()).service;
   },

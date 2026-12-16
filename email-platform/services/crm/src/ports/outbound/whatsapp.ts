@@ -57,6 +57,18 @@ export interface PhoneNumberInfo {
   qualityRating?: string;
 }
 
+/** Credentials and endpoint the live gateway connects with. */
+export interface MetaWhatsAppConfig {
+  /** Meta's id for the business phone number that sends and receives. */
+  phoneNumberId: string;
+  /** Permanent system-user access token. */
+  accessToken: string;
+  /** Graph API version, e.g. "v21.0". */
+  apiVersion?: string;
+  /** Override for tests; defaults to Meta's Graph host. */
+  baseUrl?: string;
+}
+
 export interface WhatsAppGateway {
   /** True when credentials are present; false makes the UI show "not connected" instead of erroring. */
   readonly configured: boolean;

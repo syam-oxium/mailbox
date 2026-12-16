@@ -12,7 +12,7 @@ one session, one design system) rather than wacrm's Supabase stack.
 | Field | Value |
 | --- | --- |
 | Capability | CAP-CRM |
-| Acceptance criteria | SYS-CRM-001 (contacts), SYS-CRM-002 (inbox), SYS-CRM-003 (pipelines) |
+| Acceptance criteria | SYS-CRM-001 (contacts), SYS-CRM-002 (inbox), SYS-CRM-003 (pipelines), SYS-CRM-004 (connection settings) |
 
 ## Contracts
 
@@ -28,32 +28,44 @@ Hexagonal (ports & adapters), per SYS-ARCH-003 / SYS-ENG-001:
   normalisation, and the Meta webhook payload parser (no network, no clock, no store).
 - `src/application` — use cases, split by area: `CrmContactsService`, `CrmInboxService`,
   `CrmPipelineService`, with a `CrmService` facade over the three.
-- `src/ports` — outbound interfaces (`CrmRepo`, `WhatsAppGateway`, `Clock`, `IdGenerator`).
+- `src/ports` — outbound interfaces (`CrmRepo`, `WhatsAppGateway`, `WhatsAppSettingsStore`,
+  `Clock`, `IdGenerator`).
 - `src/adapters` — an in-memory fake backs the unit tests; a durable mtime-aware JSON store
   (`FileCrmRepo`) backs production (SYS-ENG-002); `MetaWhatsAppGateway` is the live Cloud API
-  client and `UnconfiguredWhatsAppGateway` stands in until credentials are set.
+  client, `UnconfiguredWhatsAppGateway` stands in until credentials are set, and
+  `DynamicWhatsAppGateway` re-resolves credentials on every call so values saved from CRM
+  settings apply without a restart. `FileWhatsAppSettingsStore` persists saved credentials to
+  `whatsapp-settings.json` (0600, atomic temp+rename).
 
 The dependency direction (adapters → application → domain) is enforced in CI by
 dependency-cruiser (`pnpm depcruise`).
 
 ## Configuration
 
-The transport is chosen by env via `whatsappGatewayFromEnv(process.env)`:
+Credentials resolve per call through `WhatsAppConfig`, from two sources:
 
-| Variable | Required | Purpose |
+1. **CRM settings page** (preferred) — an admin (`crm.settings.manage`) pastes each value into
+   its expandable section; the value is validated, persisted to `whatsapp-settings.json` in the
+   CRM store dir (0600), and takes effect immediately via `DynamicWhatsAppGateway`. The UI only
+   ever shows presence and a masked hint, never the value.
+2. **Environment variables** (fallback, for automated deploys) — a saved value overrides its
+   env var; clearing it in the UI falls back to env again.
+
+| Variable | Required* | Purpose |
 | --- | --- | --- |
 | `WHATSAPP_PHONE_NUMBER_ID` | yes | Meta's id for the business number that sends and receives. |
 | `WHATSAPP_ACCESS_TOKEN` | yes | Permanent system-user token with `whatsapp_business_messaging`. |
 | `WHATSAPP_APP_SECRET` | yes | Verifies the `x-hub-signature-256` on inbound webhooks. |
 | `WHATSAPP_WEBHOOK_VERIFY_TOKEN` | yes | Echoed during Meta's webhook handshake. |
-| `WHATSAPP_API_VERSION` | no | Graph API version; defaults to `v21.0`. |
-| `WHATSAPP_API_BASE_URL` | no | Graph host override, for tests against a stub. |
+| `WHATSAPP_API_VERSION` | no | Graph API version; defaults to `v21.0`. Env-only. |
+| `WHATSAPP_API_BASE_URL` | no | Graph host override, for tests against a stub. Env-only. |
 | `CRM_STORE_DIR` | no | Store location; defaults to `<IDENTITY_STORE_DIR>/crm`. |
 
-With the first two unset the module still renders and reports itself not connected; sending
-raises a message naming the variables to set. `WHATSAPP_APP_SECRET` **fails closed** — inbound
-webhooks are rejected until it is configured, because an unsigned endpoint lets anyone fabricate
-conversations.
+\* "Required" means required from **either** source — each of the four credentials can come
+from CRM settings instead of env. With no send-capable pair (phone number id + access token)
+the module still renders and reports itself not connected; sending raises a message pointing at
+CRM settings. The app secret **fails closed** — inbound webhooks are rejected until it is
+configured, because an unsigned endpoint lets anyone fabricate conversations.
 
 Webhook URL to register in the Meta dashboard (subscribe to the `messages` field):
 

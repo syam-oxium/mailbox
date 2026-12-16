@@ -21,6 +21,7 @@ export type Permission =
   | 'admin.billing.manage'
   | 'documents.use'
   | 'documents.manage'
+  | 'crm.settings.manage'
   | '*';
 
 const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
@@ -33,6 +34,7 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     'admin.security_center.view',
     'documents.use',
     'documents.manage',
+    'crm.settings.manage',
   ],
   supervisor: ['shared_mailbox.assign', 'shared_mailbox.manage', 'mailbox.read', 'documents.use'],
   agent: [
