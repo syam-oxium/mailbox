@@ -1,6 +1,8 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { can } from '@email-platform/authn';
+import { isWhatsAppCredentialKey } from '@email-platform/crm';
 import { platform } from '@app/lib/platform';
 import { getActor } from '@app/lib/session';
 import type { ActionResult } from '@app/lib/action-types';
@@ -183,6 +185,47 @@ export async function verifyWhatsAppAction(): Promise<ActionResult> {
       ok: true,
       message: `Connected to ${info.displayPhoneNumber}${info.verifiedName ? ` (${info.verifiedName})` : ''}.`,
     };
+  } catch (error: unknown) {
+    return { ok: false, message: errorMessage(error) };
+  }
+}
+
+/** Credential changes are admin-only — unlike the rest of the CRM, which is team-scoped. */
+function requireCrmSettingsAdmin(): void {
+  const actor = getActor();
+  if (!actor) throw new Error('Please sign in.');
+  if (!can(actor.roles, 'crm.settings.manage')) {
+    throw new Error('Only an admin can change the WhatsApp connection.');
+  }
+}
+
+/**
+ * Saves one WhatsApp credential from the settings page. The value is validated and persisted
+ * server-side and never rendered back — the page only ever shows presence and a masked hint.
+ */
+export async function saveWhatsAppCredentialAction(
+  key: string,
+  value: string,
+): Promise<ActionResult> {
+  try {
+    requireCrmSettingsAdmin();
+    if (!isWhatsAppCredentialKey(key)) return { ok: false, message: 'Unknown credential.' };
+    await platform.crmWhatsApp.save(key, value);
+    revalidatePath('/mail/crm/settings');
+    return { ok: true, message: 'Saved — in effect immediately, no restart needed.' };
+  } catch (error: unknown) {
+    return { ok: false, message: errorMessage(error) };
+  }
+}
+
+/** Removes one saved credential; the matching WHATSAPP_* env var (if set) takes over again. */
+export async function clearWhatsAppCredentialAction(key: string): Promise<ActionResult> {
+  try {
+    requireCrmSettingsAdmin();
+    if (!isWhatsAppCredentialKey(key)) return { ok: false, message: 'Unknown credential.' };
+    await platform.crmWhatsApp.clear(key);
+    revalidatePath('/mail/crm/settings');
+    return { ok: true, message: 'Cleared.' };
   } catch (error: unknown) {
     return { ok: false, message: errorMessage(error) };
   }
